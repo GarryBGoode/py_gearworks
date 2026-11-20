@@ -533,6 +533,8 @@ def generate_undercut_curve(
             t1=-1,
         )
 
+    undercut_curve.label = LABEL_UNDERCUT
+
     sol1 = root(
         lambda t: np.dot(undercut_curve(t[0]), undercut_curve(t[0]))
         - (pitch_radius * 1.0) ** 2,

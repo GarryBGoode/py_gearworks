@@ -44,10 +44,10 @@ import warnings
 import copy
 
 
-class GearBuilder(GearToNurbs):
+class GearBuilder(GearToSplines):
     """A class for building build123d Part objects from gear profiles.
 
-    The class inherits from GearToNurbs, which is responsible for generating the NURBS
+    The class inherits from GearToSplines, which is responsible for generating the rational Bezier
     surface points and weights, this class is responsible for converting to build123d.
     Conversion happens in a reference space, with scaling of 1 (module of 1) and on the
     XY plane, default orientation. A transformation is applied after conversion to
@@ -59,7 +59,7 @@ class GearBuilder(GearToNurbs):
         The gear object to build.
     n_points_hz : int, optional
         Number of points used for spline approximation for each segment of the 2D gear
-        profile that is not a line or an arc. Lines and arcs use exact NURB
+        profile that is not a line or an arc. Lines and arcs use exact rational Bezier
         representation with 2 and 3 points, respectively. The default is 4.
     n_points_vert : int, optional
         Number of 2D profile slices used for generating 3D surfaces. The default is 4.
@@ -106,7 +106,7 @@ class GearBuilder(GearToNurbs):
                 f"Spline generation time: {time.time()-start_builder:.5f} seconds"
             )
             bot_cover = self.generate_cover(
-                self.nurb_profile_stacks[0][0], self.gear_stacks[0][0]
+                self.spline_profile_stacks[0][0], self.gear_stacks[0][0]
             )
             z_bot = self.gear_stacks[0][0].transform.center[2]
             z_top = self.gear_stacks[-1][-1].transform.center[2]
@@ -122,7 +122,7 @@ class GearBuilder(GearToNurbs):
                 logging.info(f"Extrusion time: {time.time()-time_extrude:.5f} seconds")
             else:
                 top_cover = self.generate_cover(
-                    self.nurb_profile_stacks[-1][-1], self.gear_stacks[-1][-1]
+                    self.spline_profile_stacks[-1][-1], self.gear_stacks[-1][-1]
                 )
                 surfaces = self.gen_side_surfaces()
                 if gear.tooth_param.inside_teeth:
@@ -336,19 +336,21 @@ class GearBuilder(GearToNurbs):
         return ring_surf
 
     def generate_cover(
-        self, nurb_stack: GearRefProfileExtended, gear_stack: GearRefProfileExtended
+        self, spline_stack: GearRefProfileExtended, gear_stack: GearRefProfileExtended
     ):
 
         if self.gear.cone.cone_angle != 0:
 
             if not self.gear.tooth_param.inside_teeth:
-                curve = crv.NURBSCurve.from_curve_chain(nurb_stack.tooth_profile_closed)
+                curve = crv.RationalBezierChain.from_curve_chain(
+                    spline_stack.tooth_profile_closed
+                )
                 splines = gen_splines(curve)
 
                 face_tooth = bd.Face.make_surface(bd.Wire(splines))
 
-                cover_edge_curve = crv.NURBSCurve(
-                    nurb_stack.rd_curve, nurb_stack.rd_connector
+                cover_edge_curve = crv.RationalBezierChain(
+                    spline_stack.rd_curve, spline_stack.rd_connector
                 )
                 cover_edge = bd.Edge() + gen_splines(cover_edge_curve)
 
@@ -356,7 +358,7 @@ class GearBuilder(GearToNurbs):
                 cover_edge = cover_edge + [
                     cover_edge.rotate(
                         axis=bd.Axis.Z,
-                        angle=(j + 1) * nurb_stack.pitch_angle * 180 / PI,
+                        angle=(j + 1) * spline_stack.pitch_angle * 180 / PI,
                     )
                     for j in range(num_teeth - 1)
                 ]
@@ -364,13 +366,15 @@ class GearBuilder(GearToNurbs):
 
                 out_face = cover_face + [
                     face_tooth.rotate(
-                        axis=bd.Axis.Z, angle=j * nurb_stack.pitch_angle * 180 / PI
+                        axis=bd.Axis.Z, angle=j * spline_stack.pitch_angle * 180 / PI
                     )
                     for j in range(num_teeth)
                 ]
                 return out_face
             else:
-                curve = crv.NURBSCurve.from_curve_chain(nurb_stack.profile_closed)
+                curve = crv.RationalBezierChain.from_curve_chain(
+                    spline_stack.profile_closed
+                )
                 splines = gen_splines(curve)
                 face_tooth = bd.Face.make_surface(bd.Wire(splines))
                 num_teeth = self.gear.tooth_param.num_teeth_act
@@ -378,7 +382,8 @@ class GearBuilder(GearToNurbs):
                 out_face = bd.Face.fuse(
                     *[
                         face_tooth.rotate(
-                            axis=bd.Axis.Z, angle=j * nurb_stack.pitch_angle * 180 / PI
+                            axis=bd.Axis.Z,
+                            angle=j * spline_stack.pitch_angle * 180 / PI,
                         )
                         for j in range(num_teeth)
                     ]
@@ -390,13 +395,13 @@ class GearBuilder(GearToNurbs):
         else:
 
             num_teeth = self.gear.tooth_param.num_teeth_act
-            curve = cover_profile_curve(nurb_stack)
+            curve = cover_profile_curve(spline_stack)
             profile_edge_time = time.time()
             # rotating control points and joining all edges once is much cheaper
             # than rotating and fusing Wires of each tooth
             edges = []
             for j in range(num_teeth):
-                rot = rot_z(nurb_stack.pitch_angle * j)
+                rot = rot_z(spline_stack.pitch_angle * j)
                 for sub_curve in curve.get_curves():
                     edges.append(
                         bd.Edge.make_bezier(
@@ -429,8 +434,10 @@ class GearBuilder(GearToNurbs):
     def is_prismatic(self, tol=1e-7):
         """Returns True if the bottom and top 2D profiles are identical, meaning the
         gear can be generated by extruding the bottom cover."""
-        curves_bot = cover_profile_curve(self.nurb_profile_stacks[0][0]).get_curves()
-        curves_top = cover_profile_curve(self.nurb_profile_stacks[-1][-1]).get_curves()
+        curves_bot = cover_profile_curve(self.spline_profile_stacks[0][0]).get_curves()
+        curves_top = cover_profile_curve(
+            self.spline_profile_stacks[-1][-1]
+        ).get_curves()
         if len(curves_bot) != len(curves_top):
             return False
         for c_bot, c_top in zip(curves_bot, curves_top):
@@ -443,7 +450,7 @@ class GearBuilder(GearToNurbs):
         return True
 
 
-class GearBuilder_old(GearToNurbs):
+class GearBuilder_old(GearToSplines):
     """A class for building Part objects from gear profiles."""
 
     def __init__(
@@ -478,8 +485,10 @@ class GearBuilder_old(GearToNurbs):
             self.side_surf_data[-1].points[-1, :, :],
             self.side_surf_data[-1].weights[-1, :],
         )
-        top_curve = crv.NURBSCurve.from_points(
-            top_points, knots=self.side_surf_data[-1].knots, weights=top_weights
+        top_curve = crv.RationalBezierChain.from_points(
+            top_points,
+            segment_breaks=self.side_surf_data[-1].segment_breaks,
+            weights=top_weights,
         )
         splines = [self.gen_splines(curve) for curve in top_curve.get_curves()]
         top_surface = bd.Face.make_surface(bd.Wire(splines))
@@ -488,8 +497,10 @@ class GearBuilder_old(GearToNurbs):
             self.side_surf_data[0].points[0, :, :],
             self.side_surf_data[0].weights[0, :],
         )
-        bot_curve = crv.NURBSCurve.from_points(
-            bot_points, knots=self.side_surf_data[0].knots, weights=bot_weights
+        bot_curve = crv.RationalBezierChain.from_points(
+            bot_points,
+            segment_breaks=self.side_surf_data[0].segment_breaks,
+            weights=bot_weights,
         )
         splines = [self.gen_splines(curve) for curve in bot_curve.get_curves()]
         bot_surface = bd.Face.make_surface(bd.Wire(splines))
@@ -627,7 +638,9 @@ def np2v(p: np.ndarray):
 
 
 def gen_splines(curve_bezier: Curve):
-    if isinstance(curve_bezier, NURBSCurve) or isinstance(curve_bezier, CurveChain):
+    if isinstance(curve_bezier, RationalBezierChain) or isinstance(
+        curve_bezier, CurveChain
+    ):
         splines = []
         for curve in curve_bezier.get_curves():
             if curve.active:
@@ -647,9 +660,9 @@ def rot_z(angle: float):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def cover_profile_curve(nurb_stack: GearRefProfileExtended):
-    """NURBS curve of one tooth of the 2D profile, used for flat covers."""
-    curve = crv.NURBSCurve.from_curve_chain(nurb_stack.profile)
+def cover_profile_curve(spline_stack: GearRefProfileExtended):
+    """Rational Bezier chain of one tooth of the 2D profile, used for flat covers."""
+    curve = crv.RationalBezierChain.from_curve_chain(spline_stack.profile)
     curve.del_inactive_curves()
     curve.enforce_continuity()
     return curve
@@ -809,10 +822,27 @@ def solid_from_faces(
     sewing.Perform()
     sewed_shape = sewing.SewedShape()
     if sewed_shape.ShapeType() != TopAbs_SHELL or sewing.NbFreeEdges() > 0:
-        raise RuntimeError(
+        # debug data, visualize e.g. with ocp_vscode show(sewed, free_edges)
+        free_edges = [
+            bd.Edge(sewing.FreeEdge(i)) for i in range(1, sewing.NbFreeEdges() + 1)
+        ]
+        multiple_edges = [
+            bd.Edge(sewing.MultipleEdge(i))
+            for i in range(1, sewing.NbMultipleEdges() + 1)
+        ]
+        if sewed_shape.ShapeType() == TopAbs_SHELL:
+            sewed = bd.Shell(TopoDS.Shell(sewed_shape))
+        else:
+            sewed = bd.Compound(sewed_shape)
+        error = RuntimeError(
             f"Sewing faces did not result in a closed shell, "
-            f"found {sewing.NbFreeEdges()} free edges."
+            f"found {len(free_edges)} free edges, "
+            f"{len(multiple_edges)} multiple edges."
         )
+        error.free_edges = free_edges
+        error.multiple_edges = multiple_edges
+        error.sewed_shape = sewed
+        raise error
     shell = TopoDS.Shell(sewed_shape)
     solid = BRepBuilderAPI_MakeSolid(shell).Solid()
 
@@ -841,29 +871,29 @@ def transform2Location(transform: GearTransform):
 
 
 def generate_boundary_edges(
-    nurbprofile: GearRefProfile,
+    gearprofile: GearRefProfile,
     transform: GearTransform = None,
     angle_range: float = 2 * PI,
 ):
     if transform is None:
         # identity transform by default
         transform = GearTransform()
-    nurb_profile = gearprofile_to_nurb(nurbprofile)
+    spline_profile = gearprofile_to_spline(gearprofile)
     # don't want to get more inputs about num of teeth, but without rounding this can
     # lose 1 tooth
-    N = int(np.round(angle_range / nurbprofile.pitch_angle))
+    N = int(np.round(angle_range / gearprofile.pitch_angle))
 
     curves = []
     for i in range(N):
-        for nurb in nurb_profile.profile.copy().get_curves():
-            if nurb.active:
-                curves.extend([nurb.apply_transform(transform)])
-        transform.angle += nurbprofile.pitch_angle
+        for ratbez in spline_profile.profile.copy().get_curves():
+            if ratbez.active:
+                curves.extend([ratbez.apply_transform(transform)])
+        transform.angle += gearprofile.pitch_angle
 
-    nurbs_curve = crv.NURBSCurve(*curves)
-    nurbs_curve.enforce_continuity()
+    spline_chain = crv.RationalBezierChain(*curves)
+    spline_chain.enforce_continuity()
 
-    return gen_splines(nurbs_curve)
+    return gen_splines(spline_chain)
 
 
 def arc_to_b123d(arc: crv.ArcCurve) -> bd.Edge:
@@ -904,7 +934,9 @@ def line_to_b123d(line: crv.LineCurve) -> bd.Edge:
 def curve_to_edges(curve: crv.Curve):
     if isinstance(curve, crv.CurveChain):
         return [curve_to_edges(curve) for curve in curve.get_curves()]
-    elif isinstance(curve, crv.NURBSCurve) | isinstance(curve, crv.NurbCurve):
+    elif isinstance(curve, crv.RationalBezierChain) | isinstance(
+        curve, crv.RationalBezier
+    ):
         return gen_splines(curve)
     elif isinstance(curve, crv.ArcCurve):
         return [arc_to_b123d(curve)]
@@ -912,12 +944,12 @@ def curve_to_edges(curve: crv.Curve):
         return [line_to_b123d(curve)]
     elif isinstance(curve, crv.TransformedCurve):
         if curve.t_0 != 0 or curve.t_1 != 1:
-            nurb = crv.convert_curve_nurbezier(curve)
-            return gen_splines(nurb)
+            ratbez = crv.convert_curve_ratbezier(curve)
+            return gen_splines(ratbez)
         else:
-            nurb = crv.convert_curve_nurbezier(curve.target_curve)
-            nurb.apply_transform(curve.transform_method)
-            return gen_splines(nurb)
+            ratbez = crv.convert_curve_ratbezier(curve.target_curve)
+            ratbez.apply_transform(curve.transform_method)
+            return gen_splines(ratbez)
     else:
-        nurb = crv.convert_curve_nurbezier(curve)
-        return gen_splines(nurb)
+        ratbez = crv.convert_curve_ratbezier(curve)
+        return gen_splines(ratbez)

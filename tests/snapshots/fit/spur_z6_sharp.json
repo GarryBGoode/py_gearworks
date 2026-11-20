@@ -1,0 +1,41 @@
+{
+ "meta": {
+  "snapshot_version": 1,
+  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "dirty": true,
+  "python": "3.14.7",
+  "platform": "Windows-10-10.0.19045-SP0"
+ },
+ "case": "spur_z6_sharp",
+ "summary": {
+  "profile_dev_max": 0.0003982201222292371,
+  "profile_dev_max_at": "mirror[0].InvoluteCurve",
+  "profile_tan_max": 0.008716117076907847,
+  "profile_tan_max_at": "tooth[0].InvoluteCurve",
+  "join_tan_max": 0.0,
+  "join_tan_max_at": "",
+  "join_gap_max": 0.0,
+  "join_gap_max_at": "tooth[0].InvoluteCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "exact_join_gap_max": 6.360405598072857e-14,
+  "exact_join_gap_max_at": "tooth[0].InvoluteCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "profile_sphere_max": 0.0,
+  "profile_sphere_max_at": "",
+  "exact_sphere_max": 0.0,
+  "exact_sphere_max_at": "",
+  "surface_dev_max": 0.0003979931485358002,
+  "surface_dev_max_at": "tooth[0].InvoluteCurve",
+  "seam_tan_max": 0.0,
+  "seam_tan_max_at": "",
+  "weight_min": 0.8660254039236113,
+  "weight_max": 1.092947970408881
+ },
+ "optimizer": {
+  "profile_fits": 4,
+  "profile_status_counts": {
+   "0": 4
+  },
+  "profile_nit_max": 33,
+  "surface_fits": 0,
+  "surface_status_counts": {}
+ }
+}

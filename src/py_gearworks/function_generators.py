@@ -400,7 +400,7 @@ def interpolate(x, x0, x1, y0, y1):
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
-def nurbezier(t, points, weights):
+def ratbezier(t, points, weights):
     """Non-uniform rational bezier curve evaluation at parameter t."""
     n = points.shape[0]
     point2 = points * weights.reshape(n, 1)
@@ -426,8 +426,8 @@ def bezier_diff_t(t, points, n=1):
     return diffpoints_bez
 
 
-def nurbezier_diff_t(t, points, weights):
-    """Derivative of a NURB segment by t"""
+def ratbezier_diff_t(t, points, weights):
+    """Derivative of a rational bezier segment by t"""
     n = points.shape[0]
     wpoints = points * weights.reshape(n, 1)
     diffpoints = (n - 1) * (wpoints[1:] - wpoints[:-1])
@@ -479,8 +479,8 @@ def bezier_diff_p(t, n):
         return out_points
 
 
-def nurbezier_diff_points(t, n, weights):
-    """the derivative of a nurb segment by points"""
+def ratbezier_diff_points(t, n, weights):
+    """the derivative of a rational bezier segment by points"""
     if not isinstance(t, np.ndarray):
         t = np.array([t])
         single_t = True
@@ -498,8 +498,8 @@ def nurbezier_diff_points(t, n, weights):
         return outval
 
 
-def nurbezier_diff_weights(t, points, weights):
-    """Derivative of a NURB segment by weights"""
+def ratbezier_diff_weights(t, points, weights):
+    """Derivative of a rational bezier segment by weights"""
     if not isinstance(t, np.ndarray):
         t = np.array([t])
         single_t = True
@@ -509,7 +509,7 @@ def nurbezier_diff_weights(t, points, weights):
     # axis 0: t values, , axis 1 : weights/num degree, axis 2: control point dim
 
     n = points.shape[0]
-    nurbez = nurbezier(t, points, weights)
+    ratbez = ratbezier(t, points, weights)
     bezier_diffp = bezier_diff_p(t, n)
     bezier_weights = bezierdc(t, weights)
     diffpart_1 = (
@@ -521,14 +521,14 @@ def nurbezier_diff_weights(t, points, weights):
         bezier_diffp[:, :, np.newaxis] / bezier_weights[:, np.newaxis, np.newaxis]
     )
 
-    out = diffpart_1 - diffpart_2 * nurbez[:, np.newaxis, :]
+    out = diffpart_1 - diffpart_2 * ratbez[:, np.newaxis, :]
     if single_t:
         return out.squeeze()
     else:
         return out
 
 
-def nurbezier_surface(u, v, points, weights):
+def ratbezier_surface(u, v, points, weights):
     # u is for first coord (dimension), v is for second dimension
     n_0 = points.shape[0]
     n_1 = points.shape[1]
@@ -537,16 +537,16 @@ def nurbezier_surface(u, v, points, weights):
     for ii in range(n_0):
         rowpoints = points[ii, :]
         rowweights = weights[ii, :]
-        q.append(nurbezier(v, rowpoints, rowweights))
+        q.append(ratbezier(v, rowpoints, rowweights))
         qw.append(bezier(v, rowweights))
 
     qpoints = np.stack(q, axis=0)
     qweights = np.stack(qw, axis=0)
-    p_out = nurbezier(u, qpoints, qweights)
+    p_out = ratbezier(u, qpoints, qweights)
     return p_out
 
 
-def nurbezier_surface_2(u, v, points, weights):
+def ratbezier_surface_2(u, v, points, weights):
     n, m = points.shape[:2]
     cn = bezier_coeff(u, n)
     cm = bezier_coeff(v, m)
@@ -560,7 +560,7 @@ def nurbezier_surface_2(u, v, points, weights):
     return np.sum(parts, axis=0) / np.sum(weights_bezier)
 
 
-def calc_nurbezier_arc(p0, p2, center):
+def calc_ratbezier_arc(p0, p2, center):
     """Returns points and weights of a quadratic non-uniform bezier segment representing
     an arc of a circle defined by the points p0, p2, and the center."""
     pmid = (p0 + p2) / 2

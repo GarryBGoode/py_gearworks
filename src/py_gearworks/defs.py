@@ -49,3 +49,4 @@ UNIT3X3 = np.eye(3)
 
 # Labels
 LABEL_INVOLUTE_FLANK = "involute_flank"
+LABEL_UNDERCUT = "undercut"

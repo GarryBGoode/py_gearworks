@@ -833,7 +833,7 @@ def fit_bezier_hermite_quadratic(target_curve: Curve):
     return points
 
 
-def fit_nurb_points(
+def fit_ratbezier_points(
     target_points: np.ndarray, n_points=4, force_2D=False, initpoints=None
 ):
     N_target = target_points.shape[0]
@@ -882,10 +882,10 @@ def fit_nurb_points(
 
     def cost_fun_combined(x):
         points, weights, t = point_allocator(x)
-        diff = (target_points[:, :N_Dim] - nurbezier(t, points, weights)) * scaler
-        deriv_dpoints = -nurbezier_diff_points(t, points.shape[0], weights)
-        deriv_dweights = -nurbezier_diff_weights(t, points, weights)
-        deriv_dt = -nurbezier_diff_t(t, points, weights)
+        diff = (target_points[:, :N_Dim] - ratbezier(t, points, weights)) * scaler
+        deriv_dpoints = -ratbezier_diff_points(t, points.shape[0], weights)
+        deriv_dweights = -ratbezier_diff_weights(t, points, weights)
+        deriv_dt = -ratbezier_diff_t(t, points, weights)
         dp = deriv_dpoints.T @ diff
         dt = np.diag(diff @ deriv_dt.T)
         dw = np.einsum("ij,ikj->k", diff, deriv_dweights)
@@ -904,7 +904,7 @@ def fit_nurb_points(
     )
 
     logging.debug(
-        f"Nurbs point fit stats: n_iter: {sol.nit}, nfev: {sol.nfev}, status: {sol.status}"
+        f"Rational Bezier point fit stats: n_iter: {sol.nit}, nfev: {sol.nfev}, status: {sol.status}"
     )
     logging.debug(f"Final cost: {sol.fun}")
     logging.debug(f"message: {sol.message}")
@@ -914,7 +914,7 @@ def fit_nurb_points(
     return sol, points, weights
 
 
-def fit_nurb_optim(
+def fit_ratbezier_optim(
     target_curve: Curve, n_points=4, force_2D=False, samp_ratio=1.5, initguess=None
 ):
     N_Dim = 2 if force_2D else 3
@@ -946,7 +946,7 @@ def fit_nurb_optim(
             )[1:-1]
     else:
         initpoints = initguess
-    sol, points, weights = fit_nurb_points(
+    sol, points, weights = fit_ratbezier_points(
         target_points, n_points, force_2D=force_2D, initpoints=initpoints
     )
     if force_2D:
@@ -957,27 +957,27 @@ def fit_nurb_optim(
     return sol, points, weights
 
 
-def convert_curve_nurbezier(input_curve: Curve, skip_inactive=True, **kwargs):
-    """Convert a curve to a NURBS curve.
+def convert_curve_ratbezier(input_curve: Curve, skip_inactive=True, **kwargs):
+    """Convert a curve to a rational Bezier curve.
 
-    If the input is a single Curve, it is converted to a NURB curve. If the input is a CurveChain,
-    it is converted to NURBS.
-    If the input is an arc (ArcCurve) shorter tha 180deg, it is converted to a 3-point NURB with exact solution.
-    If the input is a LineCurve, it is converted to a 2-point NURB.
+    If the input is a single Curve, it is converted to a RationalBezier curve. If the input is a CurveChain,
+    it is converted to a RationalBezierChain.
+    If the input is an arc (ArcCurve) shorter tha 180deg, it is converted to a 3-point RationalBezier with exact solution.
+    If the input is a LineCurve, it is converted to a 2-point RationalBezier.
     Otherwise conversion is done via approximation using optimization."""
     if hasattr(input_curve, "__iter__"):
         out_curve_list = []
         for curve in input_curve:
             if curve.active or not skip_inactive:
-                out_curve_list.append(convert_curve_nurbezier(curve, **kwargs))
-        return NURBSCurve(*out_curve_list)
+                out_curve_list.append(convert_curve_ratbezier(curve, **kwargs))
+        return RationalBezierChain(*out_curve_list)
 
     else:
-        if isinstance(input_curve, NurbCurve):
+        if isinstance(input_curve, RationalBezier):
             return input_curve
         elif isinstance(input_curve, TransformedCurve):
             transform = input_curve.transform_method
-            convert = convert_curve_nurbezier(input_curve.target_curve, **kwargs)
+            convert = convert_curve_ratbezier(input_curve.target_curve, **kwargs)
             convert.apply_transform(transform)
             return convert
         elif isinstance(input_curve, LineCurve):
@@ -985,15 +985,14 @@ def convert_curve_nurbezier(input_curve: Curve, skip_inactive=True, **kwargs):
             bz_weights = np.ones((2))
         elif isinstance(input_curve, ArcCurve):
             if abs(input_curve.angle) < PI:
-                bz_points, bz_weights = calc_nurbezier_arc(
+                bz_points, bz_weights = calc_ratbezier_arc(
                     input_curve(0), input_curve(1), input_curve.center
                 )
             else:
-                sol, bz_points, bz_weights = fit_nurb_optim(input_curve, **kwargs)
+                sol, bz_points, bz_weights = fit_ratbezier_optim(input_curve, **kwargs)
         else:
-            sol, bz_points, bz_weights = fit_nurb_optim(input_curve, **kwargs)
-        # out_curve = Curve(nurbezier,params={'points':bz_points,'weights':bz_weights})
-        out_curve = NurbCurve(bz_points, bz_weights, active=input_curve.active)
+            sol, bz_points, bz_weights = fit_ratbezier_optim(input_curve, **kwargs)
+        out_curve = RationalBezier(bz_points, bz_weights, active=input_curve.active)
 
     return out_curve
 
@@ -1206,9 +1205,18 @@ class ArcCurve(Curve):
         ).as_matrix()
 
     def arcfunc(self, t):
-        rot_arc = scp_Rotation.from_euler("z", self._angle * t).as_matrix()
-        points = self._rotmat @ rot_arc @ (RIGHT * self._radius) + self._center
-        return points
+        angle = self._angle * np.asarray(t)
+        cos_angle = np.cos(angle)
+        sin_angle = np.sin(angle)
+        local_points = np.stack(
+            (
+                self._radius * (cos_angle * RIGHT[0] - sin_angle * RIGHT[1]),
+                self._radius * (sin_angle * RIGHT[0] + cos_angle * RIGHT[1]),
+                np.full_like(angle, self._radius * RIGHT[2]),
+            ),
+            axis=-1,
+        )
+        return local_points @ self._rotmat.T + self._center
 
     def update_lengths(self):
         self.length = self.radius * self.angle
@@ -1607,9 +1615,10 @@ class RotatedCurve(TransformedCurve):
         super().__init__(rotate_func, curve)
 
 
-class NurbCurve(Curve):
-    """Class to represent a NURB (a single piece of non-universial rational bezier)
-    curve as a Curve."""
+class RationalBezier(Curve):
+    """Class to represent a Rational Bezier (bezier with weights) curve as a Curve.
+    A single rational Bezier segment. Chains of segments are RationalBezierChain.
+    """
 
     def __init__(self, points, weights, active=True):
         self.points = points
@@ -1619,7 +1628,7 @@ class NurbCurve(Curve):
         )
 
     def function(self, t):
-        return nurbezier(t, self.points, self.weights)
+        return ratbezier(t, self.points, self.weights)
 
     def reverse(self):
         self.points = np.flip(self.points, axis=0)
@@ -1635,11 +1644,13 @@ class NurbCurve(Curve):
         return self
 
 
-class NURBSCurve(CurveChain):
-    """Class to represent a NURBS curve chain as a CurveChain of NURB curves."""
+class RationalBezierChain(CurveChain):
+    """Class to represent a Rational Bezier curve chain as a CurveChain of Rational Bezier curves.
+    Equivalent to a B-spline with internal knots of full multiplicity, but stored as segments, and the degree can change from segment to segment.
+    """
 
-    def __init__(self, *curves: "NurbCurve", active=True, **kwargs):
-        self.curves: NurbCurve = [*curves]
+    def __init__(self, *curves: "RationalBezier", active=True, **kwargs):
+        self.curves: RationalBezier = [*curves]
         self._active = active
         self.update_lengths()
 
@@ -1658,8 +1669,8 @@ class NURBSCurve(CurveChain):
         if newpoints.shape != self.points.shape:
             raise ValueError("New points shape must match the old one")
         for k, curve in enumerate(self.curves):
-            # knots start with 0 which is the first point
-            idx = self.knots[k]
+            # break points start with 0 which is the first point
+            idx = self.segment_breaks[k]
             curve.points = newpoints[idx : idx + curve.n_points]
 
     @property
@@ -1669,7 +1680,7 @@ class NURBSCurve(CurveChain):
         return out_arr
 
     @property
-    def knots(self):
+    def segment_breaks(self):
         out_arr = np.array([0])
         for curve in self.curves:
             out_arr = np.append(out_arr, curve.n_points - 1 + out_arr[-1])
@@ -1699,15 +1710,15 @@ class NURBSCurve(CurveChain):
                     self.curves[k].points[j] = p
 
     @classmethod
-    def from_points(cls, points, knots, weights=None, active=True):
+    def from_points(cls, points, segment_breaks, weights=None, active=True):
         if weights is None:
             weights = np.ones((points.shape[0]))
         curves = []
-        for k in range(len(knots) - 1):
+        for k in range(len(segment_breaks) - 1):
             curves.append(
-                NurbCurve(
-                    points[knots[k] : knots[k + 1] + 1],
-                    weights[knots[k] : knots[k + 1] + 1],
+                RationalBezier(
+                    points[segment_breaks[k] : segment_breaks[k + 1] + 1],
+                    weights[segment_breaks[k] : segment_breaks[k + 1] + 1],
                     active=active,
                 )
             )
@@ -1721,10 +1732,10 @@ class NURBSCurve(CurveChain):
     @classmethod
     def from_curve_chain(cls, curve_chain: CurveChain):
         check = all(
-            [isinstance(curve, NurbCurve) for curve in curve_chain.get_curves()]
+            [isinstance(curve, RationalBezier) for curve in curve_chain.get_curves()]
         )
         if not check:
-            raise ValueError("All curves of chain must be NurbCurves")
+            raise ValueError("All curves of chain must be RationalBezier curves")
         else:
             return cls(*curve_chain.get_curves(), active=curve_chain.active)
 

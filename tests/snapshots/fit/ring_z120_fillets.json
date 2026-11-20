@@ -1,0 +1,41 @@
+{
+ "meta": {
+  "snapshot_version": 1,
+  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "dirty": true,
+  "python": "3.14.7",
+  "platform": "Windows-10-10.0.19045-SP0"
+ },
+ "case": "ring_z120_fillets",
+ "summary": {
+  "profile_dev_max": 2.5042608032763927e-05,
+  "profile_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
+  "profile_tan_max": 0.00020566001268229687,
+  "profile_tan_max_at": "tooth[1].InvoluteCurve[involute_flank]",
+  "join_tan_max": 0.00020571913981603677,
+  "join_tan_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "join_gap_max": 0.0,
+  "join_gap_max_at": "rd.ArcCurve | tooth[0].ArcCurve",
+  "exact_join_gap_max": 6.310337741954085e-13,
+  "exact_join_gap_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "profile_sphere_max": 0.0,
+  "profile_sphere_max_at": "",
+  "exact_sphere_max": 0.0,
+  "exact_sphere_max_at": "",
+  "surface_dev_max": 2.5034190334134414e-05,
+  "surface_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
+  "seam_tan_max": 0.00020571913722863748,
+  "seam_tan_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "weight_min": 0.8077371981869259,
+  "weight_max": 1.0003236068023
+ },
+ "optimizer": {
+  "profile_fits": 2,
+  "profile_status_counts": {
+   "0": 2
+  },
+  "profile_nit_max": 5,
+  "surface_fits": 0,
+  "surface_status_counts": {}
+ }
+}

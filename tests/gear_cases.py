@@ -62,7 +62,7 @@ class GearCase:
 
 
 # Rack tooth becomes sharp at h = (pi/4) / tan(alpha) = 2.158 module for alpha=20deg.
-_SHARP_RACK_HEIGHT = (PI / 4) / np.tan(20 * PI / 180)
+_SHARP_RACK_HEIGHT = (PI / 4) / np.tan(20 * PI / 180) * 1.1
 _SHARP_GEAR_PROFILE_SHIFT = 0.5
 
 # Bevel pinion / gear pair, 90deg shaft angle.
@@ -73,7 +73,7 @@ _BEVEL_PAIR_CONE_ANGLES = pgw.cone_angle_from_teeth(12, 60)
 # are the rolling circle diameter: 2 * r_roll = m/2.
 _ROOTS_Z = 3
 _ROOTS_ROLL_COEFF = 1 / (2 * _ROOTS_Z)
-_ROOTS_HEIGHT_COEFF = 0.5
+_ROOTS_HEIGHT_COEFF = 0.55
 
 
 GEAR_CASES = [
@@ -320,8 +320,6 @@ if __name__ == "__main__":
     pairs_half_height = max(
         p.bounding_box().size.Y / 2 for _, parts in pairs for p in parts
     )
-    row_pairs = _view_row(
-        pairs, y=-(singles_half_height + pairs_half_height + 2 * GAP)
-    )
+    row_pairs = _view_row(pairs, y=-(singles_half_height + pairs_half_height + 2 * GAP))
 
     show(*row_singles, *row_pairs)
