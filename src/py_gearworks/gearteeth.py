@@ -12,7 +12,7 @@
 
 from py_gearworks.base_classes import *
 from py_gearworks.function_generators import *
-from py_gearworks import curve as crv
+import py_gearworks.curves as crv
 from py_gearworks.defs import *
 from scipy.optimize import root, minimize
 from scipy.spatial.transform import Rotation as scp_Rotation
@@ -477,16 +477,12 @@ def generate_involute_rack_curve(
         alpha = pressure_angle
         conic_transform = ConicData(cone_angle=cone_angle, base_radius=pitch_radius)
 
-        def rack_flank_func(t, a):
-            axis1 = scp_Rotation.from_euler("x", -alpha).apply(OUT)
-            v0 = conic_transform.R * RIGHT
-            an1 = t * np.cos(alpha)
-            v1 = scp_Rotation.from_rotvec(-axis1 * an1).apply(v0)
-            v2 = scp_Rotation.from_euler("z", t + a).apply(v1)
-            return v2
-
+        # the rack of a spherical involute bevel gear is the crown gear, its flank
+        # is a spherical involute (not a great circle, that would be the octoid)
         an_tooth_sph = conic_transform.r / conic_transform.R * pitch_intersect_angle
-        curve1 = crv.Curve(rack_flank_func, t0=-1, t1=1, params={"a": -an_tooth_sph})
+        curve1 = crv.SphericalInvoluteCurve.crown_rack_flank(
+            conic_transform.R, alpha, angle=-an_tooth_sph, t0=-1, t1=1
+        )
 
         sol2 = root(
             lambda t: np.arcsin(curve1(t[0])[2] / conic_transform.R)

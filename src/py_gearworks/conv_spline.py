@@ -11,7 +11,7 @@
 
 import py_gearworks.core as pgw
 import numpy as np
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 from scipy.optimize import minimize
 from py_gearworks.defs import *
 from py_gearworks.function_generators import *

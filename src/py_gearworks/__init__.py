@@ -1,5 +1,5 @@
 from importlib.metadata import version, PackageNotFoundError
-from py_gearworks.curve import *
+from py_gearworks.curves import *
 from py_gearworks.defs import *
 from py_gearworks.function_generators import *
 from py_gearworks.conv_spline import *

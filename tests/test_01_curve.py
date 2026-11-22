@@ -9,10 +9,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 import matplotlib.pyplot as plt
 import numpy as np
 from py_gearworks.defs import *
+from py_gearworks.curves.curve_base import numeric_derivative
+from py_gearworks.function_generators import angle_between_vectors, vectorize
 import pytest as pytest
 
 
@@ -33,7 +35,6 @@ def test_curve_length_param(radius, t):
         active=True,
         t0=-1,
         t1=1,
-        params={"radius": radius},
         enable_vectorize=True,
         lenght_approx_ndiv=101,
     )
@@ -45,28 +46,6 @@ def test_curve_length_param(radius, t):
     expected = np.array([np.cos((1 - t) * np.pi), np.sin((1 - t) * np.pi), 0]) * radius
 
     assert curve1(t) == pytest.approx(expected, rel=1e-3, abs=1e-3)
-
-
-@pytest.mark.parametrize("t", np.linspace(0, 1, 31))
-def test_curve_algebra(t):
-    """
-    Test the algebraic operations of the curve class.
-    """
-
-    def arc(t, radius=1):
-        return np.array([radius * np.cos(t), radius * np.sin(t), 0])
-
-    curve1 = crv.Curve(
-        arc, active=True, t0=0, t1=np.pi, params={"radius": 1}, enable_vectorize=True
-    )
-    curve2 = crv.Curve(
-        arc, active=True, t0=0, t1=np.pi, params={"radius": 1.5}, enable_vectorize=True
-    )
-
-    # averaging here should result in an arc with radius 1.5
-    curve_mix = (curve1 + curve1 * 2) / 2
-
-    assert curve_mix(t) == pytest.approx(curve2(t), rel=1e-3, abs=1e-3)
 
 
 def test_curve_chain():
@@ -94,6 +73,286 @@ def test_curve_chain():
     diffs = np.linalg.norm(chain(tvals[0:-1]) - chain(tvals[1:]), axis=1)
     # points evenly spaced in t should have relatively equal distances
     assert np.std(diffs / np.mean(diffs)) < 1e-1
+
+
+def _analytic_curves():
+    return {
+        "involute": crv.InvoluteCurve(r=2, t0=0, t1=1.2, angle=0.3),
+        "undercut": crv.InvoluteCurve(
+            r=2, t0=0, t1=-1, v_offs=np.array([-0.4, 0.2, 0.1])
+        ),
+        "epicycloid": crv.CycloidCurve(rb=3, rc=0.5, t0=0, t1=0.8),
+        "hypocycloid": crv.CycloidCurve(rb=3, rc=-0.5, t0=0, t1=0.8),
+        "trochoid": crv.CycloidCurve(
+            rb=3, rc=0.5, v_offs=np.array([0.1, 0.05, 0]), t0=-0.3, t1=0.9
+        ),
+        "arc": crv.ArcCurve(radius=1.5, angle=2.0, center=np.array([1.0, 2, 0])),
+        "line": crv.LineCurve(np.array([0.0, 0, 0]), np.array([1.0, 2, 3])),
+        "sph_involute": crv.SphericalInvoluteCurve(
+            r=0.8, c_sphere=0.5, t0=0, t1=1.2, angle=0.3
+        ),
+        "sph_involute_neg": crv.SphericalInvoluteCurve(
+            r=0.8, c_sphere=-0.5, t0=0, t1=1.2
+        ),
+        # offset with a component normal to the rolling plane: elliptic case
+        "sph_undercut": crv.SphericalInvoluteCurve(
+            r=0.8, c_sphere=0.5, t0=0, t1=-1, v_offs=np.array([0.1, -0.07, 0.05])
+        ),
+        "cone_epicycloid": crv.CycloidConicCurve(rb=0.8, rc=0.3, C=0.5, t0=0, t1=0.8),
+        "cone_hypocycloid": crv.CycloidConicCurve(
+            rb=0.8, rc=-0.3, C=0.5, t0=-0.5, t1=0
+        ),
+    }
+
+
+def _modified(curve, variant):
+    curve = curve.copy()
+    if variant == "trimmed":
+        curve.set_start_and_end_on(0.2, 0.7)
+    elif variant == "reversed":
+        curve.set_start_on(0.1)
+        curve.reverse()
+    return curve
+
+
+@pytest.mark.parametrize("variant", ["plain", "trimmed", "reversed"])
+@pytest.mark.parametrize("name", list(_analytic_curves()))
+def test_analytic_length_param(name, variant):
+    """Exact length and length-proportional parameter of the analytic curves."""
+    curve = _modified(_analytic_curves()[name], variant)
+    s = np.linspace(0, 1, 4001)
+    chords = np.linalg.norm(np.diff(curve(s), axis=0), axis=1)
+    # chord sum converges to the length from below, with O(h^2)
+    assert chords.sum() == pytest.approx(curve.length, rel=1e-6)
+    # equal s steps give equal arc lengths: each chord is the arc length step up
+    # to its O(h^3) chord-arc difference
+    assert np.max(np.abs(chords / (curve.length / 4000) - 1)) < 1e-4
+    assert curve.t2s(curve.s2t(s)) == pytest.approx(s, abs=1e-12)
+
+
+@pytest.mark.parametrize("variant", ["plain", "trimmed", "reversed"])
+@pytest.mark.parametrize("name", list(_analytic_curves()))
+def test_analytic_derivative(name, variant):
+    """Analytic derivatives in s against numeric differentiation."""
+    curve = _modified(_analytic_curves()[name], variant)
+    s = np.linspace(0.05, 0.95, 7)
+    d1 = curve.derivative(s)
+    d2 = curve.derivative(s, n=2)
+    d1_num = numeric_derivative(curve, s, 0, 1, 1e-5)
+    d2_num = numeric_derivative(curve, s, 0, 2, 1e-4)
+    assert d1 == pytest.approx(d1_num, abs=1e-6 * curve.length)
+    assert d2 == pytest.approx(d2_num, abs=1e-3 * curve.length**2)
+    # arc length parametrization: |dp/ds| = L, d2p/ds2 normal to dp/ds
+    assert np.linalg.norm(d1, axis=1) == pytest.approx(curve.length, rel=1e-12)
+    assert np.sum(d1 * d2, axis=1) == pytest.approx(0, abs=1e-9 * curve.length**3)
+
+
+def test_involute_curvature():
+    """|d2p/ds2| = L^2 kappa, with the involute curvature kappa = 1 / (r t)."""
+    curve = crv.InvoluteCurve(r=2, t0=0.05, t1=1.2)
+    s = np.linspace(0, 1, 9)
+    kappa = 1 / (2 * curve.s2t(s))
+    d2 = curve.derivative(s, n=2)
+    assert np.linalg.norm(d2, axis=1) == pytest.approx(
+        curve.length**2 * kappa, rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    "curve",
+    [
+        crv.InvoluteCurve(r=2, t0=0, t1=1.2),
+        crv.CycloidCurve(rb=3, rc=0.5, t0=0, t1=0.8),
+    ],
+    ids=["involute", "epicycloid"],
+)
+def test_cusp_tangent(curve):
+    """At a cusp (zero speed) the one-sided tangent limits are returned."""
+    d_fwd = curve.derivative(0, direction=1)
+    d_num = numeric_derivative(curve, 0, 1, 1, 1e-6)
+    assert np.linalg.norm(d_fwd) == pytest.approx(curve.length)
+    assert angle_between_vectors(d_fwd, d_num) < 1e-2
+    reversed_curve = curve.reversed()
+    assert reversed_curve.derivative(1, direction=-1) == pytest.approx(-d_fwd)
+
+
+@pytest.mark.parametrize(
+    "curve",
+    [
+        crv.OctoidCurve(r=0.8, c_sphere=0.5, t0=0, t1=1.0, alpha=0.35),
+        crv.CycloidConicCurve(
+            rb=0.8, rc=0.3, C=0.5, t0=0, t1=0.8, v_offs=np.array([0.05, 0.03, 0])
+        ),
+        crv.OctoidLineOfContactCurve(r=0.8, c_sphere=0.5, alpha=0.35),
+    ],
+    ids=["octoid", "cone_trochoid", "octoid_line_of_contact"],
+)
+def test_analytic_derivative_sampled_length(curve):
+    """Curves with sampled length map: exact natural derivatives, and s-derivatives
+    of the curve as evaluated (piecewise linear t(s)), checked at segment midpoints
+    of the map, away from its kinks."""
+    t = np.linspace(0.1, 0.7, 5)
+    for n, h in ((1, 1e-5), (2, 1e-4)):
+        d_num = numeric_derivative(curve._eval_natural, t, 0, n, h)
+        assert curve.natural_derivative(t, n) == pytest.approx(d_num, abs=1e-6)
+    for variant in ("plain", "reversed"):
+        c = _modified(curve, variant)
+        s = (c.len_map.s[:-1] + c.len_map.s[1:]) / 2
+        scale = c.length
+        assert c.derivative(s) == pytest.approx(
+            numeric_derivative(c, s, 0, 1, 1e-6), abs=1e-7 * scale
+        )
+        assert c.derivative(s, n=2) == pytest.approx(
+            numeric_derivative(c, s, 0, 2, 1e-4), abs=1e-4 * scale**2
+        )
+        # one-sided at the nodes: the segment after / before the node
+        node = c.len_map.s[3]
+        fwd = numeric_derivative(c, node, 1, 1, 1e-7)
+        bwd = numeric_derivative(c, node, -1, 1, 1e-7)
+        assert c.derivative(node, direction=1) == pytest.approx(fwd, abs=1e-5 * scale)
+        assert c.derivative(node, direction=-1) == pytest.approx(bwd, abs=1e-5 * scale)
+
+
+def _numpy_like_curves():
+    curves = dict(_analytic_curves())
+    curves["octoid"] = crv.OctoidCurve(r=0.8, c_sphere=0.5, t0=0, t1=1.0, alpha=0.35)
+    curves["octoid_line_of_contact"] = crv.OctoidLineOfContactCurve(
+        r=0.8, c_sphere=0.5, alpha=0.35
+    )
+    curves["crown_rack_flank"] = crv.SphericalInvoluteCurve.crown_rack_flank(7.0, 0.35)
+    curves["rational_bezier"] = crv.RationalBezier(
+        np.array([[0.0, 0, 0], [1, 1, 0], [2, 0, 1]]), np.array([1.0, 0.7, 1])
+    )
+    curves["chain"] = crv.CurveChain(
+        crv.LineCurve(np.array([0.0, 0, 0]), np.array([1.0, 0, 0])),
+        crv.ArcCurve.from_2_point_curvature(
+            np.array([1.0, 0, 0]), np.array([2.0, 1, 0]), curvature=1
+        ),
+        crv.InvoluteCurve(r=2, t0=0.1, t1=0.8).transformed(
+            crv.AffineTransform.translation(np.array([3.0, 0, 0]))
+        ),
+    )
+    curves["mirrored_involute"] = crv.MirroredCurve(
+        crv.InvoluteCurve(r=2, t0=0, t1=1.2), plane_normal=UP
+    )
+    return curves
+
+
+@pytest.mark.parametrize("name", list(_numpy_like_curves()))
+def test_numpy_like(name):
+    """Scalar s gives one point (3,), (N,) s gives (N, 3), for points and
+    derivatives, and the array result equals the scalar results."""
+    curve = _numpy_like_curves()[name]
+    s = np.linspace(-0.1, 1.1, 13)
+    for evaluate in (
+        curve,
+        curve.derivative,
+        lambda x: curve.derivative(x, n=2),
+    ):
+        assert np.shape(evaluate(0.3)) == (3,)
+        assert np.shape(evaluate(np.float64(0.3))) == (3,)
+        points = evaluate(s)
+        assert points.shape == (13, 3)
+        scalar = np.stack([evaluate(x) for x in s])
+        assert points == pytest.approx(scalar, rel=1e-9, abs=1e-12)
+
+
+def test_vectorize():
+    """vectorize: shape S input gives S + output shape, extra arguments pass."""
+
+    @vectorize
+    def point(t, scale, offset=0.0):
+        assert np.ndim(t) == 0
+        return np.array([t, 2 * t, 0.0]) * scale + offset
+
+    assert point(0.5, 2).shape == (3,)
+    assert point(np.float64(0.5), 2).shape == (3,)
+    assert point(np.array(0.5), 2).shape == (3,)
+    assert point([0.1, 0.2], 2, offset=1).shape == (2, 3)
+    grid = point(np.ones((4, 5)), 1)
+    assert grid.shape == (4, 5, 3)
+    assert grid[3, 4] == pytest.approx([1, 2, 0])
+    assert point(np.array([]), 1).shape == (0, 3)
+    assert point.__name__ == "point"
+
+
+def _scalar_only(t):
+    # branches on t: does not work with arrays
+    if t < 0.5:
+        return np.array([t, 0.0, 0.0])
+    return np.array([t, t - 0.5, 0.0])
+
+
+def _wrong_broadcast(t):
+    # array input gives (3, N) instead of (N, 3)
+    return np.array([np.cos(t), np.sin(t), 0 * t])
+
+
+def _numpy_native(t):
+    t = np.asarray(t, dtype=float)
+    return np.stack([np.cos(t), np.sin(t), np.zeros_like(t)], axis=-1)
+
+
+@pytest.mark.parametrize(
+    "func, wrapped",
+    [(_scalar_only, True), (_wrong_broadcast, True), (_numpy_native, False)],
+    ids=["scalar_only", "wrong_broadcast", "numpy_native"],
+)
+def test_vectorize_auto_detect(func, wrapped):
+    """Curve wraps its function with vectorize only when it is not numpy-like, and
+    is numpy-like either way."""
+    curve = crv.Curve(func, t0=0, t1=1)
+    assert curve.enable_vectorize == wrapped
+    s = np.linspace(0, 1, 7)
+    assert curve(0.3).shape == (3,)
+    assert curve(s) == pytest.approx(np.stack([curve(x) for x in s]))
+    assert crv.Curve(func, enable_vectorize=True).enable_vectorize
+
+
+def test_periodic_chain():
+    """A periodic chain repeats outside [0, 1]; inside it is the plain chain."""
+    corners = np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0]])
+    lines = [crv.LineCurve(a, b) for a, b in zip(corners[:-1], corners[1:])]
+    plain = crv.CurveChain(*[c.copy() for c in lines])
+    periodic = crv.CurveChain(*[c.copy() for c in lines], periodic=True)
+    s = np.linspace(-1.3, 2.4, 23)
+    assert periodic(s) == pytest.approx(plain(s % 1), abs=1e-12)
+    inside = np.linspace(0, 1, 11)
+    assert periodic(inside) == pytest.approx(plain(inside))
+    assert periodic.derivative(1.0, direction=-1) == pytest.approx(
+        plain.derivative(1.0, direction=-1)
+    )
+    assert periodic.derivative(s) == pytest.approx(plain.derivative(s % 1))
+
+
+@pytest.mark.parametrize(
+    "R, alpha, angle", [(7.0, 0.35, -0.2), (3.0, 0.25, 0.4), (12.0, 0.45, -0.05)]
+)
+def test_crown_rack_flank(R, alpha, angle):
+    """The crown gear flank is the formula the spherical rack used to be: a point on
+    a great circle tilted by alpha, moving by t cos(alpha) while rotating by t."""
+    from scipy.spatial.transform import Rotation
+
+    def rack(t):
+        axis = Rotation.from_euler("x", -alpha).apply(OUT)
+        v1 = Rotation.from_rotvec(-axis * t * np.cos(alpha)).apply(R * RIGHT)
+        return Rotation.from_euler("z", t + angle).apply(v1)
+
+    curve = crv.SphericalInvoluteCurve.crown_rack_flank(R, alpha, angle, -1, 1)
+    t = np.linspace(-1, 1, 21)
+    natural = curve.t_0 + (t + 1) / 2 * (curve.t_1 - curve.t_0)
+    expected = np.stack([rack(x) for x in t])
+    assert curve._eval_natural(natural) == pytest.approx(expected, abs=1e-12)
+    # pitch point at t = 0 on the equator, at the given azimuth
+    assert rack(0) == pytest.approx(R * np.array([np.cos(angle), np.sin(angle), 0]))
+
+
+def test_arc_trimmed_length():
+    """A trimmed or negative-angle arc reports the length of its visible part."""
+    arc = crv.ArcCurve(radius=1.5, angle=2.0)
+    arc.set_start_on(0.25)
+    assert arc.length == pytest.approx(1.5 * 2.0 * 0.75)
+    assert crv.ArcCurve(radius=1.5, angle=-2.0).length == pytest.approx(3.0)
 
 
 if __name__ == "__main__":

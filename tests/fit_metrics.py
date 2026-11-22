@@ -48,7 +48,7 @@ import numpy as np
 from scipy.special import comb
 
 import py_gearworks.core as pgw
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 from py_gearworks.conv_spline import GearToSplines
 from py_gearworks.function_generators import ratbezier, ratbezier_diff_t
 
@@ -108,7 +108,9 @@ def closest_param_ratbezier(points, ctrl, weights, t_init, n_iter=N_GN_ITER):
     for _ in range(n_iter):
         r = ratbezier(t, ctrl, weights) - points
         d = ratbezier_diff_t(t, ctrl, weights)
-        t = np.clip(t - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1)
+        t = np.clip(
+            t - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1
+        )
     return t
 
 
@@ -135,7 +137,9 @@ def closest_param_curve(points, curve, s_init, n_iter=N_GN_ITER, h=FD_STEP):
     for _ in range(n_iter):
         r = curve(s) - points
         d = (curve(s + h) - curve(s - h)) / (2 * h)
-        s = np.clip(s - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1)
+        s = np.clip(
+            s - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1
+        )
     return s
 
 
@@ -165,8 +169,10 @@ def bernstein(n, t):
     basis = comb(n - 1, i) * t**i * (1 - t) ** (n - 1 - i)
     if n == 1:
         return basis, np.zeros_like(basis)
-    lower = comb(n - 2, np.arange(n - 1)) * t ** np.arange(n - 1) * (1 - t) ** (
-        n - 2 - np.arange(n - 1)
+    lower = (
+        comb(n - 2, np.arange(n - 1))
+        * t ** np.arange(n - 1)
+        * (1 - t) ** (n - 2 - np.arange(n - 1))
     )
     deriv = np.zeros_like(basis)
     deriv[:, :-1] -= (n - 1) * lower
@@ -346,7 +352,11 @@ def exact_closed_segments(profile: pgw.GearRefProfileExtended):
     def label(role, k, part, n):
         # index the tooth parts (mirror keeps the index of its source part), so
         # labels are unique within a profile
-        return f"{role}[{k}].{_source_name(part)}" if n > 1 else f"{role}.{_source_name(part)}"
+        return (
+            f"{role}[{k}].{_source_name(part)}"
+            if n > 1
+            else f"{role}.{_source_name(part)}"
+        )
 
     out = []
     for role, curve in roles:
@@ -360,18 +370,24 @@ def exact_closed_segments(profile: pgw.GearRefProfileExtended):
                     return transform(f(1 - np.asarray(s)) * np.array([1, -1, 1]))
 
                 out.append(
-                    (label(role, k, part, len(tooth_parts)), mirrored, _is_exact_conversion(part))
+                    (
+                        label(role, k, part, len(tooth_parts)),
+                        mirrored,
+                        _is_exact_conversion(part),
+                    )
                 )
             continue
         parts = [c for c in _as_list(curve) if c.active]
         for k, part in enumerate(parts):
             if role in reversed_roles:
-                part = part.copy().reverse()
+                part = part.reversed()
 
             def placed(s, f=_evaluator(part)):
                 return transform(f(s))
 
-            out.append((label(role, k, part, len(parts)), placed, _is_exact_conversion(part)))
+            out.append(
+                (label(role, k, part, len(parts)), placed, _is_exact_conversion(part))
+            )
     return out
 
 
@@ -396,13 +412,17 @@ def paired_segments(profile, spline_profile, check_tol=1e-4):
     """
     exact = exact_closed_segments(profile)
     fitted = fitted_closed_segments(spline_profile)
-    assert len(exact) == len(fitted), (
-        f"segment count mismatch: exact {len(exact)}, fitted {len(fitted)}"
-    )
+    assert len(exact) == len(
+        fitted
+    ), f"segment count mismatch: exact {len(exact)}, fitted {len(fitted)}"
     segments = []
     for (label, curve, exactly), fit in zip(exact, fitted):
         ends = np.array([0.0, 1.0])
-        gap = np.max(np.linalg.norm(curve(ends) - ratbezier(ends, fit.points, fit.weights), axis=1))
+        gap = np.max(
+            np.linalg.norm(
+                curve(ends) - ratbezier(ends, fit.points, fit.weights), axis=1
+            )
+        )
         assert gap < check_tol, f"{label}: end points differ by {gap:.3e}"
         segments.append(Segment(label, curve, fit, exactly))
     return segments
@@ -467,7 +487,9 @@ def segment_metrics(seg: Segment, scale=1.0, sphere=None):
     d_ef = np.linalg.norm(ratbezier(t_match, ctrl, w) - exact_pts, axis=1)
 
     # fitted -> exact. Offset half a step so these are not the same points.
-    t_meas = np.linspace(0.5 / N_SEGMENT_SAMPLES, 1 - 0.5 / N_SEGMENT_SAMPLES, N_SEGMENT_SAMPLES)
+    t_meas = np.linspace(
+        0.5 / N_SEGMENT_SAMPLES, 1 - 0.5 / N_SEGMENT_SAMPLES, N_SEGMENT_SAMPLES
+    )
     fitted_pts = ratbezier(t_meas, ctrl, w)
     s_match = closest_param_curve(
         fitted_pts, seg.exact, s_dense[nearest_index(fitted_pts, exact_dense)]
@@ -493,7 +515,9 @@ def segment_metrics(seg: Segment, scale=1.0, sphere=None):
         "exact_sphere_max": None,
     }
     if sphere is not None:
-        row["sphere_max"] = float(sphere_radial_error(fitted_dense, sphere).max() / scale)
+        row["sphere_max"] = float(
+            sphere_radial_error(fitted_dense, sphere).max() / scale
+        )
         row["exact_sphere_max"] = float(
             sphere_radial_error(exact_dense, sphere).max() / scale
         )
@@ -535,10 +559,13 @@ def join_metrics(segments, closed=True, scale=1.0):
         exact_angle = float(angle_between(ta, tb))
         fitted_angle = float(
             angle_between(
-                _end_tangent(a.fitted.points, True), _end_tangent(b.fitted.points, False)
+                _end_tangent(a.fitted.points, True),
+                _end_tangent(b.fitted.points, False),
             )
         )
-        exact_gap = np.linalg.norm(a.exact(np.array([1.0]))[0] - b.exact(np.array([0.0]))[0])
+        exact_gap = np.linalg.norm(
+            a.exact(np.array([1.0]))[0] - b.exact(np.array([0.0]))[0]
+        )
         fitted_gap = np.linalg.norm(a.fitted.points[-1] - b.fitted.points[0])
         out.append(
             {
@@ -660,10 +687,12 @@ def measure_builder(builder: GearToSplines, scale=1.0):
 
         # surfaces, between fitted levels
         patches = _patch_arrays(builder.side_surf_data[zi])
-        labels = [lab for lab, _, _ in exact_closed_segments(builder.gear_stacks[zi][0])]
-        assert len(patches) == len(labels), (
-            f"patch count {len(patches)} != segment count {len(labels)}"
-        )
+        labels = [
+            lab for lab, _, _ in exact_closed_segments(builder.gear_stacks[zi][0])
+        ]
+        assert len(patches) == len(
+            labels
+        ), f"patch count {len(patches)} != segment count {len(labels)}"
         for z in _surface_z_values(z_vals[zi], z_vals[zi + 1], n_tw):
             profile = pgw.GearRefProfileExtended.from_refprofile(
                 builder.gear.curve_gen_at_z(z), builder.gear.shape_recipe(z).cone
@@ -687,7 +716,9 @@ def measure_builder(builder: GearToSplines, scale=1.0):
             pair = f"{labels[i]} | {labels[(i + 1) % n]}"
             if tangent_joins.get(pair):
                 ang = seam_angles(patches[i], patches[(i + 1) % n])
-                seam_rows.append({"z_seg": zi, "labels": pair, "angle_max": float(ang.max())})
+                seam_rows.append(
+                    {"z_seg": zi, "labels": pair, "angle_max": float(ang.max())}
+                )
 
     return {
         "profile_segments": seg_rows,
@@ -708,7 +739,11 @@ def _worst(rows, key):
 def summarize(seg_rows, join_rows, patch_rows, seam_rows):
     """Per-gear maxima, with the label of the worst item."""
     fitted = [r for r in seg_rows if not r["converted_exactly"]]
-    tangent = [{"labels": j["labels"], "fitted": j["fitted"]} for j in join_rows if j["tangent"]]
+    tangent = [
+        {"labels": j["labels"], "fitted": j["fitted"]}
+        for j in join_rows
+        if j["tangent"]
+    ]
     prof_dev, prof_dev_at = _worst(seg_rows, "dev_max")
     prof_tan, prof_tan_at = _worst(fitted, "tan_max")
     join, join_at = _worst(tangent, "fitted")

@@ -13,7 +13,7 @@ from py_gearworks.function_generators import *
 from py_gearworks.defs import *
 from py_gearworks.base_classes import *
 from py_gearworks.gearmath import *
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 
 from scipy.optimize import root
 from scipy.optimize import minimize
@@ -409,8 +409,8 @@ class GearRefProfileExtended(GearRefProfile):
             self.tooth_curve,
             self.ra_curve,
             self.tooth_curve_mirror,
-            self.ro_connector_2.copy().reverse(),
-            self.ro_curve.copy().reverse(),
+            self.ro_connector_2.reversed(),
+            self.ro_curve.reversed(),
             self.ro_connector_0,
         )
 
@@ -422,7 +422,7 @@ class GearRefProfileExtended(GearRefProfile):
             self.tooth_curve,
             self.ra_curve,
             self.tooth_curve_mirror,
-            self.rd_connector.copy().reverse(),
+            self.rd_connector.reversed(),
         )
 
     @property
@@ -448,8 +448,8 @@ class GearRefProfileExtended(GearRefProfile):
             self.ra_connector,
             self.tooth_curve_mirror,
             self.ro_connector_2,
-            self.ro_curve_tooth.copy().reverse(),
-            self.ro_connector_1.copy().reverse(),
+            self.ro_curve_tooth.reversed(),
+            self.ro_connector_1.reversed(),
         )
 
     @classmethod
@@ -771,52 +771,44 @@ def generate_profile_closed(profile: GearRefProfile, cone_data: ConicData):
     return crv.CurveChain(
         profile.profile.copy(),
         ro_connector_1,
-        profile.ro_curve.copy().reverse(),
+        profile.ro_curve.reversed(),
         ro_connector_0,
     )
 
 
 def generate_boundary_chain(
-    profile: GearRefProfile, toothdata: GearToothParam
+    profile: GearRefProfile, toothdata: GearToothParam, periodic: bool = False
 ) -> crv.CurveChain:
+    """Create the gear boundary: the reference profile repeated for each tooth.
+
+    Each tooth is the profile rotated by its pitch angle, then placed by the
+    profile's own transform, as an exact transformed copy (lines and arcs stay lines
+    and arcs).
+
+    Parameters
+    ----------
+    profile : GearRefProfile
+        Reference profile of one tooth.
+    toothdata : GearToothParam
+        Number of teeth and pitch angle.
+    periodic : bool
+        Make the chain repeat outside s in [0, 1], see CurveChain.
     """
-    Create gear boundary by repeating reference profile in a CurveChain.
-    """
-    crv_list = []
-    for i in range(toothdata.num_teeth_act):
-        crv_list.append(
-            crv.TransformedCurve(
-                curve=crv.RotatedCurve(
-                    curve=profile.profile.copy(),
-                    angle=i * toothdata.pitch_angle,
-                    axis=OUT,
-                ),
-                transform=profile.transform,
-            )
+    placement = crv.AffineTransform.coerce(profile.transform)
+    tooth = profile.profile
+    teeth = [
+        tooth.transformed(
+            placement @ crv.AffineTransform.rotation(i * toothdata.pitch_angle, OUT)
         )
-    return crv.CurveChain(*crv_list)
+        for i in range(toothdata.num_teeth_act)
+    ]
+    return crv.CurveChain(*teeth, periodic=periodic)
 
 
 def generate_boundary(profile: GearRefProfile, toothdata: GearToothParam) -> crv.Curve:
-    """
-    Create gear boundary by defining custom repeating function for the profile.
-    """
-
-    def loc_func(t, curve=profile.profile):
-        i = t * toothdata.num_teeth_act // 1
-        t2 = t * toothdata.num_teeth_act % 1
-        return (
-            curve(t2)
-            @ scp_Rotation.from_euler("z", i * toothdata.pitch_angle).as_matrix().T
-        )
-
-    return crv.Curve(
-        loc_func,
-        t0=0,
-        t1=1,
-        params={"curve": profile.profile},
-        lenght_approx_ndiv=toothdata.num_teeth * 20,
-    )
+    """Create the gear boundary as a closed, periodic chain of the tooth profiles:
+    s outside [0, 1] wraps around. See generate_boundary_chain()."""
+    return generate_boundary_chain(profile, toothdata, periodic=True)
 
 
 # "Recipe" names should refer to parameter sets that define certain kinds of gears in

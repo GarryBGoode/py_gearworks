@@ -9,10 +9,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
+from typing import Callable
+
 import numpy as np
 from py_gearworks.defs import *
 from scipy.spatial.transform import Rotation as scp_Rotation
-from scipy.special import comb
+from scipy.special import comb, ellipeinc
 
 
 def rotate_vector(v, angle):
@@ -157,139 +160,833 @@ def involute_func(t, r, a=0, rad_offs=0, tan_offs=0, z_offs=0, csph=0):
 
 
 def involute_circle(
-    t: float,
+    t,
     r: float = 1,
     angle: float = 0,
     v_offs: np.ndarray = ORIGIN,
     z_offs: float = 0,
-):
-    """
-    Returns the x-y-z values of the involute function.
-    t: input angle
-    r: base circle radius
-    a: offset angle, angle of the starting point of the involute on the base circle
-    v_offs: offset vector used for trochoid (undercut) curve generation. The offset rotates with the tangent line of the involute.
-    z_offs: offset value applied in the z direction
-    """
+) -> np.ndarray:
+    """Point(s) of the involute of a circle, vectorized.
 
-    rot_z = scp_Rotation.from_euler("z", angles=t + angle)
-    d = r * t * DOWN
-    return rot_z.apply((r * RIGHT + d + v_offs)) + z_offs * OUT
+    p(t) = Rz(t + angle) (r RIGHT + v_offs - r t UP) + z_offs OUT: the point of the
+    tangent line rolling on the base circle, which touches it at angle t + angle.
 
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s), scalar or (N,).
+    r : float
+        Base circle radius.
+    angle : float
+        Angle of the starting point of the involute on the base circle.
+    v_offs : np.ndarray
+        (3,) offset vector for the trochoid (undercut) curve. The offset rotates with
+        the tangent line of the involute.
+    z_offs : float
+        Offset in the z direction.
 
-def involute_sphere(t, r=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0):
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
     """
-    Returns the x-y-z values of the involute function.
-    The base circle is positioned in the x-y plane, the spherical center is placed in the positive Z direction for positive C values.
-    t: input angle
-    r: base circle radius
-    C: spherical curvature. C=1/R, R is the sphere radius. Curvature is used for supporting C==0 or infinite R, reverting to circle invoulte.
-    Negative values result in a cone with a center in negative Z direction.
-    abs(C)<=1/r should be kept.
-    a: offset angle, angle of the starting point of the involute on the base circle
-    v_offs: offset vector used for trochoid (undercut) curve generation. The offset rotates with the tangent line of the involute.
-    z_offs: offset value applied in the z direction
+    t = np.asarray(t, dtype=float)
+    a = r * RIGHT + np.asarray(v_offs, dtype=float)
+    return rotate_xy(a + t[..., np.newaxis] * (r * DOWN), t + angle) + z_offs * OUT
+
+
+def involute_sphere(t, r=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+    """Point(s) of the spherical involute, vectorized.
+
+    The base circle is in the XY plane, the sphere center is in +Z for positive C.
+    p(t) = Rz(t + angle) G Rz(-k t) v1 + z_center + z_offs OUT, see
+    _involute_sphere_frame().
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s), scalar or (N,).
+    r : float
+        Base circle radius.
+    C : float
+        Spherical curvature 1/R. C == 0 reverts to involute_circle(). Negative values
+        put the sphere center in -Z. abs(C) <= 1/r should be kept.
+    angle : float
+        Angle of the starting point on the base circle.
+    v_offs : np.ndarray
+        (3,) offset vector for the trochoid (undercut) curve, attached to the
+        rolling great-circle plane.
+    z_offs : float
+        Offset in the z direction.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
     """
     if C == 0:
-        return involute_circle(t, r, angle, v_offs)
-    else:
-        rot_z = scp_Rotation.from_euler("z", angles=t + angle)
-
-        R = 1 / np.abs(C)
-        Csig = np.sign(C)
-        phi = r / R * t
-        # to keep similarity to circle involute for small conic angles (beta~0) this
-        # rotation of v_offs is needed.
-        v1 = scp_Rotation.from_euler("y", -PI / 2 * Csig).apply(v_offs) + R * RIGHT
-        # v1 = v_offs + R*RIGHT
-
-        beta = np.arcsin(r / R)
-        # z_center = np.cos(beta) * R * OUT  * Csig
-        z_center = np.sqrt(R**2 - r**2) * OUT * Csig
-        rot_y0 = scp_Rotation.from_euler("y", (PI / 2 - beta) * Csig)
-        rot_z0 = scp_Rotation.from_euler("z", -phi)
-
-        rot_chain = rot_z * rot_y0 * rot_z0
-        rot_chain2 = scp_Rotation.from_euler(
-            "zyz", [-phi, (PI / 2 - beta) * Csig, t + angle]
-        )
-        v2 = rot_chain.apply(v1) + z_center + z_offs * OUT
-        return v2
+        return involute_circle(t, r, angle, v_offs, z_offs)
+    t = np.asarray(t, dtype=float)
+    G, k, v1, _ = _involute_sphere_frame(r, C, v_offs)
+    R = 1 / np.abs(C)
+    z_center = np.sqrt(R**2 - r**2) * np.sign(C) + z_offs
+    return rotate_xy(rotate_xy(v1, -k * t) @ G.T, t + angle) + z_center * OUT
 
 
-def cycloid_circle(t, rb=1, rc=1, angle=0, v_offs=ORIGIN, z_offs=0):
+def cycloid_circle(t, rb=1, rc=1, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+    """Point(s) of the cycloid of a circle rc rolling on a circle rb, vectorized.
+
+    rc > 0 rolls outside (epicycloid), rc < 0 inside (hypocycloid).
+    p(t) = Rz(t + angle) ((rb + rc) RIGHT + Rz(t rb / rc) (rc LEFT + v_offs))
+    + z_offs OUT.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s), scalar or (N,).
+    rb : float
+        Base circle radius.
+    rc : float
+        Rolling circle radius.
+    angle : float
+        Angle of the starting point on the base circle.
+    v_offs : np.ndarray
+        (3,) offset vector for the trochoid, rotates with the rolling circle.
+    z_offs : float
+        Offset in the z direction.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
     """
-    Returns the x-y-z values of the cycloid function.
-
-    The cycloid is calculated for a circle of rc rolling on the outside of a circle of
-    rb. If negative radius is supplied for rc, the circle rolls on the inside of the
-    base circle.
-
-    t: input angle
-    rb: base circle radius
-    rc: rolling circle radius
-    a: offset angle, angle of the starting point of the involute on the base circle
-    v_offs: offset vector used for trochoid curve generation. The offset rotates with the rolling circle.
-    z_offs: offset value applied in the z direction
-    """
-
-    rot_z1 = scp_Rotation.from_euler("z", t + angle)
-    beta = t * rb / rc
-    rot_z2 = scp_Rotation.from_euler("z", beta)
+    t = np.asarray(t, dtype=float)
     v0 = (rb + rc) * RIGHT
-    v1 = rc * LEFT + v_offs
+    v1 = rc * LEFT + np.asarray(v_offs, dtype=float)
+    return rotate_xy(v0 + rotate_xy(v1, t * rb / rc), t + angle) + z_offs * OUT
 
-    return rot_z1.apply((v0) + rot_z2.apply(v1)) + z_offs * OUT
+
+# Analytic derivatives, arc lengths and their inverses of the planar curves.
+# Arc length functions return an antiderivative F(t) of the speed |p'(t)|, so the
+# length between t0 and t1 is F(t1) - F(t0). F is increasing in t.
+
+
+def rotate_xy(v: np.ndarray, angle) -> np.ndarray:
+    """Rotate vector(s) v around the Z axis by angle(s), vectorized.
+
+    Parameters
+    ----------
+    v : np.ndarray
+        (3,) or (N, 3) vector(s).
+    angle : float or np.ndarray
+        Scalar or (N,) angle(s).
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar angle and (3,) v, (N, 3) otherwise.
+    """
+    v = np.asarray(v, dtype=float)
+    angle = np.asarray(angle, dtype=float)
+    cos_a = np.cos(angle)[..., np.newaxis]
+    sin_a = np.sin(angle)[..., np.newaxis]
+    x, y, z = v[..., 0:1], v[..., 1:2], v[..., 2:3]
+    x_new = cos_a * x - sin_a * y
+    y_new = sin_a * x + cos_a * y
+    return np.concatenate([x_new, y_new, np.broadcast_to(z, x_new.shape)], axis=-1)
+
+
+def _cache_on_values(func):
+    """Cache a small helper whose arguments are floats and short arrays.
+
+    The curve formulas call their coefficient helpers (fixed frames, speed
+    coefficients) on every evaluation with the same curve parameters. Arrays are
+    keyed by value. The returned arrays are shared between calls, so they are made
+    read-only.
+    """
+
+    @functools.lru_cache(maxsize=256)
+    def cached(*key):
+        out = func(*(np.array(k) if isinstance(k, tuple) else k for k in key))
+        for item in out if isinstance(out, tuple) else (out,):
+            if isinstance(item, np.ndarray):
+                item.flags.writeable = False
+        return out
+
+    @functools.wraps(func)
+    def wrapper(*args):
+        key = tuple(
+            (
+                tuple(np.asarray(a, dtype=float).ravel().tolist())
+                if np.ndim(a) > 0
+                else float(a)
+            )
+            for a in args
+        )
+        return cached(*key)
+
+    return wrapper
+
+
+def _perp_xy(v: np.ndarray) -> np.ndarray:
+    """Planar part of v rotated by +90 degrees around Z: (x, y, z) -> (-y, x, 0)."""
+    return np.array([-v[1], v[0], 0.0])
+
+
+def involute_circle_derivative(
+    t, r: float = 1, angle: float = 0, v_offs: np.ndarray = ORIGIN, n: int = 1
+) -> np.ndarray:
+    """n-th derivative of involute_circle() with respect to t.
+
+    The point is p(t) = R(t + angle) (a + b t), with a = r RIGHT + v_offs and
+    b = r DOWN. Since d/dt R = R J (J: +90 degree rotation in XY), every derivative
+    keeps that form: a_{k+1} = b_k + J a_k, b_{k+1} = J b_k.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s), scalar or (N,).
+    r : float
+        Base circle radius.
+    angle : float
+        Angle of the starting point on the base circle.
+    v_offs : np.ndarray
+        (3,) offset vector, rotates with the tangent line (trochoid).
+    n : int
+        Derivative order, n >= 1.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    a = r * RIGHT + np.asarray(v_offs, dtype=float)
+    b = r * DOWN
+    for _ in range(n):
+        a, b = b + _perp_xy(a), _perp_xy(b)
+    t = np.asarray(t, dtype=float)
+    return rotate_xy(a + t[..., np.newaxis] * b, t + angle)
+
+
+def involute_circle_speed(t, r: float = 1, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+    """|d/dt involute_circle()| = sqrt((r t - v_offs[1])^2 + v_offs[0]^2).
+
+    This is the distance of the point from the pitch point (the instantaneous
+    center of the rolling tangent line), times the unit angular rate.
+    """
+    return np.hypot(r * np.asarray(t, dtype=float) - v_offs[1], v_offs[0])
+
+
+def involute_circle_arc_length(
+    t, r: float = 1, v_offs: np.ndarray = ORIGIN
+) -> np.ndarray:
+    """Arc length antiderivative F(t) of involute_circle().
+
+    The speed is |p'(t)| = sqrt(u^2 + h^2) with u = r t - v_offs[1] and
+    h = v_offs[0], so
+
+        F(t) = (u sqrt(u^2 + h^2) + h^2 asinh(u / |h|)) / (2 r),
+
+    which reduces to u |u| / (2 r) for h = 0 (plain involute: F = r t^2 / 2).
+    F(t) = 0 where u = 0, i.e. at the cusp of the plain involute.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s).
+    r : float
+        Base circle radius, positive.
+    v_offs : np.ndarray
+        (3,) offset vector, see involute_circle(). The z component has no effect.
+    """
+    u = r * np.asarray(t, dtype=float) - v_offs[1]
+    h = abs(v_offs[0])
+    if h == 0:
+        return u * np.abs(u) / (2 * r)
+    return (u * np.sqrt(u**2 + h**2) + h**2 * np.arcsinh(u / h)) / (2 * r)
+
+
+def involute_circle_arc_length_inverse(
+    f,
+    r: float = 1,
+    v_offs: np.ndarray = ORIGIN,
+    guess=None,
+    rtol: float = 1e-11,
+) -> np.ndarray:
+    """Inverse of involute_circle_arc_length(): the roll angle t where F(t) = f.
+
+    For h = v_offs[0] = 0 the inverse is closed form. Otherwise it is solved by
+    Newton's method in u = r t - v_offs[1]. G(u) = F is odd, increasing and convex
+    for u > 0 with G'(u) >= |h| / r > 0, so Newton converges from any start of the
+    same sign as the root (a start below the root overshoots once, then the
+    iterates decrease monotonically). G(u) >= u^2 / (2r) and G(u) >= |h| u / r
+    give an upper bound u_max = min(sqrt(2 r |f|), r |f| / |h|), used as the start
+    when no guess is given and to clip the guess.
+
+    Parameters
+    ----------
+    f : float or np.ndarray
+        Arc length value(s) of the antiderivative F.
+    r : float
+        Base circle radius, positive.
+    v_offs : np.ndarray
+        (3,) offset vector, see involute_circle().
+    guess : float or np.ndarray, optional
+        Approximate roll angle(s), speeds up the iteration for h != 0.
+    rtol : float
+        Relative Newton step size where the iteration stops. Convergence is
+        quadratic, so the error after that step is far below rtol.
+    """
+    f = np.asarray(f, dtype=float)
+    h = abs(v_offs[0])
+    g = np.abs(f)
+    if h == 0:
+        u = np.sqrt(2 * r * g)
+    else:
+        u = np.minimum(np.sqrt(2 * r * g), r * g / h)
+        if guess is not None:
+            u_guess = np.sign(f) * (r * np.asarray(guess, dtype=float) - v_offs[1])
+            u = np.where(u_guess > 0, np.minimum(u_guess, u), u)
+        for _ in range(100):
+            root = np.sqrt(u**2 + h**2)
+            step = ((u * root + h**2 * np.arcsinh(u / h)) / (2 * r) - g) * r / root
+            u = u - step
+            if np.all(np.abs(step) <= rtol * (np.abs(u) + h)):
+                break
+    t = (np.sign(f) * u + v_offs[1]) / r
+    return t[()] if t.ndim == 0 else t
+
+
+def cycloid_circle_derivative(
+    t,
+    rb: float = 1,
+    rc: float = 1,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    n: int = 1,
+) -> np.ndarray:
+    """n-th derivative of cycloid_circle() with respect to t.
+
+    The point is p(t) = R(t + angle) c + R(w t + angle) d with c = (rb + rc) RIGHT,
+    d = rc LEFT + v_offs and w = 1 + rb / rc. Each derivative multiplies a rotating
+    term by its angular rate and turns it by 90 degrees.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s), scalar or (N,).
+    rb, rc, angle, v_offs :
+        See cycloid_circle().
+    n : int
+        Derivative order, n >= 1.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    t = np.asarray(t, dtype=float)
+    omega = 1 + rb / rc
+    c = (rb + rc) * RIGHT
+    d = rc * LEFT + np.asarray(v_offs, dtype=float) * np.array([1.0, 1.0, 0.0])
+    turn = n * PI / 2
+    return rotate_xy(c, t + angle + turn) + omega**n * rotate_xy(
+        d, omega * t + angle + turn
+    )
+
+
+@_cache_on_values
+def _cycloid_speed_coeffs(rb: float, rc: float, v_offs: np.ndarray):
+    """Coefficients of the cycloid speed |p'(t)| = sqrt(A + B cos(k t + phi)).
+
+    Returns (A, B, k, phi) with B >= 0. See cycloid_circle_arc_length().
+    """
+    omega = 1 + rb / rc
+    c = rb + rc
+    d_x, d_y = v_offs[0] - rc, v_offs[1]
+    d_len = np.hypot(d_x, d_y)
+    phi = np.arctan2(d_y, d_x)
+    a_coeff = c**2 + omega**2 * d_len**2
+    b_coeff = 2 * omega * c * d_len
+    if b_coeff < 0:
+        b_coeff, phi = -b_coeff, phi + PI
+    return a_coeff, b_coeff, rb / rc, phi
+
+
+def cycloid_circle_speed(
+    t, rb: float = 1, rc: float = 1, v_offs: np.ndarray = ORIGIN
+) -> np.ndarray:
+    """|d/dt cycloid_circle()|, see cycloid_circle_arc_length()."""
+    a_coeff, b_coeff, k, phi = _cycloid_speed_coeffs(rb, rc, v_offs)
+    t = np.asarray(t, dtype=float)
+    return np.sqrt(np.maximum(a_coeff + b_coeff * np.cos(k * t + phi), 0))
+
+
+def cycloid_circle_arc_length(
+    t, rb: float = 1, rc: float = 1, v_offs: np.ndarray = ORIGIN
+) -> np.ndarray:
+    """Arc length antiderivative F(t) of cycloid_circle().
+
+    With c = rb + rc, d = rc LEFT + v_offs, w = 1 + rb / rc (as in
+    cycloid_circle_derivative()) and k = rb / rc, the speed is
+    |p'(t)| = sqrt(A + B cos(k t + phi)) with A = c^2 + w^2 |d|^2, B = 2 w c |d|,
+    phi = angle of d. With B >= 0 (shift phi by pi otherwise) and m = 2B / (A + B):
+
+        F(t) = 2 sqrt(A + B) E((k t + phi) / 2 | m) / k,
+
+    E being the incomplete elliptic integral of the second kind. A plain cycloid
+    (v_offs = 0) has m = 1 and cusps where the speed is 0; m < 1 for trochoids.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s).
+    rb, rc, v_offs :
+        See cycloid_circle(). The z component of v_offs has no effect.
+    """
+    a_coeff, b_coeff, k, phi = _cycloid_speed_coeffs(rb, rc, v_offs)
+    t = np.asarray(t, dtype=float)
+    if a_coeff + b_coeff == 0:
+        return np.zeros_like(t)[()]
+    if k == 0:
+        return np.sqrt(a_coeff + b_coeff * np.cos(phi)) * t
+    m = min(2 * b_coeff / (a_coeff + b_coeff), 1.0)
+    return 2 * np.sqrt(a_coeff + b_coeff) * ellipeinc((k * t + phi) / 2, m) / k
 
 
 def cycloid_line(t, rc=1, angle=0, v_offs=ORIGIN, z_offs=0):
     pass
 
 
-def cycloid_cone(t, rb=1, rc=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0):
-    """
-    Returns the x-y-z values of the cycloid function.
-    The base circle is positioned in the x-y plane, the spherical center is placed in the positive Z direction for positive C values.
-    t: input angle
-    rb: base circle radius
-    rc: rolling circle radius
-    C: spherical curvature. C=1/R, R is the sphere radius. Curvature is used for supporting C==0 or infinite R, reverting to circle cycloid.
-    Negative values result in a cone with a center in negative Z direction.
-    abs(C)<=1/rb should be kept.
-    a: offset angle, angle of the starting point of the involute on the base circle
-    v_offs: offset vector used for trochoid curve generation. The offset rotates with the tangent line of the involute.
-    z_offs: offset value applied in the z direction
+def cycloid_cone(t, rb=1, rc=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+    """Point(s) of the conic (spherical) cycloid, vectorized.
+
+    A cone with base radius rc rolls on a cone with base radius rb, both with apex at
+    the sphere center. p(t) = Rz(t + angle) (c0 + G Rz(q t) w) + z_offs OUT, see
+    _cycloid_cone_frame().
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s), scalar or (N,).
+    rb : float
+        Base circle radius.
+    rc : float
+        Rolling circle radius, negative rolls inside.
+    C : float
+        Spherical curvature 1/R. C == 0 reverts to cycloid_circle(). Negative values
+        put the sphere center in -Z. abs(C) <= 1/rb should be kept.
+    angle : float
+        Angle of the starting point on the base circle.
+    v_offs : np.ndarray
+        (3,) offset vector for the trochoid, rotates with the rolling circle.
+    z_offs : float
+        Offset in the z direction.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
     """
     if C == 0:
-        return cycloid_circle(t, r, angle, v_offs)
-    else:
-        rot_z = scp_Rotation.from_euler("z", t + angle)
-
-        R = 1 / np.abs(C)
-        Csig = np.sign(C)
-        gamma1 = np.arcsin(rb / R)
-        gamma2 = np.arcsin(rc / R)
-        z_center = np.sqrt(R**2 - rb**2) * OUT * Csig
-
-        gamma12_rot_y = scp_Rotation.from_euler("y", -Csig * (gamma1 + gamma2))
-        v0 = rb * RIGHT + gamma12_rot_y.apply(RIGHT * rc)
-        beta = t * rb / rc
-        axis = gamma12_rot_y.apply(OUT)
-
-        v1 = scp_Rotation.from_euler("z", beta).apply(LEFT * rc + v_offs)
-        v3 = gamma12_rot_y.apply(v1 - z_center * 0) + z_center * 0
-
-        v2 = rot_z.apply(v0 + v3) + z_offs * OUT
-
-        return v2
+        return cycloid_circle(t, rb, rc, angle, v_offs, z_offs)
+    t = np.asarray(t, dtype=float)
+    c0, G, q, w, *_ = _cycloid_cone_frame(rb, rc, C, v_offs)
+    return rotate_xy(c0 + rotate_xy(w, q * t) @ G.T, t + angle) + z_offs * OUT
 
 
-def vectorize(func: callable):
-    def vector_handler(t, **kwargs):
-        if hasattr(t, "__iter__"):
-            return np.stack([func(u, **kwargs) for u in t])
-        else:
-            return func(t, **kwargs)
+# Analytic derivatives and arc lengths of the conic (spherical) curves.
+# The spherical involute and the conic cycloid are traced by a point fixed to a body
+# rolling on the base cone. Both are written as
+#     p(t) = Rz(t + angle) (c0 + G Rz(q t) w)
+# with a fixed tilt matrix G, so they share _rolling_point_derivative(). At every
+# instant the body turns around the contact line (through the sphere center), so the
+# speed is |omega| times the distance of the point from that line.
+
+
+def _rotation_y(angle: float) -> np.ndarray:
+    """(3, 3) matrix of the rotation by angle around Y (same as scipy's)."""
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+
+
+def _rotate_z_derivative(v: np.ndarray, angle, j: int) -> np.ndarray:
+    """j-th derivative of Rz(theta) v at theta = angle: Rz(angle + j pi/2) v, with the
+    z component dropped for j >= 1."""
+    if j > 0:
+        v = np.asarray(v, dtype=float) * np.array([1.0, 1.0, 0.0])
+    return rotate_xy(v, np.asarray(angle, dtype=float) + j * PI / 2)
+
+
+def _rolling_point_derivative(
+    t, angle: float, c0: np.ndarray, G: np.ndarray, q: float, w: np.ndarray, n: int
+) -> np.ndarray:
+    """n-th derivative (n >= 1) of p(t) = Rz(t + angle) (c0 + G Rz(q t) w).
+
+    Leibniz rule over the outer and inner rotation:
+    p^(n) = sum_j C(n, j) Rz^(j)(t + angle) inner^(n-j)(t), with
+    inner^(0) = c0 + G Rz(q t) w and inner^(m) = q^m G Rz^(m)(q t) w.
+    """
+    t = np.asarray(t, dtype=float)
+    result = 0.0
+    for j in range(n + 1):
+        m = n - j
+        inner = q**m * _rotate_z_derivative(w, q * t, m) @ G.T
+        if m == 0:
+            inner = inner + c0
+        result = result + comb(n, j, exact=True) * _rotate_z_derivative(
+            inner, t + angle, j
+        )
+    return result
+
+
+@_cache_on_values
+def _involute_sphere_frame(r: float, C: float, v_offs: np.ndarray):
+    """Rolling-body data of involute_sphere(): (G, k, v1, cos_beta).
+
+    p(t) = Rz(t + angle) G Rz(-k t) v1 + z_center, k = sin(beta) = r / R.
+    """
+    R = 1 / np.abs(C)
+    c_sig = np.sign(C)
+    beta = np.arcsin(r / R)
+    v1 = _rotation_y(-PI / 2 * c_sig) @ np.asarray(v_offs, dtype=float) + R * RIGHT
+    G = _rotation_y((PI / 2 - beta) * c_sig)
+    return G, r / R, v1, np.cos(beta)
+
+
+def involute_sphere_derivative(
+    t, r=1, C=0.5, angle=0, v_offs: np.ndarray = ORIGIN, n: int = 1
+) -> np.ndarray:
+    """n-th derivative of involute_sphere() with respect to t.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s), scalar or (N,).
+    r, C, angle, v_offs :
+        See involute_sphere().
+    n : int
+        Derivative order, n >= 1.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    if C == 0:
+        return involute_circle_derivative(t, r, angle, v_offs, n)
+    G, k, v1, _ = _involute_sphere_frame(r, C, v_offs)
+    return _rolling_point_derivative(t, angle, ORIGIN, G, -k, v1, n)
+
+
+@_cache_on_values
+def _involute_sphere_speed_coeffs(r: float, C: float, v_offs: np.ndarray):
+    """(k, cos_beta, |v1|, rho, psi, plain) of the speed
+    |p'(t)| = cos(beta) sqrt(|v1|^2 - rho^2 cos^2(k t - psi)).
+
+    plain is True when v1 has no z component (m = 1 in the arc length).
+
+    In the rolling body's frame the contact line points along Rz(k t) RIGHT, so the
+    distance of the point v1 from it is sqrt(|v1|^2 - (v1 . Rz(k t) RIGHT)^2), and
+    |omega| = cos(beta).
+    """
+    _, k, v1, cos_beta = _involute_sphere_frame(r, C, v_offs)
+    rho = np.hypot(v1[0], v1[1])
+    psi = np.arctan2(v1[1], v1[0])
+    return k, cos_beta, np.linalg.norm(v1), rho, psi, v1[2] == 0
+
+
+def involute_sphere_speed(t, r=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+    """|d/dt involute_sphere()|, see involute_sphere_arc_length()."""
+    if C == 0:
+        return involute_circle_speed(t, r, v_offs)
+    k, cos_beta, v_len, rho, psi, _ = _involute_sphere_speed_coeffs(r, C, v_offs)
+    t = np.asarray(t, dtype=float)
+    return cos_beta * np.sqrt(
+        np.maximum(v_len**2 - rho**2 * np.cos(k * t - psi) ** 2, 0)
+    )
+
+
+def involute_sphere_arc_length(
+    t, r=1, C=0.5, v_offs: np.ndarray = ORIGIN
+) -> np.ndarray:
+    """Arc length antiderivative F(t) of involute_sphere().
+
+    The speed is cos(beta) sqrt(|v1|^2 - rho^2 cos^2(k t - psi)), with k = sin(beta)
+    = r / R and v1 the rolling body's point (see _involute_sphere_speed_coeffs()). So
+
+        F(t) = cot(beta) |v1| E(k t - psi + pi/2 | m),  m = rho^2 / |v1|^2,
+
+    E being the incomplete elliptic integral of the second kind. Without offset
+    m = 1, and F(t) = R cot(beta) (1 - cos(k t)) up to a constant: the closed form
+    R -> infinity limit of which is r t^2 / 2.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Roll angle(s).
+    r, C, v_offs :
+        See involute_sphere().
+    """
+    if C == 0:
+        return involute_circle_arc_length(t, r, v_offs)
+    k, cos_beta, v_len, rho, psi, plain = _involute_sphere_speed_coeffs(r, C, v_offs)
+    t = np.asarray(t, dtype=float)
+    if v_len == 0:
+        return np.zeros_like(t)[()]
+    m = 1.0 if plain else min(rho**2 / v_len**2, 1.0)
+    return cos_beta / k * v_len * ellipeinc(k * t - psi + PI / 2, m)
+
+
+def involute_sphere_arc_length_inverse(
+    f, r=1, C=0.5, v_offs: np.ndarray = ORIGIN
+) -> np.ndarray:
+    """Closed-form inverse of involute_sphere_arc_length() for m = 1.
+
+    m = 1 holds when the rolling body's point lies in the plane swept by the contact
+    line (no offset normal to it), including the plain spherical involute. Then
+    E(phi | 1) = 2 j + sin(phi - j pi) with j = round(phi / pi), so
+    phi = j pi + asin(e - 2 j), j = round(e / 2), for e = F / (cot(beta) |v1|).
+
+    Raises
+    ------
+    ValueError
+        If m < 1 (the inverse has no closed form, use a numeric solver).
+    """
+    if C == 0:
+        return involute_circle_arc_length_inverse(f, r, v_offs)
+    k, cos_beta, v_len, rho, psi, plain = _involute_sphere_speed_coeffs(r, C, v_offs)
+    if not plain:
+        raise ValueError("No closed-form inverse for an offset normal to the plane.")
+    e = np.asarray(f, dtype=float) / (cos_beta / k * v_len)
+    j = np.round(e / 2)
+    phi = j * PI + np.arcsin(np.clip(e - 2 * j, -1, 1))
+    t = (phi - PI / 2 + psi) / k
+    return t[()] if t.ndim == 0 else t
+
+
+@_cache_on_values
+def _cycloid_cone_frame(rb: float, rc: float, C: float, v_offs: np.ndarray):
+    """Rolling-body data of cycloid_cone(): (c0, G, q, w, R, gamma1, gamma2).
+
+    p(t) = Rz(t + angle) (c0 + G Rz(q t) w) + z_offs OUT.
+    """
+    R = 1 / np.abs(C)
+    c_sig = np.sign(C)
+    gamma1 = np.arcsin(rb / R)
+    gamma2 = np.arcsin(rc / R)
+    G = _rotation_y(-c_sig * (gamma1 + gamma2))
+    c0 = rb * RIGHT + G @ (RIGHT * rc)
+    w = LEFT * rc + np.asarray(v_offs, dtype=float)
+    return c0, G, rb / rc, w, R, gamma1, gamma2
+
+
+def cycloid_cone_derivative(
+    t, rb=1, rc=1, C=0.5, angle=0, v_offs: np.ndarray = ORIGIN, n: int = 1
+) -> np.ndarray:
+    """n-th derivative of cycloid_cone() with respect to t.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s), scalar or (N,).
+    rb, rc, C, angle, v_offs :
+        See cycloid_cone().
+    n : int
+        Derivative order, n >= 1.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    if C == 0:
+        return cycloid_circle_derivative(t, rb, rc, angle, v_offs, n)
+    c0, G, q, w, *_ = _cycloid_cone_frame(rb, rc, C, v_offs)
+    return _rolling_point_derivative(t, angle, c0, G, q, w, n)
+
+
+@_cache_on_values
+def _cycloid_cone_plain_coeffs(rb: float, rc: float, C: float):
+    """(scale, q, k) of the plain conic cycloid speed
+    |p'(t)| = scale |sin(y)| sqrt(1 - k^2 sin^2(y)),  y = q t / 2.
+
+    The point and the contact point lie on the rolling circle of angular radius
+    gamma2, at an angle q t apart around its axis, so their angle theta on the sphere
+    has cos(theta) = 1 - 2 k^2 sin^2(y), k = |sin(gamma2)|. The speed is
+    |omega| R sin(theta), |omega|^2 = 1 + q^2 + 2 q cos(gamma1 + gamma2).
+    """
+    _, _, q, _, R, gamma1, gamma2 = _cycloid_cone_frame(rb, rc, C, ORIGIN)
+    omega = np.sqrt(1 + q**2 + 2 * q * np.cos(gamma1 + gamma2))
+    k = abs(np.sin(gamma2))
+    return 2 * omega * R * k, q, k
+
+
+def cycloid_cone_speed(t, rb=1, rc=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+    """|d/dt cycloid_cone()|. Closed form without offset, see
+    _cycloid_cone_plain_coeffs(); the norm of the derivative otherwise."""
+    if C == 0:
+        return cycloid_circle_speed(t, rb, rc, v_offs)
+    if np.any(np.asarray(v_offs)[:2] != 0):
+        return np.linalg.norm(
+            cycloid_cone_derivative(t, rb, rc, C, 0, v_offs, 1), axis=-1
+        )
+    scale, q, k = _cycloid_cone_plain_coeffs(rb, rc, C)
+    sin_y = np.sin(q * np.asarray(t, dtype=float) / 2)
+    return scale * np.abs(sin_y) * np.sqrt(1 - k**2 * sin_y**2)
+
+
+def cycloid_cone_arc_length(t, rb=1, rc=1, C=0.5) -> np.ndarray:
+    """Arc length antiderivative F(t) of the plain conic cycloid (no v_offs).
+
+    With y = q t / 2 (see _cycloid_cone_plain_coeffs()), the substitution
+    u = cos(y) turns sin(y) sqrt(1 - k^2 sin^2 y) dy into -sqrt(k'^2 + k^2 u^2) du,
+    k' = sqrt(1 - k^2). Its antiderivative
+
+        Q(u) = (u sqrt(k'^2 + k^2 u^2) + k'^2 / k asinh(k u / k')) / 2
+
+    is odd, and |sin y| makes the integral grow by 2 Q(1) per half period:
+
+        F(t) = 2 scale / q (2 j Q(1) + Q(1) - Q(cos(y - j pi))),  j = floor(y / pi).
+
+    The offset case (a trochoid) leads to a general elliptic integral and is not
+    covered.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling angle(s).
+    rb, rc, C :
+        See cycloid_cone().
+    """
+    if C == 0:
+        return cycloid_circle_arc_length(t, rb, rc)
+    scale, q, k = _cycloid_cone_plain_coeffs(rb, rc, C)
+    k_c = np.sqrt(1 - k**2)
+
+    def antideriv(u):
+        if k == 0:
+            return u
+        return (
+            u * np.sqrt(k_c**2 + k**2 * u**2) + k_c**2 / k * np.arcsinh(k * u / k_c)
+        ) / 2
+
+    y = q * np.asarray(t, dtype=float) / 2
+    j = np.floor(y / PI)
+    q1 = antideriv(1.0)
+    return 2 * scale / q * (2 * j * q1 + q1 - antideriv(np.cos(y - j * PI)))
+
+
+def _octoid_profile_q(w, alpha, beta, r, n: int):
+    """n-th derivative (n = 0, 1, 2) in w of the octoid's in-frame vector q(w).
+
+    With u the rolling parameter and w = u sin(beta), Figliolini's formula (see
+    octoid()) factors into P(u) = Rz(pi/2 - u) q(w), q = Rf (A, B, V2), where
+    D = 1 - cos^2(alpha) sin^2(w), Rf = -r D^(-1/2), A = sin(beta) D + K sin(w),
+    B = cos^2(alpha) sin(2w) / 2, V2 = -cos(beta) D + L sin(w),
+    K = cos(beta) sin(alpha) cos(alpha), L = sin(beta) sin(alpha) cos(alpha).
+    """
+    sa, ca, sb, cb = np.sin(alpha), np.cos(alpha), np.sin(beta), np.cos(beta)
+    K, L = cb * sa * ca, sb * sa * ca
+    w = np.asarray(w, dtype=float)
+    sw, cw, s2w, c2w = np.sin(w), np.cos(w), np.sin(2 * w), np.cos(2 * w)
+    D = [1 - ca**2 * sw**2, -(ca**2) * s2w, -2 * ca**2 * c2w]
+    Rf = [
+        -r * D[0] ** -0.5,
+        r / 2 * D[0] ** -1.5 * D[1],
+        r / 2 * (-1.5 * D[0] ** -2.5 * D[1] ** 2 + D[0] ** -1.5 * D[2]),
+    ]
+    A = [sb * D[0] + K * sw, sb * D[1] + K * cw, sb * D[2] - K * sw]
+    B = [ca**2 * s2w / 2, ca**2 * c2w, -2 * ca**2 * s2w]
+    V2 = [-cb * D[0] + L * sw, -cb * D[1] + L * cw, -cb * D[2] - L * sw]
+
+    def product(f, g):
+        # Leibniz rule up to n = 2
+        return [
+            f[0] * g[0],
+            f[1] * g[0] + f[0] * g[1],
+            f[2] * g[0] + 2 * f[1] * g[1] + f[0] * g[2],
+        ][n]
+
+    return np.stack([product(Rf, A), product(Rf, B), product(Rf, V2)], axis=-1)
+
+
+def octoid_derivative(
+    t, base_rad=0.5, sphere_rad=1.0, alpha=20 * PI / 180, angle=0.0, n: int = 1
+) -> np.ndarray:
+    """n-th derivative (n = 1 or 2) of octoid() with respect to t.
+
+    octoid() is Ro (Rz(pi/2 - t) q(t sin(beta))) + const, with the fixed rotation
+    Ro = Rz(pi/2 + angle) Ry(pi), see _octoid_profile_q(). Leibniz rule over the
+    rotation and q.
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling parameter(s), scalar or (N,).
+    base_rad, sphere_rad, alpha, angle :
+        See octoid().
+    n : int
+        Derivative order, 1 or 2.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    if n not in (1, 2):
+        raise NotImplementedError("octoid_derivative supports n = 1 and 2.")
+    beta = np.arcsin(base_rad / sphere_rad)
+    sb = np.sin(beta)
+    t = np.asarray(t, dtype=float)
+    result = 0.0
+    for j in range(n + 1):
+        m = n - j
+        q_m = sb**m * _octoid_profile_q(t * sb, alpha, beta, sphere_rad, m)
+        # d^j/dt^j Rz(pi/2 - t) = (-1)^j Rz^(j)(pi/2 - t)
+        result = result + comb(n, j, exact=True) * (-1) ** j * _rotate_z_derivative(
+            q_m, PI / 2 - t, j
+        )
+    outer = scp_Rotation.from_euler("yz", angles=[PI, PI / 2 + angle]).as_matrix()
+    return result @ outer.T
+
+
+def vectorize(func: Callable) -> Callable:
+    """Make a function of one scalar parameter numpy-like in that parameter.
+
+    Usable as a decorator or a wrapper. The first argument may be a scalar, a 0-d
+    array, a list or an array of any shape; the other arguments are passed through.
+    For an input of shape S and a per-value output of shape P (e.g. (3,) for a
+    point) the result has shape S + P; scalar input returns func's own output. The
+    values are evaluated one by one, so prefer writing func with numpy operations
+    where possible.
+
+    Parameters
+    ----------
+    func : callable
+        func(t, *args, **kwargs) for a scalar t.
+
+    Returns
+    -------
+    callable
+        Same signature, vectorized over t.
+    """
+
+    @functools.wraps(func)
+    def vector_handler(t, *args, **kwargs):
+        if np.ndim(t) == 0:
+            return func(t[()] if isinstance(t, np.ndarray) else t, *args, **kwargs)
+        t_arr = np.asarray(t)
+        values = [np.asarray(func(u, *args, **kwargs)) for u in t_arr.ravel()]
+        if not values:
+            return np.empty(t_arr.shape + (3,))
+        shapes = {v.shape for v in values}
+        if len(shapes) > 1:
+            raise ValueError(
+                f"{getattr(func, '__name__', func)} returned values of different "
+                f"shapes {sorted(shapes)} over the input."
+            )
+        return np.stack(values).reshape(t_arr.shape + values[0].shape)
 
     return vector_handler
 
@@ -665,119 +1362,147 @@ def octoid(
     angle=0.0,
     v_offs=ORIGIN,
     z_offs=0.0,
-):
-    """
-    Return the point of the octoidal bevel gear tooth flank for a given rolling parameter t.
-    The point is calculated based on the octoidal involute geometry, taking into account
-    the base radius, sphere radius, pressure angle, and rotation angle.
-    """
-    # taken from Giorgio Figliolini:
-    # Algorithms for Involute and Octoidal Bevel-Gear Generation
-    # DOI: 10.1115/1.1900147
+) -> np.ndarray:
+    """Point(s) of the octoidal bevel gear tooth flank for rolling parameter(s) t,
+    vectorized.
 
-    # pitch angle: beta
-    # pressure angle: phi
-    # r: fundamental sphere radius
-    # alpha1: rolling parameter
-    # alpha: flat tooth flank angle
+    From Giorgio Figliolini: Algorithms for Involute and Octoidal Bevel-Gear
+    Generation, DOI: 10.1115/1.1900147. The formula factors into
+    Ro (Rz(pi/2 - t) q(t sin(beta))) + zshift OUT, see _octoid_profile_q(), with
+    Ro = Rz(pi/2 + angle) Ry(pi).
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling parameter(s), scalar or (N,).
+    base_rad : float
+        Base circle radius.
+    sphere_rad : float
+        Sphere radius.
+    alpha : float
+        Flat tooth flank angle (pressure angle).
+    angle : float
+        Rotation angle around Z.
+    v_offs, z_offs :
+        Not used (kept for a signature common with the other flank functions).
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
+    """
+    t = np.asarray(t, dtype=float)
     beta = np.arcsin(base_rad / sphere_rad)
-    alpha_1 = t
-    r = sphere_rad
-
-    def s(x):
-        return np.sin(x)
-
-    def c(x):
-        return np.cos(x)
-
-    def s2(x):
-        return np.sin(x) ** 2
-
-    def c2(x):
-        return np.cos(x) ** 2
-
-    a1sb = alpha_1 * s(beta)
-
-    R = -r / np.sqrt(s2(alpha) * s2(alpha_1 * s(beta)) + c2(alpha_1 * s(beta)))
-
-    v0 = (
-        -c2(alpha) * c(alpha_1) * s(a1sb) * c(a1sb)
-        + s(beta) * s2(alpha) * s(alpha_1) * s2(a1sb)
-        + c(beta) * s(alpha) * c(alpha) * s(alpha_1) * s(a1sb)
-        + s(beta) * s(alpha_1) * c2(a1sb)
-    )
-
-    v1 = (
-        +c2(alpha) * s(alpha_1) * s(a1sb) * c(a1sb)
-        + s(beta) * s2(alpha) * c(alpha_1) * s2(a1sb)
-        + c(beta) * s(alpha) * c(alpha) * c(alpha_1) * s(a1sb)
-        + s(beta) * c(alpha_1) * c2(a1sb)
-    )
-
-    v2 = (
-        -c(beta) * s2(alpha) * s2(a1sb)
-        + s(beta) * s(alpha) * c(alpha) * s(a1sb)
-        - c(beta) * c2(a1sb)
-    )
-    v = np.array([v0, v1, v2]) * R
-
-    rot = scp_Rotation.from_euler("yz", angles=[PI, PI / 2 + angle])
+    q = _octoid_profile_q(t * np.sin(beta), alpha, beta, sphere_rad, 0)
+    outer = scp_Rotation.from_euler("yz", angles=[PI, PI / 2 + angle]).as_matrix()
     zshift = np.sqrt(sphere_rad**2 - base_rad**2)
-    v = rot.apply(v)
-    return v + zshift * OUT
+    return rotate_xy(q, PI / 2 - t) @ outer.T + zshift * OUT
 
 
-def octoid_contact(
+def _octoid_contact_q(w, alpha, r, n: int):
+    """n-th derivative (n = 0, 1, 2) in w of the octoid contact point's in-frame
+    vector q(w), w = t sin(beta).
+
+    Figliolini's contact point (see octoid_line_of_contact()) is
+    q = Rf (B, -D, L sin(w)) with D = 1 - cos^2(alpha) sin^2(w), Rf = -r D^(-1/2),
+    B = cos^2(alpha) sin(2w) / 2, L = sin(alpha) cos(alpha); |q| = r. Unlike the
+    flank, it has no rotation with t: the path is a fixed figure-eight on the
+    sphere.
+    """
+    sa, ca = np.sin(alpha), np.cos(alpha)
+    L = sa * ca
+    w = np.asarray(w, dtype=float)
+    sw, cw, s2w, c2w = np.sin(w), np.cos(w), np.sin(2 * w), np.cos(2 * w)
+    D = [1 - ca**2 * sw**2, -(ca**2) * s2w, -2 * ca**2 * c2w]
+    Rf = [
+        -r * D[0] ** -0.5,
+        r / 2 * D[0] ** -1.5 * D[1],
+        r / 2 * (-1.5 * D[0] ** -2.5 * D[1] ** 2 + D[0] ** -1.5 * D[2]),
+    ]
+    B = [ca**2 * s2w / 2, ca**2 * c2w, -2 * ca**2 * s2w]
+    minus_D = [-D[0], -D[1], -D[2]]
+    V2 = [L * sw, L * cw, -L * sw]
+
+    def product(f, g):
+        # Leibniz rule up to n = 2
+        return [
+            f[0] * g[0],
+            f[1] * g[0] + f[0] * g[1],
+            f[2] * g[0] + 2 * f[1] * g[1] + f[0] * g[2],
+        ][n]
+
+    return np.stack([product(Rf, B), product(Rf, minus_D), product(Rf, V2)], axis=-1)
+
+
+def octoid_line_of_contact(
     t,
     base_rad=0.5,
     sphere_rad=1.0,
     alpha=20 * PI / 180,
     angle=0.0,
-    v_offs=ORIGIN,
-    z_offs=0.0,
-):
-    """
-    Return the contact point of the octoidal bevel gear tooth flank for a given rolling
-    parameter t. The contact point is calculated based on the octoidal involute geometry,
-    taking into account the base radius, sphere radius, pressure angle, and rotation
-    angle.
-    """
-    # taken from Giorgio Figliolini:
-    # Algorithms for Involute and Octoidal Bevel-Gear Generation
-    # DOI: 10.1115/1.1900147
+) -> np.ndarray:
+    """Point(s) of the line of contact of octoidal bevel gears, vectorized.
 
-    # pitch angle: beta
-    # pressure angle: phi
-    # r: fundamental sphere radius
-    # alpha1: rolling parameter
-    # alpha: flat tooth flank angle
+    The contact point of the octoidal tooth flank for rolling parameter t, from
+    Giorgio Figliolini: Algorithms for Involute and Octoidal Bevel-Gear Generation,
+    DOI: 10.1115/1.1900147. It is Ro q(t sin(beta)) + zshift OUT, see
+    _octoid_contact_q(), with Ro = Rz(-pi/2 + angle) Ry(pi).
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling parameter(s), scalar or (N,).
+    base_rad : float
+        Base circle radius.
+    sphere_rad : float
+        Sphere radius.
+    alpha : float
+        Flat tooth flank angle (pressure angle).
+    angle : float
+        Rotation angle around Z.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
+    """
+    t = np.asarray(t, dtype=float)
     beta = np.arcsin(base_rad / sphere_rad)
-    alpha_1 = t
-    r = sphere_rad
-
-    def s(x):
-        return np.sin(x)
-
-    def c(x):
-        return np.cos(x)
-
-    def s2(x):
-        return np.sin(x) ** 2
-
-    def c2(x):
-        return np.cos(x) ** 2
-
-    a1sb = alpha_1 * s(beta)
-
-    R = -r / np.sqrt(s2(alpha) * s2(alpha_1 * s(beta)) + c2(alpha_1 * s(beta)))
-
-    v0 = c2(alpha) * s(a1sb) * c(a1sb)
-    v1 = -s2(alpha) * s2(a1sb) - c2(a1sb)
-    v2 = s(alpha) * c(alpha) * s(a1sb)
-
-    v = R * np.array([v0, v1, v2])
-
-    rot = scp_Rotation.from_euler("yz", angles=[PI, -PI / 2 + angle])
+    q = _octoid_contact_q(t * np.sin(beta), alpha, sphere_rad, 0)
+    outer = scp_Rotation.from_euler("yz", angles=[PI, -PI / 2 + angle]).as_matrix()
     zshift = np.sqrt(sphere_rad**2 - base_rad**2)
-    v = rot.apply(v)
-    return v + zshift * OUT
+    return q @ outer.T + zshift * OUT
+
+
+def octoid_line_of_contact_derivative(
+    t, base_rad=0.5, sphere_rad=1.0, alpha=20 * PI / 180, angle=0.0, n: int = 1
+) -> np.ndarray:
+    """n-th derivative (n = 1 or 2) of octoid_line_of_contact() with respect to t.
+
+    The arc length has no elementary form: the speed is
+    r sin(beta) cos(alpha) sqrt(N(sin^2 w)) / D(w) with N quadratic, an elliptic
+    integral of the third kind (with complex roots for usual pressure angles).
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling parameter(s), scalar or (N,).
+    base_rad, sphere_rad, alpha, angle :
+        See octoid_line_of_contact().
+    n : int
+        Derivative order, 1 or 2.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) or (N, 3) derivative vector(s).
+    """
+    if n not in (1, 2):
+        raise NotImplementedError(
+            "octoid_line_of_contact_derivative supports n = 1 and 2."
+        )
+    beta = np.arcsin(base_rad / sphere_rad)
+    sb = np.sin(beta)
+    q_n = sb**n * _octoid_contact_q(np.asarray(t, dtype=float) * sb, alpha, sphere_rad, n)
+    outer = scp_Rotation.from_euler("yz", angles=[PI, -PI / 2 + angle]).as_matrix()
+    return q_n @ outer.T

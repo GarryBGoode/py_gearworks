@@ -11,7 +11,7 @@ Submodules
    py_gearworks.conv_build123d
    py_gearworks.conv_spline
    py_gearworks.core
-   py_gearworks.curve
+   py_gearworks.curves
    py_gearworks.defs
    py_gearworks.function_generators
    py_gearworks.gearmath

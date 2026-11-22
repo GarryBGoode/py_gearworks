@@ -9,6 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 from typing import Tuple
 import numpy as np
 from py_gearworks.core import *
@@ -205,16 +206,16 @@ class GearInfoMixin:
 
         r_a = crv.ArcCurve(
             radius=profile.ra_curve.radius, center=profile.ra_curve.center, angle=2 * PI
-        ).transform(trf)
+        ).transformed(trf)
         r_d = crv.ArcCurve(
             radius=profile.rd_curve.radius, center=profile.rd_curve.center, angle=2 * PI
-        ).transform(trf)
+        ).transformed(trf)
         r_o = crv.ArcCurve(
             radius=profile.ro_curve.radius, center=profile.ro_curve.center, angle=2 * PI
-        ).transform(trf)
+        ).transformed(trf)
         r_p = crv.ArcCurve(
             radius=self.gearcore.tooth_param.num_teeth / 2, center=ORIGIN, angle=2 * PI
-        ).transform(trf)
+        ).transformed(trf)
 
         return GearRefCircles(
             r_a_curve=r_a, r_d_curve=r_d, r_o_curve=r_o, r_p_curve=r_p
@@ -592,7 +593,9 @@ class InvoluteGear(GearInfoMixin):
         """
         invo_curve, trf = self.involute_curve_at_z(z_ratio)
         r = invo_curve.base_radius
-        circle_ref = crv.ArcCurve(radius=r, center=ORIGIN, angle=2 * PI).transform(trf)
+        circle_ref = crv.ArcCurve(radius=r, center=ORIGIN, angle=2 * PI).transformed(
+            trf
+        )
         return circle_ref
 
     def involute_curve_at_z(
@@ -739,7 +742,7 @@ class InvoluteGear(GearInfoMixin):
         -------
         Part"""
         if n_points_hz is None:
-            n_points_hz = 4
+            n_points_hz = 5
         if n_vert is None:
             z_samples = np.linspace(
                 self.gearcore.z_vals[0], self.gearcore.z_vals[1], 20
@@ -2006,7 +2009,7 @@ class CycloidGear(GearInfoMixin):
                 n_vert = 3
         self.builder = GearBuilder(
             self.gearcore,
-            n_points_hz=4,
+            n_points_hz=5,
             n_points_vert=n_vert,
         )
         return self.builder.part_transformed
@@ -2216,31 +2219,34 @@ def generate_line_of_action(
         angle_rot_curve = angle_rot_curve * np.sign(angle_sign)
         z_val = gear2.p2z(z_level)
 
-        def octo_func(t):
-            v = pgw.octoid_contact(
-                t,
-                gear2.cone_data.base_radius,
-                gear2.cone_data.spherical_radius_untransformed,
-                gear2.inputparam.pressure_angle,
-                angle=0,
-            )
-            rot1 = pgw.scp_Rotation.from_euler("y", pgw.PI / 2 - gear2.cone_angle / 2)
-            rot2 = pgw.scp_Rotation.from_euler(
+        contact = crv.OctoidLineOfContactCurve(
+            r=gear2.cone_data.base_radius,
+            c_sphere=1 / gear2.cone_data.spherical_radius_untransformed,
+            alpha=gear2.inputparam.pressure_angle,
+            t0=-0.5,
+            t1=0.5,
+        )
+        # orient the path towards gear1 around the cone apex, then place it like
+        # gear2's profile at z_val (without the twist) and apply gear2's transform
+        rot = (
+            scp_Rotation.from_euler(
                 "z", angle_rot_curve - gear2.gearcore.transform.angle
             )
-            rot = rot2 * rot1
-            center1 = gear2.cone_data.center_untransformed
-            v2 = rot.apply(v - center1) + center1
-            trf_recipe = gear2.gearcore.shape_recipe(z_val).transform
-            # remove twist
-            trf_recipe.angle = 0
-            return gear2.gearcore.transform(apply_transform(v2, trf_recipe))
-            # return v
-
-        curve1 = Curve(octo_func, t0=-0.5, t1=0.5)
+            * scp_Rotation.from_euler("y", PI / 2 - gear2.cone_angle / 2)
+        ).as_matrix()
+        apex = gear2.cone_data.center_untransformed
+        orient = crv.AffineTransform(linear=rot, offset=apex - rot @ apex)
+        trf_recipe = copy.copy(gear2.gearcore.shape_recipe(z_val).transform)
+        trf_recipe.angle = 0
+        placement = (
+            crv.AffineTransform.coerce(gear2.gearcore.transform)
+            @ crv.AffineTransform.coerce(trf_recipe)
+            @ orient
+        )
+        curve1 = contact.transformed(placement)
         mirror_v = np.cross(gear1.cone_data.transform.z_axis, diff_vector_unit)
         mirror_v = mirror_v / np.linalg.norm(mirror_v)
-        curve2 = MirroredCurve(curve1.copy(), plane_normal=mirror_v, center=center2)
+        curve2 = MirroredCurve(curve1, plane_normal=mirror_v, center=center2)
         return curve1, curve2
 
     else:

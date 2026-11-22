@@ -47,7 +47,7 @@ def make_cut_profile(
             # ref_point_a_0,
         ]
     )
-    ref_line_crv = ref_line_crv.fillet_at_index(0.4, 2)
+    ref_line_crv = fillet_chain_at_index(ref_line_crv, 0.4, 2)
 
     return ref_line_crv
 

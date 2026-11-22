@@ -11,7 +11,7 @@
 
 import py_gearworks.wrapper as pgw
 import py_gearworks.gearteeth as gt
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 import matplotlib.pyplot as plt
 import numpy as np
 from py_gearworks.defs import *

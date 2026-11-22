@@ -12,7 +12,7 @@
 
 from py_gearworks.core import *
 from py_gearworks.function_generators import *
-from py_gearworks.curve import *
+from py_gearworks.curves import *
 import build123d as bd
 from py_gearworks.conv_spline import *
 from py_gearworks.base_classes import *
@@ -942,14 +942,7 @@ def curve_to_edges(curve: crv.Curve):
         return [arc_to_b123d(curve)]
     elif isinstance(curve, crv.LineCurve):
         return [line_to_b123d(curve)]
-    elif isinstance(curve, crv.TransformedCurve):
-        if curve.t_0 != 0 or curve.t_1 != 1:
-            ratbez = crv.convert_curve_ratbezier(curve)
-            return gen_splines(ratbez)
-        else:
-            ratbez = crv.convert_curve_ratbezier(curve.target_curve)
-            ratbez.apply_transform(curve.transform_method)
-            return gen_splines(ratbez)
     else:
+        # TransformedCurve included: its private target carries trims and reversal
         ratbez = crv.convert_curve_ratbezier(curve)
         return gen_splines(ratbez)

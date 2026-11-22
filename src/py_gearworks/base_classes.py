@@ -14,7 +14,7 @@ import dataclasses
 import copy
 import warnings
 from typing import Callable
-import py_gearworks.curve as crv
+import py_gearworks.curves as crv
 import numpy as np
 from py_gearworks.defs import *
 from scipy.optimize import brentq, minimize_scalar
