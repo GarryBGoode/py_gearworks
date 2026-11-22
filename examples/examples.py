@@ -566,4 +566,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(bevel_gear(), deviation=0.1, angular_tolerance=0.2)
+    show(mesh_offsets(), deviation=0.1, angular_tolerance=0.2)

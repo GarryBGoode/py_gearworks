@@ -83,3 +83,15 @@ if __name__ == "__main__":
         print(f"Running {func.__name__}...")
         test_example(func)
     test_doctest()
+
+
+def test_mesh_to_pressure_angle_check():
+    """mesh_to compares normal pressure angles: crossed helical gears (different
+    transverse angles) mesh, a different normal pressure angle raises."""
+    deg = pgw.PI / 180
+    gear1 = pgw.HelicalGear(number_of_teeth=12, helix_angle=0)
+    gear2 = pgw.HelicalGear(number_of_teeth=24, helix_angle=45 * deg)
+    gear1.mesh_to(gear2)
+    gear3 = pgw.SpurGear(number_of_teeth=12, pressure_angle=25 * deg)
+    with pytest.raises(ValueError, match="pressure angle"):
+        gear3.mesh_to(pgw.SpurGear(number_of_teeth=24))

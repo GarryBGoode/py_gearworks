@@ -18,7 +18,10 @@ budget can be split between the two fitters:
 - Profile: each fitted 2D segment against its exact curve, at a few of the z levels
   the profiles were fitted at (``fit_ratbezier_optim``).
 - Surface: each side-surface patch against the exact profile at z levels *between*
-  the fitted levels (``solve_surface``). This is the total error of the side faces.
+  the fitted levels (``conv_spline.fit_bezier_rows``). This is the total error of
+  the side faces. Points are measured against the patch and its two neighbours, so
+  an exact segment joint that slides along the profile between the fitted levels
+  doesn't count as fit error.
 
 Per segment / patch, distances are two-sided (exact -> fitted and fitted -> exact,
 closest-point, refined with Gauss-Newton), measured at points that are not the fit
@@ -49,12 +52,14 @@ from scipy.special import comb
 
 import py_gearworks.core as pgw
 import py_gearworks.curves as crv
+import py_gearworks.conv_spline as conv_spline
 from py_gearworks.conv_spline import GearToSplines
 from py_gearworks.function_generators import ratbezier, ratbezier_diff_t
 
 N_SEGMENT_SAMPLES = 101  # measured points per segment (and per patch, per z level)
 N_DENSE = 401  # dense samples for the closest-point initial guess
 N_GN_ITER = 8  # Gauss-Newton iterations for closest-point refinement
+N_BACKTRACK = 20  # step halvings per Gauss-Newton iteration
 FD_STEP = 1e-6  # finite-difference step in the exact curve parameter
 TANGENT_JOIN_TOL = 1e-4  # exact joins below this angle count as tangent [rad]
 MIN_SEGMENT_LENGTH = 1e-6  # shorter active segments are skipped: tangents are noise
@@ -86,7 +91,7 @@ def angle_between(a, b):
 def closest_param_ratbezier(points, ctrl, weights, t_init, n_iter=N_GN_ITER):
     """Parameter of the closest point on a rational Bezier segment, per point.
 
-    Gauss-Newton on ``|C(t) - p|^2``, clamped to [0, 1].
+    Safeguarded Gauss-Newton on ``|C(t) - p|^2``, see ``_gauss_newton_closest``.
 
     Parameters
     ----------
@@ -104,20 +109,51 @@ def closest_param_ratbezier(points, ctrl, weights, t_init, n_iter=N_GN_ITER):
     np.ndarray
         Shape (k,).
     """
+    return _gauss_newton_closest(
+        points,
+        lambda t: ratbezier(t, ctrl, weights),
+        lambda t: ratbezier_diff_t(t, ctrl, weights),
+        t_init,
+        n_iter,
+    )
+
+
+def _gauss_newton_closest(points, func, deriv, t_init, n_iter):
+    """Closest-point parameters by Gauss-Newton, clamped to [0, 1].
+
+    Steps are halved (backtracking) until they bring the point closer. Near a
+    zero-speed end (a cusp, which the fit reproduces with coinciding end control
+    points) the plain step ``r.d / |d|^2`` overshoots to the far end of the segment.
+    """
     t = np.array(t_init, dtype=float)
+    r = func(t) - points
+    dist2 = np.sum(r * r, axis=1)
     for _ in range(n_iter):
-        r = ratbezier(t, ctrl, weights) - points
-        d = ratbezier_diff_t(t, ctrl, weights)
-        t = np.clip(
-            t - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1
-        )
+        d = deriv(t)
+        step = -np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300)
+        todo = np.ones(len(t), dtype=bool)
+        for _ in range(N_BACKTRACK):
+            t_new = np.clip(t + step, 0, 1)
+            r_new = func(t_new) - points
+            dist2_new = np.sum(r_new * r_new, axis=1)
+            better = todo & (dist2_new < dist2)
+            t = np.where(better, t_new, t)
+            r = np.where(better[:, None], r_new, r)
+            dist2 = np.where(better, dist2_new, dist2)
+            todo &= ~better
+            if not np.any(todo):
+                break
+            step = np.where(todo, step / 2, 0.0)
     return t
 
 
 def closest_param_curve(points, curve, s_init, n_iter=N_GN_ITER, h=FD_STEP):
     """Parameter of the closest point on an exact curve, per point.
 
-    Like ``closest_param_ratbezier``, with a central-difference derivative.
+    Like ``closest_param_ratbezier``, with a finite-difference derivative that stays
+    inside [0, 1] (one-sided at the ends, see ``exact_tangent``). A central
+    difference at s = 1 reads the curve beyond its end; past a cusp the curve turns
+    back there, the difference vanishes and the iteration stalls at the wrong point.
 
     Parameters
     ----------
@@ -133,14 +169,9 @@ def closest_param_curve(points, curve, s_init, n_iter=N_GN_ITER, h=FD_STEP):
     np.ndarray
         Shape (k,).
     """
-    s = np.array(s_init, dtype=float)
-    for _ in range(n_iter):
-        r = curve(s) - points
-        d = (curve(s + h) - curve(s - h)) / (2 * h)
-        s = np.clip(
-            s - np.sum(r * d, axis=1) / np.maximum(np.sum(d * d, axis=1), 1e-300), 0, 1
-        )
-    return s
+    return _gauss_newton_closest(
+        points, curve, lambda s: exact_tangent(curve, s, h), s_init, n_iter
+    )
 
 
 def nearest_index(points, cloud):
@@ -504,7 +535,7 @@ def segment_metrics(seg: Segment, scale=1.0, sphere=None):
     dist = np.concatenate([d_ef, d_fe]) / scale
     row = {
         "label": seg.label,
-        "converted_exactly": seg.converted_exactly,
+        "converted_exactly": bool(seg.converted_exactly),
         "dev_max": float(dist.max()),
         "dev_rms": float(np.sqrt(np.mean(dist**2))),
         "tan_max": float(tan_err.max()),
@@ -572,7 +603,7 @@ def join_metrics(segments, closed=True, scale=1.0):
                 "labels": f"{a.label} | {b.label}",
                 "exact": exact_angle,
                 "fitted": fitted_angle,
-                "tangent": exact_angle < TANGENT_JOIN_TOL,
+                "tangent": bool(exact_angle < TANGENT_JOIN_TOL),
                 "exact_gap": float(exact_gap / scale),
                 "fitted_gap": float(fitted_gap / scale),
             }
@@ -626,8 +657,7 @@ def profile_sphere(builder, z_seg, z_level):
     The cone of ``shape_recipe(z)`` gives center and radius in the profile's local
     frame; the profile transform places them.
     """
-    z_vals = builder.z_vals
-    z = np.linspace(z_vals[z_seg], z_vals[z_seg + 1], builder.n_z_tweens)[z_level]
+    z = builder.z_levels[z_seg][z_level]
     cone = builder.gear.shape_recipe(z).cone
     if cone.cone_angle == 0:
         return None
@@ -641,9 +671,15 @@ def _profile_z_indices(n_tweens):
     return sorted({0, n_tweens // 2, n_tweens - 1})
 
 
-def _surface_z_values(z0, z1, n_tweens):
-    """z levels between fitted levels: midpoints of the first, middle and last gap."""
-    tweens = np.linspace(z0, z1, n_tweens)
+def _surface_z_values(z_levels):
+    """z levels between fitted levels: midpoints of the first, middle and last gap.
+
+    Parameters
+    ----------
+    z_levels : np.ndarray
+        z of the fitted levels (slices) of a z segment, increasing.
+    """
+    tweens = np.asarray(z_levels)
     mids = (tweens[:-1] + tweens[1:]) / 2
     return [mids[k] for k in sorted({0, len(mids) // 2, len(mids) - 1})]
 
@@ -693,13 +729,23 @@ def measure_builder(builder: GearToSplines, scale=1.0):
         assert len(patches) == len(
             labels
         ), f"patch count {len(patches)} != segment count {len(labels)}"
-        for z in _surface_z_values(z_vals[zi], z_vals[zi + 1], n_tw):
+        n = len(patches)
+        for z in _surface_z_values(builder.z_levels[zi]):
             profile = pgw.GearRefProfileExtended.from_refprofile(
                 builder.gear.curve_gen_at_z(z), builder.gear.shape_recipe(z).cone
             )
             exact = exact_closed_segments(profile)
-            for (label, curve, _), patch in zip(exact, patches):
-                dist = patch_metrics(patch, curve, scale)
+            for i, ((label, curve, _), patch) in enumerate(zip(exact, patches)):
+                # the patch and its neighbours: an exact joint that slides along
+                # the profile (between the fitted levels) moves a bit of one
+                # segment over the next patch, which is not a fit error
+                dist = np.min(
+                    [
+                        patch_metrics(patches[j], curve, scale)
+                        for j in sorted({(i - 1) % n, i, (i + 1) % n})
+                    ],
+                    axis=0,
+                )
                 patch_rows.append(
                     {
                         "z_seg": zi,
@@ -711,7 +757,6 @@ def measure_builder(builder: GearToSplines, scale=1.0):
                         "w_max": float(patch[1].max()),
                     }
                 )
-        n = len(patches)
         for i in range(n):
             pair = f"{labels[i]} | {labels[(i + 1) % n]}"
             if tangent_joins.get(pair):
@@ -813,38 +858,55 @@ class FitRecord:
 def record_fits():
     """Record scipy results and time of the profile and surface fits.
 
-    Wraps ``curve.fit_ratbezier_points`` and ``GearToSplines.solve_surface(_fast)``
-    for the duration of the context. Test-side instrumentation: the package doesn't
-    keep these results. ``scipy.optimize`` status 0 is converged; 2 (precision loss)
-    is common for these fits and not necessarily a bad fit.
+    Wraps ``fit_ratbezier_optim`` (in ``curves.curve_ops``, where
+    ``convert_curve_ratbezier`` looks it up), ``conv_spline.fit_bezier_rows`` and
+    ``GearToSplines.generate_surface_points_sides`` for the duration of the context.
+    Test-side instrumentation: the package doesn't keep these results.
+
+    Status follows the ``scipy.optimize.minimize`` convention, 0 is converged. Both
+    fits use ``least_squares``, whose status is mapped: 0 converged, 1 stopped at
+    ``max_nfev``. ``profile_nit`` holds the function evaluation count. Unfitted
+    segments (n_points = 2) and surfaces solved without iteration (2 rows, or 2
+    slices) are not recorded. Row fits outside the surface generation (the
+    n_points_vert rule) are not recorded either.
     """
     rec = FitRecord()
-    fit_points = crv.fit_ratbezier_points
-    solve = GearToSplines.solve_surface
-    solve_fast = GearToSplines.solve_surface_fast
+    fit_optim = crv.curve_ops.fit_ratbezier_optim
+    fit_rows = conv_spline.fit_bezier_rows
+    gen_surfaces = GearToSplines.generate_surface_points_sides
+    in_surfaces = {"active": False}
 
-    def fit_points_rec(*args, **kwargs):
+    def fit_optim_rec(*args, **kwargs):
         start = time.perf_counter()
-        out = fit_points(*args, **kwargs)
+        out = fit_optim(*args, **kwargs)
         rec.profile_time += time.perf_counter() - start
-        rec.profile_status.append(out[0].status)
-        rec.profile_nit.append(out[0].nit)
+        sol = out[0]
+        if sol is not None:
+            rec.profile_status.append(0 if sol.status > 0 else 1)
+            rec.profile_nit.append(sol.nfev)
         return out
 
-    def surface_rec(func):
-        def wrapped(self, *args, **kwargs):
-            start = time.perf_counter()
-            out = func(self, *args, **kwargs)
-            rec.surface_time += time.perf_counter() - start
-            rec.surface_status.append(out[0].status)
-            return out
+    def fit_rows_rec(*args, **kwargs):
+        out = fit_rows(*args, **kwargs)
+        if in_surfaces["active"] and out[0] is not None:
+            rec.surface_status.append(0 if out[0].status > 0 else 1)
+        return out
 
-        return wrapped
+    def gen_surfaces_rec(self):
+        start = time.perf_counter()
+        in_surfaces["active"] = True
+        try:
+            return gen_surfaces(self)
+        finally:
+            in_surfaces["active"] = False
+            rec.surface_time += time.perf_counter() - start
 
     with (
-        mock.patch.object(crv, "fit_ratbezier_points", fit_points_rec),
-        mock.patch.object(GearToSplines, "solve_surface", surface_rec(solve)),
-        mock.patch.object(GearToSplines, "solve_surface_fast", surface_rec(solve_fast)),
+        mock.patch.object(crv.curve_ops, "fit_ratbezier_optim", fit_optim_rec),
+        mock.patch.object(conv_spline, "fit_bezier_rows", fit_rows_rec),
+        mock.patch.object(
+            GearToSplines, "generate_surface_points_sides", gen_surfaces_rec
+        ),
     ):
         yield rec
 

@@ -738,33 +738,19 @@ class InvoluteGear(GearInfoMixin):
     def build_part(self, n_vert=None, n_points_hz=None) -> Part:
         """Creates the build123d Part object of the gear. This may take several seconds.
 
+        Parameters
+        ----------
+        n_vert : int, optional
+            Number of control points along the gear height. Default: chosen by
+            ``fit_defs.recommend_n_points_vert`` from the flank angle offsets
+            (twist, crowning, bevel scaling).
+        n_points_hz : int, optional
+            Number of control points of each fitted profile segment. Default: chosen
+            per segment by ``fit_defs.recommend_n_points``.
+
         Returns
         -------
         Part"""
-        if n_points_hz is None:
-            n_points_hz = 5
-        if n_vert is None:
-            z_samples = np.linspace(
-                self.gearcore.z_vals[0], self.gearcore.z_vals[1], 20
-            )
-            angle_samples = [
-                self.gearcore.shape_recipe(z).transform.angle for z in z_samples
-            ]
-            max_angle = np.max(angle_samples)
-            min_angle = np.min(angle_samples)
-
-            twist_angle = np.abs(max_angle - min_angle)
-
-            if self.inputparam.crowning == 0 and self.beta == 0:
-                n_vert = 2
-            elif twist_angle > PI / 6:
-                n_vert = 3 + int(twist_angle / (PI / 6))
-            else:
-                if self.cone_angle == 0:
-                    n_vert = 3
-                else:
-                    n_vert = 4
-
         self.builder = GearBuilder(
             self.gearcore,
             n_points_hz=n_points_hz,
@@ -829,12 +815,20 @@ class InvoluteGear(GearInfoMixin):
             Default is 0.0.
         """
 
-        if (
-            np.abs(self.inputparam.pressure_angle + other.inputparam.pressure_angle)
-            < 1e-6
-        ):
+        def normal_pressure_angle(gear):
+            # cylindrical gears store the transverse angle,
+            # tan(a_t) = tan(a_n) / cos(beta); bevel gears store the input angle as is
+            param = gear.inputparam
+            if gear.cone_angle != 0:
+                return param.pressure_angle
+            return np.arctan(np.tan(param.pressure_angle) * np.cos(param.helix_angle))
+
+        pa_self = normal_pressure_angle(self)
+        pa_other = normal_pressure_angle(other)
+        if np.abs(pa_self - pa_other) > 1e-6:
             raise ValueError(
-                f"Gears must have the same pressure angle to mesh. pressure angle of this: {self.inputparam.pressure_angle}, pressure angle of other: {other.inputparam.pressure_angle}"
+                "Gears must have the same (normal) pressure angle to mesh. "
+                f"Pressure angle of this: {pa_self}, of other: {pa_other}"
             )
 
         if backlash is None:
@@ -1539,26 +1533,8 @@ class HelicalRingGear(InvoluteGear):
 
     def build_part(self, n_vert=None) -> Part:
         """:no-index:"""
-        if n_vert is None:
-            z_samples = np.linspace(
-                self.gearcore.z_vals[0], self.gearcore.z_vals[1], 20
-            )
-            angle_samples = [
-                self.gearcore.shape_recipe(z).transform.angle for z in z_samples
-            ]
-            max_angle = np.max(angle_samples)
-            min_angle = np.min(angle_samples)
-
-            twist_angle = np.abs(max_angle - min_angle)
-            if twist_angle < PI / 16:
-                n_vert = 3
-            elif twist_angle < PI / 2:
-                n_vert = 4
-            else:
-                n_vert = 5
         self.builder = GearBuilder(
             self.gearcore,
-            n_points_hz=4,
             n_points_vert=n_vert,
         )
         return self.builder.part_transformed
@@ -1982,34 +1958,17 @@ class CycloidGear(GearInfoMixin):
     def build_part(self, n_vert=None) -> Part:
         """Creates the build123d Part object of the gear. This may take several seconds.
 
+        Parameters
+        ----------
+        n_vert : int, optional
+            Number of control points along the gear height. Default: chosen by
+            ``fit_defs.recommend_n_points_vert``.
+
         Returns
         -------
         Part"""
-        if n_vert is None:
-            z_samples = np.linspace(
-                self.gearcore.z_vals[0], self.gearcore.z_vals[-1], 20
-            )
-            angle_samples = [
-                self.gearcore.shape_recipe(z).transform.angle for z in z_samples
-            ]
-            max_angle = np.max(angle_samples)
-            min_angle = np.min(angle_samples)
-
-            twist_angle = np.abs(max_angle - min_angle)
-
-            if (
-                self.inputparam.helix_angle == 0
-                and self.inputparam.cone_angle == 0
-                and self.inputparam.crowning == 0
-            ):
-                n_vert = 2
-            elif twist_angle > PI / 4:
-                n_vert = 3 + int(twist_angle / (PI / 4))
-            else:
-                n_vert = 3
         self.builder = GearBuilder(
             self.gearcore,
-            n_points_hz=5,
             n_points_vert=n_vert,
         )
         return self.builder.part_transformed

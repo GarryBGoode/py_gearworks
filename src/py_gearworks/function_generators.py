@@ -1383,19 +1383,24 @@ def octoid(
         Flat tooth flank angle (pressure angle).
     angle : float
         Rotation angle around Z.
-    v_offs, z_offs :
-        Not used (kept for a signature common with the other flank functions).
+    v_offs : np.ndarray
+        Not supported (no octoid trochoid yet): must be zero. Kept for a signature
+        common with the other flank functions.
+    z_offs : float
+        Offset along the Z axis.
 
     Returns
     -------
     np.ndarray
         (3,) for scalar t, (N, 3) for (N,) t.
     """
+    if np.any(np.asarray(v_offs) != 0):
+        raise NotImplementedError("octoid() does not support v_offs")
     t = np.asarray(t, dtype=float)
     beta = np.arcsin(base_rad / sphere_rad)
     q = _octoid_profile_q(t * np.sin(beta), alpha, beta, sphere_rad, 0)
     outer = scp_Rotation.from_euler("yz", angles=[PI, PI / 2 + angle]).as_matrix()
-    zshift = np.sqrt(sphere_rad**2 - base_rad**2)
+    zshift = np.sqrt(sphere_rad**2 - base_rad**2) + z_offs
     return rotate_xy(q, PI / 2 - t) @ outer.T + zshift * OUT
 
 

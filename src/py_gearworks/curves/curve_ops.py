@@ -19,10 +19,11 @@ import logging
 from enum import Enum
 
 import numpy as np
-from scipy.optimize import root, minimize
+from scipy.optimize import least_squares, minimize, root
 
 from py_gearworks.defs import *
 from py_gearworks.function_generators import *
+from py_gearworks.fit_defs import DEFAULT_CURVE_FIT, recommend_n_points
 from py_gearworks.curves.curve_base import (
     AffineTransform,
     Curve,
@@ -101,153 +102,251 @@ def find_curve_nearest_point(curve: Curve, point, guesses=[0.5]):
     return min(results, key=lambda res: res.fun).x[0]
 
 
-def fit_bezier_hermite_cubic(target_curve: Curve):
-    """Fit a cubic bezier curve to a curve using Hermite interpolation."""
-    points = np.zeros((4, 3))
-    points[0] = target_curve(0)
-    points[3] = target_curve(1)
-    points[1] = points[0] + target_curve.derivative(0, 1, delta=1e-4) / 3
-    points[2] = points[3] - target_curve.derivative(1, -1, delta=1e-4) / 3
-    return points
+def _end_tangents(curve: Curve, start: np.ndarray, end: np.ndarray):
+    """Unit end tangent directions of a curve, pointing along the curve at both
+    ends.
+
+    Uses the curve's derivative in s (one-sided limits at cusps for analytic
+    curves). Falls back to a short secant if the derivative is degenerate or points
+    against the curve (a curve trimmed a hair past a cusp).
+
+    Parameters
+    ----------
+    curve : Curve
+    start, end : np.ndarray
+        Shape (3,), points near the start and the end (e.g. the second and the
+        second-to-last sample), used for the orientation check.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        Each shape (3,).
+    """
+    out = []
+    for s, direction, near in ((0.0, 1, start), (1.0, -1, end)):
+        p = curve(s)
+        with np.errstate(all="ignore"):
+            tangent = np.asarray(curve.derivative(s, direction), dtype=float).reshape(3)
+        chord = (near - p) * direction
+        norm = np.linalg.norm(tangent)
+        if not np.isfinite(norm) or norm == 0 or np.dot(tangent, chord) <= 0:
+            step = 1e-6 * direction
+            tangent = (curve(s + step) - p) / step
+            norm = np.linalg.norm(tangent)
+        out.append(tangent / norm)
+    return out
 
 
-def fit_bezier_hermite_quadratic(target_curve: Curve):
-    """Fit a quadratic bezier curve to a curve using Hermite interpolation."""
-    points = np.zeros((3, 3))
-    points[0] = target_curve(0)
-    points[2] = target_curve(1)
-    d1 = target_curve.derivative(0, 1, delta=1e-4) / 3
-    d2 = target_curve.derivative(1, -1, delta=1e-4) / 3
-    # rooting is probably overkill but I don't want to think harder
-    sol = root(
-        lambda x: points[0] + x[0] * d1 - points[2] - x[1] * d2,
-        0.5 * np.ones(points[0].shape),
-    )
-    points[1] = points[0] + sol.x[0] * d1
-    return points
+def _point_map(p_first, p_last, n_points, tangents=None):
+    """Control points as an affine function of the free point parameters q:
+    ``P.ravel() = p0 + A @ q``.
+
+    End points are fixed. With tangents (n >= 4), P[1] = p_first + a T0 and
+    P[-2] = p_last - b T1, and q starts with a, b; the remaining inner points are
+    free in all coordinates.
+    """
+    p0 = np.zeros((n_points, 3))
+    p0[0], p0[-1] = p_first, p_last
+    columns = []
+    lo, hi = 1, n_points - 1
+    if tangents is not None and n_points >= 4:
+        p0[1], p0[-2] = p_first, p_last
+        for index, direction in ((1, tangents[0]), (-2, -tangents[1])):
+            col = np.zeros((n_points, 3))
+            col[index] = direction
+            columns.append(col.ravel())
+        lo, hi = 2, n_points - 2
+    for i in range(lo, hi):
+        for d in range(3):
+            col = np.zeros((n_points, 3))
+            col[i, d] = 1
+            columns.append(col.ravel())
+    a = np.array(columns).T if columns else np.zeros((3 * n_points, 0))
+    return p0.ravel(), a
 
 
-def fit_ratbezier_points(
-    target_points: np.ndarray, n_points=4, force_2D=False, initpoints=None
+def fit_ratbezier_samples(
+    target_points: np.ndarray,
+    u: np.ndarray,
+    n_points: int,
+    tangents=None,
+    options=None,
+    initpoints=None,
 ):
-    N_target = target_points.shape[0]
+    """Fit a rational Bezier segment to sample points of a curve.
 
-    N_Dim = 2 if force_2D else 3
-    scaler = 1
+    End points are interpolated, inner control points, inner weights and the inner
+    sample parameters are free. Initial guess: polynomial least squares fit with
+    the sample parameters fixed at u (unless initpoints is given). Then
+    ``scipy.optimize.least_squares`` refines all unknowns.
 
-    def point_allocator(x):
-        points = np.zeros((n_points, N_Dim))
-        points[0] = target_points[0, :N_Dim]
-        points[-1] = target_points[-1, :N_Dim]
-        weights = np.ones((n_points))
-        for k in range(1, n_points - 1):
-            ii = N_Dim * (k - 1)
-            points[k] = np.array([x[ii + j] for j in range(N_Dim)])
-            weights[k] = x[N_Dim * (n_points - 2) + k - 1]
-        t = np.zeros((N_target))
-        t[1:-1] = x[
-            (N_Dim + 1) * (n_points - 2) : (N_Dim + 1) * (n_points - 2) + N_target - 2
-        ]
-        t[-1] = 1
-        return points, weights, t
+    Parameters
+    ----------
+    target_points : np.ndarray
+        Shape (N, 3), samples of the curve, the first and last are the end points.
+    u : np.ndarray
+        Shape (N,), increasing in [0, 1] with u[0] = 0, u[-1] = 1: sample locations
+        in the curve's parameter, mapped to [0, 1]. Initial guess of the Bezier
+        parameters of the samples.
+    n_points : int
+        Number of control points, >= 3.
+    tangents : tuple[np.ndarray, np.ndarray], optional
+        Unit end tangents. For n_points >= 4 the second and second-to-last control
+        points are held on the tangent rays.
+    options : fit_defs.CurveFitOptions, optional
+        Solver settings, ``fit_defs.DEFAULT_CURVE_FIT`` by default.
+    initpoints : np.ndarray, optional
+        Shape (n_points, 3), initial control points instead of the polynomial fit.
 
-    def inverse_allocator(points, weights, t):
-        x = np.zeros((N_Dim + 1) * (n_points - 2) + N_target - 2)
-
-        for k in range(1, n_points - 1):
-            ii = N_Dim * (k - 1)
-            for j in range(N_Dim):
-                x[ii + j] = points[k, j]
-            x[N_Dim * (n_points - 2) + k - 1] = weights[k]
-
-        x[
-            (N_Dim + 1) * (n_points - 2) : (N_Dim + 1) * (n_points - 2) + N_target - 2
-        ] = t[1:-1]
-        return x
+    Returns
+    -------
+    tuple
+        (scipy OptimizeResult, points (n_points, 3), weights (n_points,)).
+        ``status > 0`` is converged, 0 is the ``max_nfev`` cap.
+    """
+    options = DEFAULT_CURVE_FIT if options is None else options
+    n_samples = target_points.shape[0]
+    p0, a_map = _point_map(target_points[0], target_points[-1], n_points, tangents)
+    n_q = a_map.shape[1]
+    n_w = n_points - 2
+    n_t = n_samples - 2
+    pinned = tangents is not None and n_points >= 4
+    eye3 = np.eye(3)
 
     if initpoints is None:
-        initpoints = bezierdc(t=np.linspace(0, 1, n_points), points=target_points)
+        basis = np.kron(bezier_diff_p(u, n_points), eye3)
+        q0 = np.linalg.lstsq(
+            basis @ a_map, target_points.ravel() - basis @ p0, rcond=None
+        )[0]
+    else:
+        q0 = np.linalg.lstsq(a_map, np.ravel(initpoints) - p0, rcond=None)[0]
+    if pinned:
+        # tangent lengths start inside the bounds
+        chord = np.linalg.norm(target_points[-1] - target_points[0])
+        q0[:2] = np.maximum(q0[:2], 1e-3 * chord)
 
-    initguess_x = inverse_allocator(
-        points=initpoints,
-        weights=np.ones(n_points),
-        t=np.linspace(0, 1, N_target),
+    def unpack(x):
+        points = (p0 + a_map @ x[:n_q]).reshape(n_points, 3)
+        weights = np.ones(n_points)
+        weights[1:-1] = x[n_q : n_q + n_w]
+        t = u.copy()
+        t[1:-1] = x[n_q + n_w :]
+        return points, weights, t
+
+    def residual(x):
+        points, weights, t = unpack(x)
+        return (ratbezier(t, points, weights) - target_points).ravel()
+
+    def jacobian(x):
+        points, weights, t = unpack(x)
+        jac_q = np.kron(ratbezier_diff_points(t, n_points, weights), eye3) @ a_map
+        jac_w = np.transpose(
+            ratbezier_diff_weights(t, points, weights)[:, 1:-1, :], (0, 2, 1)
+        ).reshape(3 * n_samples, n_w)
+        jac_t = np.zeros((n_samples, 3, n_t))
+        inner = np.arange(1, n_samples - 1)
+        jac_t[inner, :, inner - 1] = ratbezier_diff_t(t[1:-1], points, weights)
+        return np.hstack([jac_q, jac_w, jac_t.reshape(3 * n_samples, n_t)])
+
+    x0 = np.concatenate([q0, np.ones(n_w), u[1:-1]])
+    lower = np.full(x0.shape, -np.inf)
+    upper = np.full(x0.shape, np.inf)
+    if pinned:
+        lower[:2] = 0.0
+    lower[n_q : n_q + n_w] = options.weight_min
+    lower[n_q + n_w :], upper[n_q + n_w :] = 0.0, 1.0
+    x0 = np.clip(x0, lower, upper)
+
+    sol = least_squares(
+        residual,
+        x0,
+        jac=jacobian,
+        bounds=(lower, upper),
+        method="trf",
+        xtol=options.xtol,
+        ftol=options.ftol,
+        gtol=options.gtol,
+        max_nfev=options.max_nfev,
     )
-
-    def cost_fun_combined(x):
-        points, weights, t = point_allocator(x)
-        diff = (target_points[:, :N_Dim] - ratbezier(t, points, weights)) * scaler
-        deriv_dpoints = -ratbezier_diff_points(t, points.shape[0], weights)
-        deriv_dweights = -ratbezier_diff_weights(t, points, weights)
-        deriv_dt = -ratbezier_diff_t(t, points, weights)
-        dp = deriv_dpoints.T @ diff
-        dt = np.diag(diff @ deriv_dt.T)
-        dw = np.einsum("ij,ikj->k", diff, deriv_dweights)
-        jac = inverse_allocator(dp, dw, dt)
-        costval = np.sum(diff**2) / 2
-        return costval, jac
-
-    sol = minimize(
-        cost_fun_combined,
-        initguess_x,
-        # method="TNC",
-        method="BFGS",
-        jac=True,
-        # tol=1e-8,
-        # options={"eps": DELTA / 100},
-    )
-
     logging.debug(
-        f"Rational Bezier point fit stats: n_iter: {sol.nit}, nfev: {sol.nfev}, status: {sol.status}"
+        f"Rational Bezier fit: n_points {n_points}, nfev {sol.nfev}, "
+        f"status {sol.status}, cost {sol.cost:.3e}"
     )
-    logging.debug(f"Final cost: {sol.fun}")
-    logging.debug(f"message: {sol.message}")
-
-    points, weights, t = point_allocator(sol.x)
-
+    points, weights, _ = unpack(sol.x)
     return sol, points, weights
 
 
 def fit_ratbezier_optim(
-    target_curve: Curve, n_points=4, force_2D=False, samp_ratio=1.5, initguess=None
+    target_curve: Curve,
+    n_points=None,
+    force_2D=False,
+    samp_ratio=None,
+    initguess=None,
+    options=None,
 ):
-    N_Dim = 2 if force_2D else 3
+    """Fit a rational Bezier segment to a curve.
 
-    scaler = 1
-    # each bezier point brings 4 DoF unknown (xyz + w)
-    # each eval point uses 2 DoF known (xyz - t)
-    # on average at least 2 eval points are needed per bezier point
+    The curve is sampled in its natural parameter (see ``fit_defs.CurveFitOptions``)
+    and fitted with ``fit_ratbezier_samples``, end tangents pinned to the exact
+    curve.
 
-    n_fit_points = int(np.ceil((n_points - 2) * 2 * samp_ratio)) + 2
-    # the 2 edge points are enforced
-    tvals = np.linspace(0, 1, n_fit_points)
-    target_points = (target_curve(tvals) * scaler)[:, :N_Dim]
+    Parameters
+    ----------
+    target_curve : Curve
+    n_points : int, optional
+        Number of control points. Default: ``fit_defs.recommend_n_points``.
+    force_2D : bool
+        Flatten the result to the mean z of the samples.
+    samp_ratio : float, optional
+        Legacy sample count control: ``ceil((n_points - 2) * 2 * samp_ratio) + 2``
+        samples. Default: ``options.samples_per_point`` per control point.
+    initguess : np.ndarray, optional
+        Shape (n_points, 3), initial control points.
+    options : fit_defs.CurveFitOptions, optional
+        Default: ``fit_defs.DEFAULT_CURVE_FIT``.
 
-    if initguess is None:
-        if n_points == 3:
-            initpoints = fit_bezier_hermite_quadratic(target_curve)
-        elif n_points == 4:
-            initpoints = fit_bezier_hermite_cubic(target_curve)
-        else:
-            hermite_points = fit_bezier_hermite_cubic(target_curve)
-            initpoints = np.zeros((n_points, N_Dim))
-            initpoints[0] = hermite_points[0]
-            initpoints[-1] = hermite_points[-1]
-            initpoints[1] = hermite_points[1]
-            initpoints[-2] = hermite_points[2]
-            initpoints[2:-2] = np.linspace(
-                hermite_points[1], hermite_points[-1], n_points - 2
-            )[1:-1]
+    Returns
+    -------
+    tuple
+        (scipy OptimizeResult or None, points (n_points, 3), weights (n_points,)).
+        The result is None for n_points = 2 (no fit, a line).
+    """
+    options = DEFAULT_CURVE_FIT if options is None else options
+    if n_points is None:
+        n_points = recommend_n_points(target_curve)
+    if n_points == 2:
+        points = np.array([target_curve(0.0), target_curve(1.0)], dtype=float)
+        return None, points, np.ones(2)
+    if samp_ratio is not None:
+        n_samples = int(np.ceil((n_points - 2) * 2 * samp_ratio)) + 2
     else:
-        initpoints = initguess
-    sol, points, weights = fit_ratbezier_points(
-        target_points, n_points, force_2D=force_2D, initpoints=initpoints
+        n_samples = options.n_samples(n_points)
+    n_samples = max(n_samples, n_points + 1)
+
+    u = options.sample_nodes(n_samples)
+    if options.natural_parameter:
+        t_nat = target_curve.t_0 + u * (target_curve.t_1 - target_curve.t_0)
+        target_points = np.asarray(target_curve._eval_natural(t_nat), dtype=float)
+    else:
+        target_points = np.asarray(target_curve(u), dtype=float)
+    # exact end points, as the length parametrization gives them
+    target_points[0] = target_curve(0.0)
+    target_points[-1] = target_curve(1.0)
+
+    tangents = None
+    if options.end_tangents and n_points >= 4:
+        tangents = _end_tangents(target_curve, target_points[1], target_points[-2])
+
+    sol, points, weights = fit_ratbezier_samples(
+        target_points,
+        u,
+        n_points,
+        tangents=tangents,
+        options=options,
+        initpoints=initguess,
     )
     if force_2D:
-        points = np.pad(
-            points, [(0, 0), (0, 1)], constant_values=np.mean(target_curve(tvals)[:, 2])
-        )
-
+        points[:, 2] = np.mean(target_points[:, 2])
     return sol, points, weights
 
 

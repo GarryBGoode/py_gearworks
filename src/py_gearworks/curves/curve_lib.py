@@ -32,8 +32,10 @@ class LineCurve(Curve):
     """Class to represent a line as a Curve."""
 
     def __init__(self, p0=ORIGIN, p1=ORIGIN, active=True, enable_vectorize=False):
-        self.p0 = p0
-        self.p1 = p1
+        # own copies: callers pass constants (UP, ORIGIN, ...) and trims / in-place
+        # moves of the end points must not write through to them
+        self.p0 = np.array(p0, dtype=float)
+        self.p1 = np.array(p1, dtype=float)
         super().__init__(
             self.line_func,
             active,

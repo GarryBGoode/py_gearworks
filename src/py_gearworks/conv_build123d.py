@@ -58,20 +58,16 @@ class GearBuilder(GearToSplines):
     gear : pgw.Gear
         The gear object to build.
     n_points_hz : int, optional
-        Number of points used for spline approximation for each segment of the 2D gear
-        profile that is not a line or an arc. Lines and arcs use exact rational Bezier
-        representation with 2 and 3 points, respectively. The default is 4.
+        Number of control points used for each fitted segment of the 2D gear profile
+        (segments that are not a line or an arc under 180 degrees; those use exact
+        rational Bezier representation with 2 and 3 points). The default (None)
+        picks the number per segment with ``fit_defs.recommend_n_points``.
     n_points_vert : int, optional
-        Number of 2D profile slices used for generating 3D surfaces. The default is 4.
+        Number of control rows of the side surfaces along the height. The default
+        (None) picks it with ``fit_defs.recommend_n_points_vert``.
     oversampling_ratio : float, optional
-        Ratio of the number of evaluations of analytical functions to the number of
-        unknown points in spline approximation. Affects both horizontal points and
-        vertical slices. For spline approximation, the endpoints are fixed, so the
-        unkown points are the mid-points. Minimum value is 2, the default is 3. When
-        fractional, the number of evaluations is rounded up.
-        Example: for a 3-point spline and oversampling of 3, the unkown point is the
-        middle one, the number of evaluations are the 2 end points + 3 in the middle,
-        so 5 in total.
+        Number of profile slices per inner control row, see ``GearToSplines``.
+        Default: ``fit_defs.SurfaceFitOptions``.
     side_surface_extension_ratio : float, optional
         Bevel gears only. Side surfaces are extended beyond the top and bottom by this
         ratio of the gear height, to be trimmed by the spherical covers. Doubled on
@@ -86,9 +82,9 @@ class GearBuilder(GearToSplines):
     def __init__(
         self,
         gear: pgw.Gear,
-        n_points_hz: int = 4,
-        n_points_vert: int = 4,
-        oversampling_ratio: float = 3,
+        n_points_hz: int | None = None,
+        n_points_vert: int | None = None,
+        oversampling_ratio: float | None = None,
         side_surface_extension_ratio: float = 0.01,
         cover_extension_ratio: float = 0.1,
     ):
@@ -448,163 +444,6 @@ class GearBuilder(GearToSplines):
             if not np.allclose(c_bot.weights, c_top.weights, atol=tol):
                 return False
         return True
-
-
-class GearBuilder_old(GearToSplines):
-    """A class for building Part objects from gear profiles."""
-
-    def __init__(
-        self,
-        gear: pgw.Gear,
-        n_points_hz=4,
-        n_points_vert=4,
-        oversampling_ratio=2.5,
-        add_plug=False,
-    ):
-        super().__init__(
-            gear=gear,
-            n_points_hz=n_points_hz,
-            n_points_vert=n_points_vert,
-            oversampling_ratio=oversampling_ratio,
-        )
-        surfaces = []
-        ro_surfaces = []
-
-        start = time.time()
-        for k in range(len(self.gear.z_vals) - 1):
-            surfdata_z = self.side_surf_data[k]
-
-            for patch in surfdata_z.get_patches():
-                points = patch["points"]
-                weights = patch["weights"]
-                vpoints = [nppoint2Vector(points[k]) for k in range(points.shape[0])]
-                surfaces.append(bd.Face.make_bezier_surface(vpoints, weights.tolist()))
-            ro_surfaces.append(surfaces[-2])
-        self.surfaces = surfaces
-        top_points, top_weights = (
-            self.side_surf_data[-1].points[-1, :, :],
-            self.side_surf_data[-1].weights[-1, :],
-        )
-        top_curve = crv.RationalBezierChain.from_points(
-            top_points,
-            segment_breaks=self.side_surf_data[-1].segment_breaks,
-            weights=top_weights,
-        )
-        splines = [self.gen_splines(curve) for curve in top_curve.get_curves()]
-        top_surface = bd.Face.make_surface(bd.Wire(splines))
-
-        bot_points, bot_weights = (
-            self.side_surf_data[0].points[0, :, :],
-            self.side_surf_data[0].weights[0, :],
-        )
-        bot_curve = crv.RationalBezierChain.from_points(
-            bot_points,
-            segment_breaks=self.side_surf_data[0].segment_breaks,
-            weights=bot_weights,
-        )
-        splines = [self.gen_splines(curve) for curve in bot_curve.get_curves()]
-        bot_surface = bd.Face.make_surface(bd.Wire(splines))
-
-        if len(ro_surfaces) > 1:
-            ro_surface = bd.Face.fuse(*ro_surfaces)
-        else:
-            ro_surface = ro_surfaces[0]
-        ro_spline_top = self.gen_splines(top_curve.get_curves()[-2])
-        ro_spline_bot = self.gen_splines(bot_curve.get_curves()[-2])
-        surfaces.insert(0, bot_surface)
-        surfaces.append(top_surface)
-        shell = bd.Shell(surfaces)
-        solid1 = bd.Solid(shell)
-        solid1 = fix_attempt(solid1)
-
-        logging.log(
-            logging.INFO, f"Gear 1-tooth solid build time: {time.time()-start:.5f}"
-        )
-        start = time.time()
-
-        self.profile_solid = solid1
-
-        n_teeth = self.gear.tooth_param.num_teeth_act
-        bin_n_teeth = bin(n_teeth)[2:]
-        shape_dict = []
-        solid2_to_fuse = []
-        angle_construct = 0.0
-        angle_idx = 0
-        tol = 1e-4
-
-        axis1 = bd.Axis.Z
-
-        for k in range(len(bin_n_teeth)):
-
-            if k == 0:
-                shape_dict.append(solid1)
-                angle = 0
-            else:
-                angle = self.gear.tooth_param.pitch_angle * RAD2DEG * (2 ** (k - 1))
-                rotshape = shape_dict[k - 1].rotate(axis1, angle)
-                fuse_shape = (
-                    shape_dict[k - 1].fuse(rotshape, glue=False, tol=tol).clean()
-                )
-                fuse_shape = fix_attempt(fuse_shape)
-                shape_dict.append(fuse_shape)
-
-            if bin_n_teeth[-(k + 1)] == "1":
-
-                angle_construct = (
-                    angle_idx * self.gear.tooth_param.pitch_angle * RAD2DEG
-                )
-                rotshape = shape_dict[k].rotate(axis1, angle_construct)
-
-                solid2_to_fuse.append(rotshape)
-                angle_idx = angle_idx + 2**k
-
-        if len(solid2_to_fuse) > 1:
-            self.solid = bd.Solid.fuse(*solid2_to_fuse, glue=False, tol=tol).clean()
-        else:
-            self.solid = solid2_to_fuse[0].clean()
-
-        self.solid = fix_attempt(self.solid)
-
-        plug_surfaces = []
-        plug_splines_top = []
-        plug_splines_bot = []
-        if add_plug:
-            for k in range(n_teeth):
-                plug_surfaces.append(
-                    ro_surface.rotate(
-                        axis1, self.gear.tooth_param.pitch_angle * RAD2DEG * k
-                    )
-                )
-                plug_splines_bot.append(
-                    ro_spline_bot.rotate(
-                        axis1, self.gear.tooth_param.pitch_angle * RAD2DEG * k
-                    )
-                )
-                plug_splines_top.append(
-                    ro_spline_top.rotate(
-                        axis1, self.gear.tooth_param.pitch_angle * RAD2DEG * k
-                    )
-                )
-            plug_top = bd.Face.make_surface(bd.Wire(plug_splines_top))
-            plug_bot = bd.Face.make_surface(bd.Wire(plug_splines_bot))
-            plug_surfaces.insert(0, plug_bot)
-            plug_surfaces.append(plug_top)
-            plug = bd.Solid(bd.Shell(plug_surfaces))
-            plug = fix_attempt(plug)
-            self.solid = self.solid.fuse(plug).clean()
-            self.solid = fix_attempt(self.solid)
-
-        logging.log(
-            logging.INFO, f"Gear solid fuse time: {time.time()-start:.5f} seconds"
-        )
-        self.solid = bd.BasePartObject(self.solid).fix()
-        self.solid_transformed = apply_transform_part(self.solid, self.gear.transform)
-        self.part_transformed = self.solid_transformed
-
-    def gen_splines(self, curve_bezier: Curve):
-        vectors = nppoint2Vector(curve_bezier.points)
-        weights = curve_bezier.weights.tolist()
-        return bd.Edge.make_bezier(*vectors, weights=weights)
 
 
 def apply_transform_part(part: bd.Part, transform: GearTransform):

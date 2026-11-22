@@ -13,6 +13,7 @@ Submodules
    py_gearworks.core
    py_gearworks.curves
    py_gearworks.defs
+   py_gearworks.fit_defs
    py_gearworks.function_generators
    py_gearworks.gearmath
    py_gearworks.gearteeth

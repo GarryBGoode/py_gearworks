@@ -15,8 +15,9 @@ Per gear case, the summary of ``fit_metrics.build_and_measure`` is compared with
 stored baseline: deviations and tangent angles may not get worse than recorded
 (with margin), and weights must stay positive. Bevel profiles: the fitted radial
 error from the profile sphere is regression-checked, the exact curves must lie on
-the sphere (absolute). There are no absolute thresholds
-yet; they get set from the first results (``scripts/fit_report.py``).
+the sphere (absolute). Absolute limits from the fit targets (``fit_defs``): profile
+deviation within ``PROFILE_BUDGET * FIT_TOLERANCE``, surface deviation within
+``FIT_TOLERANCE``.
 
 Baselines live in ``tests/snapshots/fit/``. Regenerate with
 ``pytest tests/test_07_fit_metrics.py --update-snapshots``, only when a fitting
@@ -32,6 +33,7 @@ import pytest
 from OCP.BRep import BRep_Tool
 
 import fit_metrics as fm
+import py_gearworks.fit_defs as fit_defs
 from fit_metrics import build_and_measure
 from gear_cases import case_params
 from test_06_snapshot import _meta
@@ -40,10 +42,16 @@ BASELINE_DIR = Path(__file__).parent / "snapshots" / "fit"
 
 # Metric may grow at most by this factor, plus the absolute margin.
 FIT_FACTOR = 1.25
-DIST_ATOL = 1e-6  # module units
-ANGLE_ATOL = 1e-5  # rad
+DIST_ATOL = 2e-7  # module units
+ANGLE_ATOL = 2e-6  # rad
 GAP_ATOL = 1e-8  # module units
 EXACT_SPHERE_TOL = 1e-9  # absolute: exact bevel curves must lie on their sphere
+
+# absolute limits, module units
+ABSOLUTE_LIMITS = {
+    "profile_dev_max": fit_defs.PROFILE_BUDGET * fit_defs.FIT_TOLERANCE,
+    "surface_dev_max": fit_defs.FIT_TOLERANCE,
+}
 
 CHECKED = {
     "profile_dev_max": DIST_ATOL,
@@ -92,6 +100,12 @@ def compare_summary(summary, ref):
                 f"{key} {summary[key]:.3e} > limit {limit:.3e} "
                 f"(baseline {ref[key]:.3e} at {ref[key + '_at']}; "
                 f"now at {summary[key + '_at']})"
+            )
+    for key, limit in ABSOLUTE_LIMITS.items():
+        if summary[key] > limit:
+            errors.append(
+                f"{key} {summary[key]:.3e} over the fit target {limit:.3e} "
+                f"(at {summary[key + '_at']})"
             )
     if summary["exact_sphere_max"] > EXACT_SPHERE_TOL:
         errors.append(
@@ -157,4 +171,4 @@ def test_fit_metrics(case, update_snapshots):
 
     ref = read_baseline(case)
     errors = compare_summary(report["summary"], ref["summary"])
-    assert not errors, f"{case.name} fit got worse:\n  " + "\n  ".join(errors)
+    assert not errors, f"{case.name} fit check failed:\n  " + "\n  ".join(errors)

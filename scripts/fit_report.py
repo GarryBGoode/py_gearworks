@@ -23,9 +23,11 @@ radians.
 label (profile, at fitted levels; surface, between them) and per tangent join.
 
 ``--sweep`` refits with ``GearToSplines`` directly (no solid), varying
-``n_points_hz`` and ``oversampling_ratio`` at the gear's default ``n_points_vert``,
-then ``n_points_vert`` at the defaults. Shows where the defaults sit on the error
-curve. Slow for twisted gears.
+``n_points_hz`` (auto = ``fit_defs.recommend_n_points`` per segment, then fixed
+counts) at the gear's default ``n_points_vert`` (``fit_defs.recommend_n_points_vert``),
+then ``n_points_vert`` one below / above the default and ``oversampling_ratio``,
+with auto ``n_points_hz``. Shows where the defaults sit on the error curve. Slow
+for twisted gears.
 """
 
 import argparse
@@ -133,9 +135,12 @@ def sweep(case):
     gear = case.build()
     gear.build_part()
     n_vert_default = gear.builder.n_points_vert
-    variants = [(n_hz, n_vert_default, osr) for n_hz in (3, 4, 5, 6) for osr in (2, 3, 4)]
+    osr_default = gear.builder.oversamp_ratio
+    variants = [(n_hz, n_vert_default, osr_default) for n_hz in (None, 3, 4, 5, 6)]
+    variants += [(None, n_vert_default + k, osr_default) for k in (-1, 1, 2)]
     if n_vert_default > 2:
-        variants += [(4, n_vert_default + k, 3) for k in (1, 2, 4)]
+        variants += [(None, n_vert_default, osr) for osr in (3, 4)]
+    variants = [v for v in variants if v[1] >= 2]
     rows = []
     for n_hz, n_vert, osr in variants:
         start = time.perf_counter()
@@ -146,10 +151,11 @@ def sweep(case):
             )
         fit_time = time.perf_counter() - start
         s = fm.measure_builder(builder)["summary"]
-        default = (n_hz, n_vert, osr) == (4, n_vert_default, 3)
+        default = (n_hz, n_vert, osr) == (None, n_vert_default, osr_default)
+        label = "auto" if n_hz is None else str(n_hz)
         rows.append(
             [
-                f"{n_hz}{' *' if default else ''}",
+                f"{label}{' *' if default else ''}",
                 str(n_vert),
                 str(osr),
                 *(fmt.format(s[key]) for key, _, fmt in SUMMARY_COLUMNS[:6]),
@@ -191,7 +197,10 @@ def main():
         reports[case.name] = report
         rows.append(summary_row(case.name, report))
     print_table(SUMMARY_HEADER, rows)
-    print("\nDistances in module units, angles in rad. 'fit !ok': scipy status != 0.")
+    print(
+        "\nDistances in module units, angles in rad. 'fit !ok': profile fits that hit "
+        "max_nfev (see fit_metrics.record_fits)."
+    )
 
     if args.detail:
         for name, report in reports.items():
