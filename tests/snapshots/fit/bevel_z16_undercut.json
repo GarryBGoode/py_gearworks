@@ -1,40 +1,40 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "commit": "564e53fd044f771178b8e293b78e33a1d3153b3c",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "bevel_z16_undercut",
  "summary": {
-  "profile_dev_max": 0.0008583413485104212,
+  "profile_dev_max": 2.096796786832849e-06,
   "profile_dev_max_at": "mirror[1].OctoidCurve[involute_flank]",
-  "profile_tan_max": 0.04491549849558288,
-  "profile_tan_max_at": "mirror[0].SphericalInvoluteCurve",
-  "join_tan_max": 0.04491777337776507,
-  "join_tan_max_at": "rd.ArcCurve | tooth[0].SphericalInvoluteCurve",
-  "join_gap_max": 2.1182486050889947e-06,
-  "join_gap_max_at": "tooth[0].SphericalInvoluteCurve | tooth[1].OctoidCurve[involute_flank]",
-  "exact_join_gap_max": 2.1182486050889947e-06,
-  "exact_join_gap_max_at": "tooth[0].SphericalInvoluteCurve | tooth[1].OctoidCurve[involute_flank]",
-  "profile_sphere_max": 0.0005761729121509518,
+  "profile_tan_max": 7.449152108312534e-05,
+  "profile_tan_max_at": "tooth[1].OctoidCurve[involute_flank]",
+  "join_tan_max": 4.631424935546535e-05,
+  "join_tan_max_at": "tooth[0].SphericalInvoluteCurve[undercut] | tooth[1].OctoidCurve[involute_flank]",
+  "join_gap_max": 1.8650481296486717e-06,
+  "join_gap_max_at": "tooth[0].SphericalInvoluteCurve[undercut] | tooth[1].OctoidCurve[involute_flank]",
+  "exact_join_gap_max": 1.8650481296486717e-06,
+  "exact_join_gap_max_at": "tooth[0].SphericalInvoluteCurve[undercut] | tooth[1].OctoidCurve[involute_flank]",
+  "profile_sphere_max": 8.543975571484452e-07,
   "profile_sphere_max_at": "tooth[1].OctoidCurve[involute_flank]",
   "exact_sphere_max": 1.0658141036401503e-14,
-  "exact_sphere_max_at": "tooth[0].SphericalInvoluteCurve",
-  "surface_dev_max": 0.0006497327556673383,
+  "exact_sphere_max_at": "tooth[0].SphericalInvoluteCurve[undercut]",
+  "surface_dev_max": 1.87081585298674e-06,
   "surface_dev_max_at": "mirror[1].OctoidCurve[involute_flank]",
-  "seam_tan_max": 0.04471616750420169,
-  "seam_tan_max_at": "rd.ArcCurve | tooth[0].SphericalInvoluteCurve",
+  "seam_tan_max": 4.631118552639643e-05,
+  "seam_tan_max_at": "mirror[1].OctoidCurve[involute_flank] | mirror[0].SphericalInvoluteCurve[undercut]",
   "weight_min": 0.9807852804032304,
-  "weight_max": 1.0102458296918901
+  "weight_max": 1.0227190629239589
  },
  "optimizer": {
   "profile_fits": 4,
   "profile_status_counts": {
    "0": 4
   },
-  "profile_nit_max": 22,
+  "profile_nit_max": 33,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

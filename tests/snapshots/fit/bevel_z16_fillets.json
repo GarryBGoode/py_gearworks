@@ -1,40 +1,40 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "commit": "564e53fd044f771178b8e293b78e33a1d3153b3c",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "bevel_z16_fillets",
  "summary": {
-  "profile_dev_max": 0.0005035825503585771,
+  "profile_dev_max": 4.887726235018604e-06,
   "profile_dev_max_at": "mirror[2].OctoidCurve[involute_flank]",
-  "profile_tan_max": 0.057916495076288405,
-  "profile_tan_max_at": "mirror[2].OctoidCurve[involute_flank]",
-  "join_tan_max": 0.0030342254928646725,
+  "profile_tan_max": 0.0001538145925125437,
+  "profile_tan_max_at": "tooth[2].OctoidCurve[involute_flank]",
+  "join_tan_max": 1.0658158354308056e-13,
   "join_tan_max_at": "tooth[2].OctoidCurve[involute_flank] | tooth[3].ArcCurve",
-  "join_gap_max": 5.147842288830333e-12,
-  "join_gap_max_at": "tooth[0].ArcCurve | tooth[1].ArcCurve",
-  "exact_join_gap_max": 5.147842288830333e-12,
-  "exact_join_gap_max_at": "tooth[0].ArcCurve | tooth[1].ArcCurve",
-  "profile_sphere_max": 0.00036855942382985063,
-  "profile_sphere_max_at": "mirror[2].OctoidCurve[involute_flank]",
-  "exact_sphere_max": 3.923972258235153e-12,
-  "exact_sphere_max_at": "tooth[3].ArcCurve",
-  "surface_dev_max": 0.00041724715903487683,
+  "join_gap_max": 4.5288390936029406e-15,
+  "join_gap_max_at": "mirror[0].ArcCurve | ro_conn2.ArcCurve",
+  "exact_join_gap_max": 4.5288390936029406e-15,
+  "exact_join_gap_max_at": "mirror[0].ArcCurve | ro_conn2.ArcCurve",
+  "profile_sphere_max": 1.120646643926193e-06,
+  "profile_sphere_max_at": "tooth[2].OctoidCurve[involute_flank]",
+  "exact_sphere_max": 7.105427357601002e-15,
+  "exact_sphere_max_at": "tooth[2].OctoidCurve[involute_flank]",
+  "surface_dev_max": 3.4532620616137723e-06,
   "surface_dev_max_at": "mirror[2].OctoidCurve[involute_flank]",
-  "seam_tan_max": 0.0030012156860485485,
+  "seam_tan_max": 1.1289905951250189e-13,
   "seam_tan_max_at": "mirror[3].ArcCurve | mirror[2].OctoidCurve[involute_flank]",
-  "weight_min": 0.7145343766095495,
-  "weight_max": 1.066253437053099
+  "weight_min": 0.7145343766033192,
+  "weight_max": 1.0
  },
  "optimizer": {
   "profile_fits": 2,
   "profile_status_counts": {
    "0": 2
   },
-  "profile_nit_max": 29,
+  "profile_nit_max": 97,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

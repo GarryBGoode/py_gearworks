@@ -1,40 +1,40 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "commit": "564e53fd044f771178b8e293b78e33a1d3153b3c",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "ring_z120_fillets",
  "summary": {
-  "profile_dev_max": 2.5042608032763927e-05,
-  "profile_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
-  "profile_tan_max": 0.00020566001268229687,
-  "profile_tan_max_at": "tooth[1].InvoluteCurve[involute_flank]",
-  "join_tan_max": 0.00020571913981603677,
-  "join_tan_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "profile_dev_max": 5.213685895734757e-07,
+  "profile_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
+  "profile_tan_max": 8.26600791021412e-06,
+  "profile_tan_max_at": "mirror[1].InvoluteCurve[involute_flank]",
+  "join_tan_max": 8.32644808929753e-06,
+  "join_tan_max_at": "mirror[1].InvoluteCurve[involute_flank] | mirror[0].ArcCurve",
   "join_gap_max": 0.0,
   "join_gap_max_at": "rd.ArcCurve | tooth[0].ArcCurve",
-  "exact_join_gap_max": 6.310337741954085e-13,
+  "exact_join_gap_max": 3.9297026926221367e-14,
   "exact_join_gap_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
   "profile_sphere_max": 0.0,
   "profile_sphere_max_at": "",
   "exact_sphere_max": 0.0,
   "exact_sphere_max_at": "",
-  "surface_dev_max": 2.5034190334134414e-05,
+  "surface_dev_max": 5.213685749224262e-07,
   "surface_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
-  "seam_tan_max": 0.00020571913722863748,
+  "seam_tan_max": 8.326448099234462e-06,
   "seam_tan_max_at": "tooth[0].ArcCurve | tooth[1].InvoluteCurve[involute_flank]",
-  "weight_min": 0.8077371981869259,
-  "weight_max": 1.0003236068023
+  "weight_min": 0.8077371981468692,
+  "weight_max": 1.0
  },
  "optimizer": {
   "profile_fits": 2,
   "profile_status_counts": {
    "0": 2
   },
-  "profile_nit_max": 5,
+  "profile_nit_max": 6,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

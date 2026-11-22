@@ -1,40 +1,40 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "commit": "564e53fd044f771178b8e293b78e33a1d3153b3c",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "cycloid_z18",
  "summary": {
-  "profile_dev_max": 0.0004187009951640352,
-  "profile_dev_max_at": "mirror[1].CycloidCurve",
-  "profile_tan_max": 0.0565845579001717,
-  "profile_tan_max_at": "mirror[1].CycloidCurve",
-  "join_tan_max": 0.0565916056012986,
-  "join_tan_max_at": "tooth[0].CycloidCurve | tooth[1].CycloidCurve",
+  "profile_dev_max": 2.6863134888695923e-07,
+  "profile_dev_max_at": "tooth[1].CycloidCurve",
+  "profile_tan_max": 0.0003766059917380611,
+  "profile_tan_max_at": "tooth[1].CycloidCurve",
+  "join_tan_max": 1.3010426069826046e-16,
+  "join_tan_max_at": "mirror[0].CycloidCurve | ro_conn2.LineCurve",
   "join_gap_max": 0.0,
   "join_gap_max_at": "rd.ArcCurve | tooth[0].CycloidCurve",
-  "exact_join_gap_max": 1.807312143953211e-15,
+  "exact_join_gap_max": 1.790180836524724e-15,
   "exact_join_gap_max_at": "rd.ArcCurve | tooth[0].CycloidCurve",
   "profile_sphere_max": 0.0,
   "profile_sphere_max_at": "",
   "exact_sphere_max": 0.0,
   "exact_sphere_max_at": "",
-  "surface_dev_max": 0.00041787217822612387,
-  "surface_dev_max_at": "mirror[1].CycloidCurve",
-  "seam_tan_max": 0.05659160560129915,
-  "seam_tan_max_at": "tooth[0].CycloidCurve | tooth[1].CycloidCurve",
-  "weight_min": 0.9742287213633019,
-  "weight_max": 1.0349039617281959
+  "surface_dev_max": 2.6854746621478423e-07,
+  "surface_dev_max_at": "tooth[1].CycloidCurve",
+  "seam_tan_max": 2.3129646346357415e-16,
+  "seam_tan_max_at": "mirror[0].CycloidCurve | ro_conn2.LineCurve",
+  "weight_min": 0.942012591512738,
+  "weight_max": 1.0
  },
  "optimizer": {
-  "profile_fits": 4,
+  "profile_fits": 2,
   "profile_status_counts": {
-   "0": 4
+   "0": 2
   },
-  "profile_nit_max": 22,
+  "profile_nit_max": 11,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

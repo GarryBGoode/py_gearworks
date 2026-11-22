@@ -1,40 +1,40 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "707d451e830d619bbfaed4ec7c82560062329b2e",
+  "commit": "564e53fd044f771178b8e293b78e33a1d3153b3c",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "spur_z10_shift_truncated",
  "summary": {
-  "profile_dev_max": 0.000641047407410046,
-  "profile_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
-  "profile_tan_max": 0.0379270371073314,
-  "profile_tan_max_at": "tooth[0].InvoluteCurve",
-  "join_tan_max": 0.040370598737798226,
-  "join_tan_max_at": "tooth[0].InvoluteCurve | tooth[1].InvoluteCurve[involute_flank]",
+  "profile_dev_max": 1.902719086285482e-06,
+  "profile_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
+  "profile_tan_max": 5.7191717326162094e-05,
+  "profile_tan_max_at": "mirror[0].InvoluteCurve[undercut]",
+  "join_tan_max": 1.436610455560621e-07,
+  "join_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
   "join_gap_max": 0.0,
-  "join_gap_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve",
-  "exact_join_gap_max": 9.155133597044475e-16,
-  "exact_join_gap_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve",
+  "join_gap_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
+  "exact_join_gap_max": 1.0903966478289928e-06,
+  "exact_join_gap_max_at": "tooth[0].InvoluteCurve[undercut] | tooth[1].InvoluteCurve[involute_flank]",
   "profile_sphere_max": 0.0,
   "profile_sphere_max_at": "",
   "exact_sphere_max": 0.0,
   "exact_sphere_max_at": "",
-  "surface_dev_max": 0.000641047407409783,
-  "surface_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
-  "seam_tan_max": 0.0403705987377955,
-  "seam_tan_max_at": "tooth[0].InvoluteCurve | tooth[1].InvoluteCurve[involute_flank]",
-  "weight_min": 0.9286552874762102,
-  "weight_max": 1.065752564840146
+  "surface_dev_max": 1.4424977708750483e-06,
+  "surface_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
+  "seam_tan_max": 1.4366104782011563e-07,
+  "seam_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
+  "weight_min": 0.8812230579438327,
+  "weight_max": 1.0
  },
  "optimizer": {
   "profile_fits": 4,
   "profile_status_counts": {
    "0": 4
   },
-  "profile_nit_max": 37,
+  "profile_nit_max": 99,
   "surface_fits": 0,
   "surface_status_counts": {}
  }
