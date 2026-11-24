@@ -166,7 +166,7 @@ def calc_angle_limits(cut_profile: CurveChain, n_samples=100, margin=0.05):
     Points are sampled per segment, margin (fraction of the range) covers sampling.
     """
     ranges = []
-    for segment in cut_profile.get_curves():
+    for segment in cut_profile.get_segments():
         for t in np.linspace(0, 1, n_samples):
             result = point_phi_range(segment(t))
             if result is not None:
@@ -405,7 +405,7 @@ def gen_swept_points(cut_profile: CurveChain, n_points):
         eval: exact evaluator, eval(param) -> (phi, point)
     A source can have multiple branches.
     """
-    segments = cut_profile.get_curves()
+    segments = cut_profile.get_segments()
     n_vertex = len(segments) if cut_profile.is_closed else len(segments) - 1
     branches = []
     for k, segment in enumerate(segments):
@@ -618,7 +618,7 @@ def make_rack_polygon(cut_profile: CurveChain, n_samples=2000):
     travel = r_pitch * np.max(np.abs(angle_limits))
     n_teeth_side = int(np.ceil((travel + r_blank) / pitch)) + 1
     half = []
-    for segment in cut_profile.get_curves():
+    for segment in cut_profile.get_segments():
         n = 2 if isinstance(segment, LineCurve) else n_samples
         # ArcCurve does not take array input
         half.append(np.array([segment(t) for t in np.linspace(0, 1, n)])[:, :2])
@@ -630,9 +630,7 @@ def make_rack_polygon(cut_profile: CurveChain, n_samples=2000):
         [tooth + np.array([0, -k * pitch]) for k in range(-n_teeth_side, n_teeth_side)]
     )
     x_body = np.max(outline[:, 0]) + 2 * module
-    outline = np.vstack(
-        [outline, [x_body, outline[-1, 1]], [x_body, outline[0, 1]]]
-    )
+    outline = np.vstack([outline, [x_body, outline[-1, 1]], [x_body, outline[0, 1]]])
     # duplicate points at the mirror and tooth joins turn into self-intersections
     # if the polygon is transformed
     keep = np.append(True, np.linalg.norm(np.diff(outline, axis=0), axis=1) > 1e-12)
@@ -868,7 +866,9 @@ def trim_cut(branches, cut_profile, n_piece_samples=300):
 
 def print_chain(chain):
     for piece in chain:
-        end_types = piece["end_types"][::-1] if piece["reversed"] else piece["end_types"]
+        end_types = (
+            piece["end_types"][::-1] if piece["reversed"] else piece["end_types"]
+        )
         print(
             f"  {str(piece['branch']['source']):16s}"
             f" param [{piece['p0']:.6f}, {piece['p1']:.6f}]"
@@ -889,8 +889,13 @@ def plot_result(result, branches, cut_profile):
     for piece in result["chain"]:
         params = np.linspace(piece["p0"], piece["p1"], 200)
         points = np.array([eval_point(piece["branch"], p) for p in params])
-        plt.plot(points[:, 0], points[:, 1], "-", linewidth=2,
-                 label=str(piece["branch"]["source"]))
+        plt.plot(
+            points[:, 0],
+            points[:, 1],
+            "-",
+            linewidth=2,
+            label=str(piece["branch"]["source"]),
+        )
         for point, kind in zip(piece["ends"], piece["end_types"]):
             marker = {"intersection": "rx", "cusp": "m^"}.get(kind, "k.")
             plt.plot(point[0], point[1], marker)

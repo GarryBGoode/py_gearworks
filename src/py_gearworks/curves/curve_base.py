@@ -428,9 +428,7 @@ class Curve:
                 array_out = np.asarray(self.function(t_probe))
                 if array_out.shape != (2, 3):
                     return False
-                scalar_out = np.stack(
-                    [np.asarray(self.function(t)) for t in t_probe]
-                )
+                scalar_out = np.stack([np.asarray(self.function(t)) for t in t_probe])
         except Exception:  # noqa: BLE001 - any failure means: wrap it
             return False
         return scalar_out.shape == (2, 3) and np.allclose(
@@ -538,8 +536,9 @@ class Curve:
         """Property to check if the curve starts and ends on the same point."""
         return np.linalg.norm(self(0) - self(1)) < DELTA / 100
 
-    def get_curves(self):
-        return self
+    def get_segments(self):
+        """Return the segments of the curve. For a simple curve, it's just itself."""
+        return [self]
 
 
 class AnalyticCurve(Curve):
@@ -709,9 +708,10 @@ class AnalyticCurve(Curve):
         if self._df is None and self.length > 0 and n <= 2:
             slope = self.len_map.slope(t, direction)
             t_nat = self.s2t(t)
-            return self.natural_derivative(t_nat, n) * np.asarray(slope)[
-                ..., np.newaxis
-            ] ** n
+            return (
+                self.natural_derivative(t_nat, n)
+                * np.asarray(slope)[..., np.newaxis] ** n
+            )
         length_factor = self._df
         if n > 2 or not length_factor:
             return numeric_derivative(self, t, direction, n, delta)
@@ -907,12 +907,12 @@ class CurveChain(Curve):
         # the functions belong to the members, a chain only navigates them
         return self.curve_list_eval(p)
 
-    def get_curves(self) -> list[Curve]:
+    def get_segments(self) -> list[Curve]:
         """Return the list of curves in the chain. Flattens the array structure if there are nested chains."""
         curve_list = []
         for curve in self.curves:
             if isinstance(curve, CurveChain):
-                curve_list.extend(curve.get_curves())
+                curve_list.extend(curve.get_segments())
             else:
                 curve_list.append(curve)
         return curve_list
@@ -1166,8 +1166,7 @@ class TransformedCurve(Curve):
     @property
     def is_similarity(self) -> bool:
         return (
-            isinstance(self.transform, AffineTransform)
-            and self.transform.is_similarity
+            isinstance(self.transform, AffineTransform) and self.transform.is_similarity
         )
 
     @property

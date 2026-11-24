@@ -61,6 +61,7 @@ Not implemented
    install
    examples_lander
    development
+   curves
    api
    
 

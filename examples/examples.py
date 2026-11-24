@@ -62,15 +62,18 @@ def spur_gears():
 
 
 def gear_and_rack():
+    m = 1
     gear1 = HelicalGear(
         number_of_teeth=13,
+        module=m,
         helix_angle=PI / 6,
         height=10,
         profile_shift=0.3,
         herringbone=True,
     )
     rack1 = HelicalRack(
-        number_of_teeth=40,
+        number_of_teeth=41,
+        module=m,
         helix_angle=PI / 6,
         height=12,
         herringbone=True,
@@ -80,13 +83,13 @@ def gear_and_rack():
     # automatic alignment of herringbone geometry is not supported yet
     rack1.mesh_to(gear1, target_dir=RIGHT, axial_offset=-1)
 
-    gear2 = SpurGear(number_of_teeth=20, height=10, backlash=0.05)
-    gear2.center = LEFT * 50
-    rack2 = InvoluteRack(number_of_teeth=40, height=14, backlash=0.05)
+    gear2 = SpurGear(number_of_teeth=20, module=m, height=10, backlash=0.05)
+    gear2.center = LEFT * 150
+    rack2 = InvoluteRack(number_of_teeth=40, module=m, height=14, backlash=0.05)
     # offset parameter moves the rack further along
     # axial offset shifts rack relative to gear's axial direction
     rack2.mesh_to(
-        gear2, target_dir=LEFT, offset=10, backlash=0.2, angle_bias=-1, axial_offset=-2
+        gear2, target_dir=RIGHT, offset=0, backlash=0.2, angle_bias=1, axial_offset=-2
     )
 
     gear_part_1 = gear1.build_part()
@@ -232,7 +235,7 @@ def planetary_helical_gear():
     n_planet = int(np.floor((n_ring - n_sun) / 2 + shift_tooth))
     shift_planet = (-shift_tooth - shift_sun + shift_ring) / 2
     beta = 15 * PI / 180
-    herringbone = False
+    herringbone = True
 
     height = 15
     # this hacky correction needs a better treatment later
@@ -566,4 +569,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(mesh_offsets(), deviation=0.1, angular_tolerance=0.2)
+    show(planetary_helical_gear(), deviation=0.1, angular_tolerance=0.2)

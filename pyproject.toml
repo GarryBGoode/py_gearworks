@@ -55,6 +55,7 @@ extras = [
 docs = [
     "sphinx",
     "sphinx_rtd_theme",
+    "matplotlib",
 ]
 
 all = [

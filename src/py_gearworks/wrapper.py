@@ -607,7 +607,7 @@ class InvoluteGear(GearInfoMixin):
         if profile.tooth_curve.label == LABEL_INVOLUTE_FLANK:
             return profile.tooth_curve, self.gearcore.transform * profile.transform
         else:
-            curves = profile.tooth_curve.get_curves()
+            curves = profile.tooth_curve.get_segments()
             for curve in curves:
                 if hasattr(curve, "label") and curve.label == LABEL_INVOLUTE_FLANK:
                     return curve, self.gearcore.transform * profile.transform
@@ -1334,7 +1334,7 @@ class HelicalGear(InvoluteGear):
             self.gearcore.shape_recipe.transform.angle = herringbone_mod
 
         # correct for too much twist
-        z_samples = np.linspace(self.gearcore.z_vals[0], self.gearcore.z_vals[1], 20)
+        z_samples = np.linspace(self.gearcore.z_vals[0], self.gearcore.z_vals[-1], 20)
         angle_samples = [
             self.gearcore.shape_recipe(z).transform.angle for z in z_samples
         ]
@@ -2594,8 +2594,11 @@ class InvoluteRack:
         )
 
         # Apply transformations to position, orient and scale the rack
-        self.part_transformed = self.part.translate(self.offset * UP * pitch)
-        self.part_transformed = self.part_transformed.scale(self.module)
+        self.part_transformed = self.part.scale(self.module)
+        self.part_transformed = self.part_transformed.translate(
+            self.offset * UP * pitch * self.module
+        )
+
         rot1 = scp_Rotation.from_matrix(self.orientation)
         degrees = rot1.as_euler("zyx", degrees=True)
         self.part_transformed = (
@@ -2843,8 +2846,11 @@ class HelicalRack(InvoluteRack):
             self.part = bd.Part(bd.Part() + part0.fuse(part1))
 
         # Apply transformations to position, orient and scale the rack
-        self.part_transformed = self.part.translate(self.offset * UP * pitch)
-        self.part_transformed = self.part_transformed.scale(self.module)
+        self.part_transformed = self.part.scale(self.module)
+        self.part_transformed = self.part_transformed.translate(
+            self.offset * UP * pitch * self.module
+        )
+
         rot1 = scp_Rotation.from_matrix(self.orientation)
         degrees = rot1.as_euler("zyx", degrees=True)
         self.part_transformed = (

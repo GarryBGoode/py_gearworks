@@ -632,9 +632,7 @@ class OctoidLineOfContactCurve(AnalyticCurve):
         self.angle = angle
         self.c_sphere = c_sphere
         self.alpha = alpha
-        super().__init__(
-            self.contact_func, active, t0, t1, enable_vectorize=False
-        )
+        super().__init__(self.contact_func, active, t0, t1, enable_vectorize=False)
 
     def contact_func(self, t):
         return octoid_line_of_contact(
@@ -675,9 +673,7 @@ class RationalBezier(Curve):
     def __init__(self, points, weights, active=True):
         self.points = points
         self.weights = weights
-        super().__init__(
-            self.function, active, t0=0, t1=1, enable_vectorize=False
-        )
+        super().__init__(self.function, active, t0=0, t1=1, enable_vectorize=False)
 
     def function(self, t):
         return ratbezier(t, self.points, self.weights)
@@ -803,12 +799,12 @@ class RationalBezierChain(CurveChain):
     @classmethod
     def from_curve_chain(cls, curve_chain: CurveChain):
         check = all(
-            [isinstance(curve, RationalBezier) for curve in curve_chain.get_curves()]
+            [isinstance(curve, RationalBezier) for curve in curve_chain.get_segments()]
         )
         if not check:
             raise ValueError("All curves of chain must be RationalBezier curves")
         else:
-            return cls(*curve_chain.get_curves(), active=curve_chain.active)
+            return cls(*curve_chain.get_segments(), active=curve_chain.active)
 
 
 class CycloidCurve(AnalyticCurve):

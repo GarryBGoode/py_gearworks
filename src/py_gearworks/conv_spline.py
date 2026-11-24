@@ -132,7 +132,7 @@ class GearToSplines:
             for profile in stack:
                 level = [
                     recommend_n_points(curve)
-                    for curve in _curve_list(profile.tooth_curve)
+                    for curve in profile.tooth_curve.get_segments()
                     if curve.active
                 ]
                 if n_points is None:
@@ -144,9 +144,7 @@ class GearToSplines:
                         "can't be fitted."
                     )
                 else:
-                    n_points = [
-                        max(a, b) for a, b in zip(n_points, level, strict=True)
-                    ]
+                    n_points = [max(a, b) for a, b in zip(n_points, level, strict=True)]
         return n_points
 
     def generate_gear_stacks(self) -> List[List[pgw.GearRefProfileExtended]]:
@@ -174,7 +172,7 @@ class GearToSplines:
                         curve
                         for curve in spline_profile_stack[k]
                         .profile_closed.copy()
-                        .get_curves()
+                        .get_segments()
                         if curve.active
                     ]
                 )
@@ -316,14 +314,6 @@ class RationalBezierSurfaceData:
             yield {"points": points, "weights": weights}
 
 
-def _curve_list(curve: crv.Curve) -> List[crv.Curve]:
-    """Member curves of a chain, or the curve itself in a list.
-    (``Curve.get_curves()`` returns the curve itself, not a list.)"""
-    if isinstance(curve, crv.CurveChain):
-        return curve.get_curves()
-    return [curve]
-
-
 def gearprofile_to_spline(
     gearprofile: pgw.GearRefProfile,
     n_points: Union[int, List[int], None] = None,
@@ -347,7 +337,7 @@ def gearprofile_to_spline(
     """
     tooth_curves = [
         curve
-        for curve in _curve_list(gearprofile.tooth_curve)
+        for curve in gearprofile.tooth_curve.get_segments()
         if curve.active or pad_inactive
     ]
     if n_points is None or np.ndim(n_points) == 0:

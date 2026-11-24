@@ -63,7 +63,8 @@ class GearCase:
 
 # Rack tooth becomes sharp at h = (pi/4) / tan(alpha) = 2.158 module for alpha=20deg.
 _SHARP_RACK_HEIGHT = (PI / 4) / np.tan(20 * PI / 180) * 1.1
-_SHARP_GEAR_PROFILE_SHIFT = 0.5
+_SHARP_GEAR_PROFILE_SHIFT = 0.25
+_SHARP_GEAR_HELIX = PI / 4
 
 # Bevel pinion / gear pair, 90deg shaft angle.
 _BEVEL_PAIR_CONE_ANGLES = pgw.cone_angle_from_teeth(12, 60)
@@ -78,20 +79,22 @@ _ROOTS_HEIGHT_COEFF = 0.55
 
 GEAR_CASES = [
     GearCase(
-        name="spur_z6_sharp",
-        factory=lambda: pgw.SpurGear(
+        name="herringbone_z6_sharp",
+        factory=lambda: pgw.HelicalGear(
             number_of_teeth=6,
+            helix_angle=_SHARP_GEAR_HELIX,
             addendum_coefficient=_SHARP_RACK_HEIGHT,
             dedendum_coefficient=_SHARP_RACK_HEIGHT,
             profile_shift=_SHARP_GEAR_PROFILE_SHIFT,
             tip_truncation=0,
             enable_undercut=True,
-            height=2,
+            height=4,
+            herringbone=True,
         ),
         purpose=(
             "Extremely small pinion, sharp-rack tooth height, sharp tips. Deep "
             "undercut, involute and trochoid fitting, disappearing addendum and "
-            "dedendum arcs."
+            "dedendum arcs. Helical, herringbone geometry."
         ),
     ),
     GearCase(

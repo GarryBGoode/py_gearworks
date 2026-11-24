@@ -344,10 +344,6 @@ def _is_exact_conversion(curve):
     return isinstance(curve, crv.ArcCurve) and abs(curve.angle) < np.pi
 
 
-def _as_list(curve):
-    return curve.get_curves() if isinstance(curve, crv.CurveChain) else [curve]
-
-
 def _evaluator(curve):
     """Array evaluation of a curve, shape (k,) -> (k, 3)."""
     return lambda s: curve(np.asarray(s, dtype=float))
@@ -378,7 +374,7 @@ def exact_closed_segments(profile: pgw.GearRefProfileExtended):
         ("ro_conn0", profile.ro_connector_0),
     ]
     reversed_roles = {"ro_conn2", "ro"}  # as in GearRefProfileExtended.profile_closed
-    tooth_parts = [c for c in _as_list(profile.tooth_curve) if c.active]
+    tooth_parts = [c for c in profile.tooth_curve.get_segments() if c.active]
 
     def label(role, k, part, n):
         # index the tooth parts (mirror keeps the index of its source part), so
@@ -408,7 +404,7 @@ def exact_closed_segments(profile: pgw.GearRefProfileExtended):
                     )
                 )
             continue
-        parts = [c for c in _as_list(curve) if c.active]
+        parts = [c for c in curve.get_segments() if c.active]
         for k, part in enumerate(parts):
             if role in reversed_roles:
                 part = part.reversed()
@@ -424,7 +420,7 @@ def exact_closed_segments(profile: pgw.GearRefProfileExtended):
 
 def fitted_closed_segments(spline_profile):
     """Active fitted segments of a spline profile's closed chain, flattened."""
-    return [c for c in spline_profile.profile_closed.get_curves() if c.active]
+    return [c for c in spline_profile.profile_closed.get_segments() if c.active]
 
 
 def paired_segments(profile, spline_profile, check_tol=1e-4):

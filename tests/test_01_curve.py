@@ -159,6 +159,64 @@ def test_involute_curvature():
 
 
 @pytest.mark.parametrize(
+    "v_offs", [ORIGIN, 0.3 * RIGHT + 0.2 * UP, -0.3 * RIGHT], ids=["v0", "h+", "h-"]
+)
+def test_involute_doc_formulas(v_offs):
+    """The closed forms written on docs/source/curves.rst (Involute and trochoid),
+    evaluated as written, match InvoluteCurve. Update both together."""
+    from scipy.integrate import quad
+
+    r, phi = 1.5, 0.4
+    curve = crv.InvoluteCurve(r=r, angle=phi, t0=-1, t1=1.3, v_offs=v_offs)
+    t = np.linspace(-1, 1.3, 11)
+    th = t + phi
+    vx, vy = v_offs[0], v_offs[1]
+
+    def rot(x, y):
+        return np.stack([x * np.cos(th) - y * np.sin(th),
+                         x * np.sin(th) + y * np.cos(th)], axis=-1)
+
+    # definition: R(t + phi) (r e_x - r t e_y + v)
+    p = curve.function(t)
+    assert p[:, :2] == pytest.approx(rot(r + vx, -r * t + vy), abs=1e-12)
+    # first derivative: R(t + phi) ((r t - v_y) e_x + v_x e_y)
+    assert curve.natural_derivative(t)[:, :2] == pytest.approx(
+        rot(r * t - vy, vx), abs=1e-12
+    )
+    # speed and arc length antiderivative
+    u, h = r * t - vy, abs(vx)
+    assert curve.speed(t) == pytest.approx(np.hypot(u, h), abs=1e-12)
+    if h == 0:
+        F = u * np.abs(u) / (2 * r)
+        # componentwise form, |p|, polar angle (plain involute only)
+        assert p[:, 0] == pytest.approx(r * (np.cos(th) + t * np.sin(th)), abs=1e-12)
+        assert p[:, 1] == pytest.approx(r * (np.sin(th) - t * np.cos(th)), abs=1e-12)
+        assert np.linalg.norm(p, axis=1) == pytest.approx(r * np.sqrt(1 + t**2))
+        polar = np.arctan2(p[:, 1], p[:, 0])
+        assert polar == pytest.approx(phi + t - np.arctan(t), abs=1e-12)
+        # closed form inverse
+        t_inv = (np.sign(F) * np.sqrt(2 * r * np.abs(F)) + vy) / r
+        assert t_inv == pytest.approx(t, abs=1e-12)
+    else:
+        F = (u * np.sqrt(u**2 + h**2) + h**2 * np.arcsinh(u / h)) / (2 * r)
+    assert curve.arc_length_at(t) == pytest.approx(F, abs=1e-12)
+    for k in range(len(t) - 1):
+        integral = quad(curve.speed, t[k], t[k + 1], epsabs=1e-13)[0]
+        assert F[k + 1] - F[k] == pytest.approx(integral, abs=1e-11)
+    assert curve.natural_from_arc_length(F) == pytest.approx(t, abs=1e-10)
+
+
+def test_involute_doc_v_y_rotates():
+    """Docs claim: with v_x = 0, an offset v_y along the line is the same involute
+    rotated by v_y / r."""
+    r, vy = 1.5, 0.45
+    shifted = crv.InvoluteCurve(r=r, angle=0, v_offs=vy * UP)
+    rotated = crv.InvoluteCurve(r=r, angle=vy / r)
+    t = np.linspace(-1, 1, 11)
+    assert shifted.function(t) == pytest.approx(rotated.function(t - vy / r), abs=1e-12)
+
+
+@pytest.mark.parametrize(
     "curve",
     [
         crv.InvoluteCurve(r=2, t0=0, t1=1.2),

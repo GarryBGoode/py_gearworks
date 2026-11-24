@@ -29,6 +29,17 @@ On Linux and macOS, activate the environment with
 The generated site is written to ``docs/build/html/index.html``. Open that
 file in a browser to review the result.
 
+Math and plots
+--------------
+
+Formulas use the ``.. math::`` directive and are rendered by MathJax. Figures in
+``curves.rst`` come from scripts under ``docs/source/plots/`` and are drawn at build
+time by matplotlib's ``.. plot::`` directive, so they always show the current code.
+Each script also runs on its own (``python docs/source/plots/curves/involute.py``).
+Closed forms written on the curve page are checked by tests in
+``tests/test_01_curve.py`` (``test_involute_doc_formulas``). Change the page and the
+test together.
+
 Cleaning a build
 ----------------
 

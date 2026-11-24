@@ -510,7 +510,7 @@ def fillet_chain_at_locations(chain: CurveChain, radius: float, locations=(0.5, 
     curve2 = copy.deepcopy(chain)
     curve1.set_end_on(t1)
     curve2.set_start_on(t2)
-    return CurveChain(*curve1.get_curves(), arc, *curve2.get_curves())
+    return CurveChain(*curve1.get_segments(), arc, *curve2.get_segments())
 
 
 def fillet_chain(chain: CurveChain, radius: float, location=0.5):
