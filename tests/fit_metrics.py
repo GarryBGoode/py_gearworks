@@ -16,7 +16,7 @@ exact (analytic) gear geometry. Two levels are measured separately, so the error
 budget can be split between the two fitters:
 
 - Profile: each fitted 2D segment against its exact curve, at a few of the z levels
-  the profiles were fitted at (``fit_ratbezier_optim``).
+  the profiles were fitted at (``fit_ratbezier_curve``).
 - Surface: each side-surface patch against the exact profile at z levels *between*
   the fitted levels (``conv_spline.fit_bezier_rows``). This is the total error of
   the side faces. Points are measured against the patch and its two neighbours, so
@@ -854,7 +854,7 @@ class FitRecord:
 def record_fits():
     """Record scipy results and time of the profile and surface fits.
 
-    Wraps ``fit_ratbezier_optim`` (in ``curves.curve_ops``, where
+    Wraps ``fit_ratbezier_curve`` (in ``curves.curve_ops``, where
     ``convert_curve_ratbezier`` looks it up), ``conv_spline.fit_bezier_rows`` and
     ``GearToSplines.generate_surface_points_sides`` for the duration of the context.
     Test-side instrumentation: the package doesn't keep these results.
@@ -867,19 +867,18 @@ def record_fits():
     n_points_vert rule) are not recorded either.
     """
     rec = FitRecord()
-    fit_optim = crv.curve_ops.fit_ratbezier_optim
+    fit_curve = crv.curve_ops.fit_ratbezier_curve
     fit_rows = conv_spline.fit_bezier_rows
     gen_surfaces = GearToSplines.generate_surface_points_sides
     in_surfaces = {"active": False}
 
-    def fit_optim_rec(*args, **kwargs):
+    def fit_curve_rec(*args, **kwargs):
         start = time.perf_counter()
-        out = fit_optim(*args, **kwargs)
+        out = fit_curve(*args, **kwargs)
         rec.profile_time += time.perf_counter() - start
-        sol = out[0]
-        if sol is not None:
-            rec.profile_status.append(0 if sol.status > 0 else 1)
-            rec.profile_nit.append(sol.nfev)
+        if out.sol is not None:
+            rec.profile_status.append(0 if out.converged else 1)
+            rec.profile_nit.append(out.nfev)
         return out
 
     def fit_rows_rec(*args, **kwargs):
@@ -898,7 +897,7 @@ def record_fits():
             rec.surface_time += time.perf_counter() - start
 
     with (
-        mock.patch.object(crv.curve_ops, "fit_ratbezier_optim", fit_optim_rec),
+        mock.patch.object(crv.curve_ops, "fit_ratbezier_curve", fit_curve_rec),
         mock.patch.object(conv_spline, "fit_bezier_rows", fit_rows_rec),
         mock.patch.object(
             GearToSplines, "generate_surface_points_sides", gen_surfaces_rec

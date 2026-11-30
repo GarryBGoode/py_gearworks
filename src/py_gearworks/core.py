@@ -278,50 +278,29 @@ def apply_fillet(
         target_circle,
         guess=[0.5, ref_circle_guess],
     )
+    sharp_root = True
     if sol1.success and angle_check(target_circle(sol1.x[1])):
-        sharp_root = False
-        guesses = np.asarray([0.5, 1, 1.5]) * fillet_radius
+        # the arc runs from the circle into the tooth (root) or from the tooth into
+        # the circle (tip)
         if direction == 1:
-            for guess in guesses:
-                start_locations = [
-                    sol1.x[1] - guess / target_circle.length,
-                    sol1.x[0] + guess / tooth_curve.length,
-                ]
-                arc, t1, t2, sol = crv.calc_tangent_arc(
-                    target_circle,
-                    tooth_curve,
-                    fillet_radius,
-                    start_locations=start_locations,
-                )
-                if sol.success:
-                    break
+            curves, corner = (target_circle, tooth_curve), (sol1.x[1], sol1.x[0])
         else:
-            for guess in guesses:
-                start_locations = [
-                    sol1.x[0] - guess / tooth_curve.length,
-                    sol1.x[1] + guess / target_circle.length,
-                ]
-                arc, t1, t2, sol = crv.calc_tangent_arc(
-                    tooth_curve,
-                    target_circle,
-                    fillet_radius,
-                    start_locations=start_locations,
-                )
-                if sol.success:
-                    break
-        if angle_check(arc(0)) and angle_check(arc(1)):
+            curves, corner = (tooth_curve, target_circle), (sol1.x[0], sol1.x[1])
+        try:
+            tarc = crv.calc_tangent_arc(*curves, fillet_radius, corner=corner)
+        except crv.FilletError:
+            tarc = None
+        if tarc is not None and angle_check(tarc.arc(0)) and angle_check(tarc.arc(1)):
+            sharp_root = False
+            arc = tarc.arc
             if direction == 1:
-                tooth_curve.set_start_on(t2)
+                tooth_curve.set_start_on(tarc.s2)
                 if length_check(arc):
                     tooth_curve.insert(0, arc)
             else:
-                tooth_curve.set_end_on(t1)
+                tooth_curve.set_end_on(tarc.s1)
                 if length_check(arc):
                     tooth_curve.append(arc)
-        else:
-            sharp_root = True
-    else:
-        sharp_root = True
 
     if sharp_root:
         if direction == 1:
@@ -330,34 +309,31 @@ def apply_fillet(
             plane_normal = UP
         mirror_curve = crv.MirroredCurve(tooth_curve, plane_normal=plane_normal)
         mirror_curve.reverse()
-        start_locations = [
-            1 - fillet_radius / tooth_curve.length,
-            0 + fillet_radius / tooth_curve.length,
-        ]
+        # the tooth may end short of the mirror plane or cross it: contacts on
+        # either side of the ends
+        unbounded = (-np.inf, np.inf)
+        if direction == 1:
+            curves = (mirror_curve, tooth_curve)
+        else:
+            curves = (tooth_curve, mirror_curve)
+        tarc = crv.calc_tangent_arc(
+            *curves,
+            fillet_radius,
+            corner=(1.0, 0.0),
+            bounds1=unbounded,
+            bounds2=unbounded,
+        )
+        arc = tarc.arc
 
         if direction == 1:
-            arc, t1, t2, sol = crv.calc_tangent_arc(
-                mirror_curve,
-                tooth_curve,
-                fillet_radius,
-                start_locations=start_locations,
-            )
-
             arc.set_start_on(0.5)
-            tooth_curve.set_start_on(t2)
+            tooth_curve.set_start_on(tarc.s2)
             if length_check(arc):
                 tooth_curve.insert(0, arc)
 
         else:
-            arc, t1, t2, sol = crv.calc_tangent_arc(
-                tooth_curve,
-                mirror_curve,
-                fillet_radius,
-                start_locations=start_locations,
-            )
-
             arc.set_end_on(0.5)
-            tooth_curve.set_end_on(t1)
+            tooth_curve.set_end_on(tarc.s1)
             if length_check(arc):
                 tooth_curve.append(arc)
 

@@ -486,6 +486,49 @@ class Curve:
         """
         return numeric_derivative(self, t, direction, n, delta)
 
+    def tangent(self, s, direction=0, step=1e-6):
+        """Unit tangent vector of the curve at length-proportional parameter s.
+
+        Normalized first derivative. If the derivative is not finite or zero, falls
+        back to a short secant in s: forward or backward for direction = +-1,
+        central for direction 0. If the secant is degenerate too, the result is NaN.
+
+        Parameters
+        ----------
+        s : float or np.ndarray
+            Length-proportional parameter(s), shape () or (N,).
+        direction : int
+            1: forward, -1: backward (one-sided, e.g. at a cusp or a chain corner),
+            0: balanced.
+        step : float
+            Step in s for the secant fallback.
+
+        Returns
+        -------
+        np.ndarray
+            Shape (3,) for scalar s, (N, 3) for array s.
+        """
+        s_arr = np.asarray(s, dtype=float)
+        out = np.stack(
+            [
+                self._tangent_scalar(float(s_i), direction, step)
+                for s_i in s_arr.reshape(-1)
+            ]
+        )
+        return out[0] if s_arr.ndim == 0 else out
+
+    def _tangent_scalar(self, s, direction, step):
+        with np.errstate(all="ignore"):
+            tangent = np.asarray(self.derivative(s, direction), dtype=float).reshape(3)
+            norm = np.linalg.norm(tangent)
+            if not np.isfinite(norm) or norm == 0:
+                if direction == 0:
+                    tangent = self(s + step) - self(s - step)
+                else:
+                    tangent = (self(s + step * direction) - self(s)) * direction
+                norm = np.linalg.norm(tangent)
+            return tangent / norm
+
     def cut(self, t):
         """Cut the curve at t and return two new curves."""
         curve1 = copy.deepcopy(self)

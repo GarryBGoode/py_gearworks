@@ -25,22 +25,24 @@ wall_thickness = 3
 clearence = 0.1
 
 gear1 = pgw.SpurGear(
-    number_of_teeth=16,
+    number_of_teeth=8,
     module=gearmodule,
     height=gearheight,
     addendum_coefficient=1.0,
-    profile_shift=0.2,
+    profile_shift=0.3,
     z_anchor=0.5,
 )
 gear2 = pgw.SpurRingGear(
-    number_of_teeth=25,
+    number_of_teeth=17,
     module=gearmodule,
     height=gearheight,
     addendum_coefficient=1.2,
     dedendum_coefficient=0.8,
     outside_ring_coefficient=2.2,
-    profile_shift=0.2,
+    profile_shift=0.3,
+    root_fillet=0.1,
     z_anchor=0.5,
+    enable_undercut=False,
 )
 
 
@@ -250,7 +252,7 @@ anim_collector = Compound(
 )
 
 # display the assembly and animate the gears
-show(anim_collector)
+show(anim_collector, deviation=0.1)
 
 
 # animation setup

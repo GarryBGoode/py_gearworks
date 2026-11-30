@@ -17,6 +17,7 @@ from py_gearworks.defs import *
 from py_gearworks.function_generators import *
 from py_gearworks.fit_defs import (
     DEFAULT_SURFACE_FIT,
+    CurveFitOptions,
     SurfaceFitOptions,
     recommend_n_points,
     recommend_n_points_vert,
@@ -317,7 +318,7 @@ class RationalBezierSurfaceData:
 def gearprofile_to_spline(
     gearprofile: pgw.GearRefProfile,
     n_points: Union[int, List[int], None] = None,
-    oversamp_ratio=None,
+    curve_options: CurveFitOptions = None,
     pad_inactive: bool = False,
 ):
     """Convert a gear profile to rational Bezier curves.
@@ -329,9 +330,9 @@ def gearprofile_to_spline(
         Control points of the fitted tooth curve segments: one number for all, or
         one per converted tooth curve (the active ones, or all with pad_inactive).
         None: ``fit_defs.recommend_n_points`` per curve.
-    oversamp_ratio : float, optional
-        Legacy sample count control of the curve fit (``samp_ratio`` of
-        ``fit_ratbezier_optim``). None: ``fit_defs.CurveFitOptions``.
+    curve_options : fit_defs.CurveFitOptions, optional
+        Settings of the curve fit (``curves.fit_ratbezier_curve``). Default:
+        ``fit_defs.DEFAULT_CURVE_FIT``.
     pad_inactive : bool
         Convert inactive curves too.
     """
@@ -346,10 +347,9 @@ def gearprofile_to_spline(
         raise ValueError(
             f"Got {len(n_points)} point counts for {len(tooth_curves)} tooth curves."
         )
-    fit_kwargs = {} if oversamp_ratio is None else {"samp_ratio": oversamp_ratio}
     tooth_spline = crv.RationalBezierChain(
         *[
-            crv.convert_curve_ratbezier(curve, n_points=n, **fit_kwargs)
+            crv.convert_curve_ratbezier(curve, n_points=n, options=curve_options)
             for curve, n in zip(tooth_curves, n_points, strict=True)
         ]
     )

@@ -433,7 +433,7 @@ def page_cover(pdf, reports, ctx):
         fig.text(MARGIN_L, y, "What is measured", fontsize=11, fontweight="bold", color=INK,
                  va="top")
         bullets(fig, MARGIN_L, y - 0.025, [
-            "Profile deviation: each fitted 2D segment (curves.fit_ratbezier_optim) against "
+            "Profile deviation: each fitted 2D segment (curves.fit_ratbezier_curve) against "
             "its exact curve, at the first, middle and last fitted z level of each z "
             "segment. Two-sided closest-point distance at points that are not the fit "
             "samples.",

@@ -11,7 +11,7 @@
 
 """Fitting targets, default fit settings and degree rules.
 
-The profile fitter (``curves.fit_ratbezier_optim``) turns each analytic profile
+The profile fitter (``curves.fit_ratbezier_curve``) turns each analytic profile
 curve into one rational Bezier segment; the surface fit
 (``conv_spline.fit_bezier_rows``) lofts the side surfaces through the fitted
 profiles of a few z slices. This module holds the numbers they work with:
@@ -68,7 +68,7 @@ MAX_N_POINTS_VERT = 12
 
 @dataclasses.dataclass
 class CurveFitOptions:
-    """Settings of the rational Bezier curve fit (``fit_ratbezier_optim``).
+    """Settings of the rational Bezier curve fit (``fit_ratbezier_curve``).
 
     The fit samples the exact curve, solves a linear least squares polynomial fit
     at fixed sample parameters as the initial guess, then refines control points,
