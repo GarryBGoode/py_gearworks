@@ -1,0 +1,75 @@
+# py_gearworks
+
+A gear geometry library in Python: gear math and smooth spline B-rep gear models,
+with build123d as the CAD output.
+
+## Design documents
+
+Project design documents in .md format live under design/.
+Read design/GOALS.md, design/CODING_CONVENTIONS.md and design/GEOM_CONVENTIONS.md
+before changing code.
+
+- IDEAS.md: don't write into it, I want to maintain it myself. The other documents we edit together.
+- TODO.md: ongoing work items and known bugs. Add findings here instead of fixing them
+  silently.
+- REWORK_PLAN.md: plans, decisions and reasoning for the rework.
+
+## Working agreements
+
+- I want to be in charge of git commits and push-pull.
+- A larger rework is being planned (REWORK_PLAN.md). Ask before big refactors or
+  changes to public API signatures.
+
+## Commands
+
+Windows, PowerShell. The virtual environment is in `venv/`.
+
+- Install: `pip install -e .[all]`
+- Tests: see Testing below.
+- README examples: `python scripts/sync_readme_examples.py --check`. CI fails if the
+  README code examples and their source drift apart.
+
+## Codebase map (src/py_gearworks/)
+
+- `wrapper.py`: user-facing API (SpurGear, HelicalGear, BevelGear, CycloidGear,
+  racks, `mesh_to()`).
+- `core.py`: gear engine. `Gear` class, profile recipes, fillets, reference circles.
+- `gearteeth.py`: tooth flank generators (involute, octoid, undercut).
+- `curve.py`: curve engine (`Curve`, `CurveChain`) and its concrete curves.
+- `gearmath.py`: gear calculations (mesh distance, backlash, bevel placement).
+- `function_generators.py`: vector helpers and math functions, `vectorize` decorator.
+- `base_classes.py`: transforms, z-function mixin.
+- `conv_spline.py`: gear profile to rational Bezier surface data (fitting, z-stacking).
+- `conv_build123d.py`: rational Bezier data to build123d / OCP solids.
+- `planetary_gearset.py`: planetary gear assembly.
+- `defs.py`: constants (`UP`, `RIGHT`, `OUT`, `PI`, ...).
+
+## Examples
+`examples` folder contains not just user examples, but also miscelaneous tests of the package.
+`examples/cut_sim.py` is an experiment in gear-cutting simulation. It produces smooth
+curves and uses shapely only for checking. It will later be split into package and
+test content.
+
+Examples use `ocp_vscode` for viewing.
+
+## Testing
+The default run deselects the `slow` marker: the full cartesian matrices in
+`test_03_gear.py` and `test_04_cr.py` (~6500 tests, 20~30 min locally). Curated
+subsets of them and the geometry snapshots run by default.
+
+- Default (curated matrices, snapshots, examples, doctests; ~1 min): `pytest -n auto`.
+  Fine as a routine check after a change.
+- Targeted: run only the file or test for the area touched, e.g.
+  `pytest tests/test_06_snapshot.py -n auto` (geometry snapshots, ~35 s).
+- Slow matrices: `pytest -m slow -x -n auto`. Manual only, when asked or before a
+  merge. Not run in CI for now.
+- Representative gears live in `tests/gear_cases.py`; reuse them instead of defining
+  gears inline. Run it directly to view all cases in ocp_vscode.
+- Snapshots (`tests/snapshots/`): regenerate with
+  `pytest tests/test_06_snapshot.py --update-snapshots` only when a geometry change
+  is intended. A snapshot failure is a finding to report, not something to update
+  away.
+- Fit metrics (REWORK_PLAN 5.2): `tests/fit_metrics.py`, regression-checked by
+  `tests/test_07_fit_metrics.py` against `tests/snapshots/fit/` (same
+  `--update-snapshots` rule). Report: `python scripts/fit_report.py [cases] [--detail]
+  [--json out.json] [--sweep]`.
