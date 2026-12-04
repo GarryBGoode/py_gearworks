@@ -9,22 +9,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Curve mechanism: Curve, CurveChain, TransformedCurve, the length map and
-AffineTransform.
+"""Curve core.
 
-Concrete curves live in curve_lib.py, operations on curves in curve_ops.py.
+Contains the base classes and utilities for curve representations, including
+length mapping and numeric differentiation.
 """
 
 import copy
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Union
 
 import numpy as np
 from scipy.optimize import newton
 from scipy.spatial.transform import Rotation as scp_Rotation
 
-from py_gearworks.defs import *
+from py_gearworks.defs import DELTA, ORIGIN, OUT, RIGHT
 from py_gearworks.function_generators import (
     interpolate,
     normalize_vector,
@@ -67,6 +67,8 @@ def numeric_derivative(
 
 @dataclass
 class CurveLenMap:
+    """Mapping between natural parameter t and length-proportional parameter s."""
+
     t: np.ndarray  # Natural parameter t
     s: np.ndarray  # Length parameter s
 
@@ -249,6 +251,7 @@ class AffineTransform:
         )
 
     def inverse(self) -> "AffineTransform":
+        """Return the inverse of the transform."""
         inv = np.linalg.inv(self.linear)
         return AffineTransform(linear=inv, offset=-inv @ self.offset)
 
@@ -267,10 +270,12 @@ class AffineTransform:
 
     @property
     def det(self) -> float:
+        """Determinant of the linear part of the transform."""
         return float(np.linalg.det(self.linear))
 
     @property
     def is_reflection(self) -> bool:
+        """True if the transform includes a reflection."""
         return self.det < 0
 
     @property
@@ -290,15 +295,17 @@ class AffineTransform:
 
     @classmethod
     def identity(cls) -> "AffineTransform":
+        """Identity transform: no rotation, no translation."""
         return cls()
 
     @classmethod
     def translation(cls, offset: np.ndarray) -> "AffineTransform":
+        """Translate by the given offset vector."""
         return cls(offset=offset)
 
     @classmethod
     def rotation(cls, angle: float, axis=OUT, center=ORIGIN) -> "AffineTransform":
-        """Rotation by angle around axis through center (right-hand rule)."""
+        """Rotate by angle around axis through center (right-hand rule)."""
         axis = np.asarray(axis, dtype=float)
         rot = scp_Rotation.from_rotvec(angle * axis / np.linalg.norm(axis)).as_matrix()
         return cls(linear=rot, offset=center - rot @ center)
@@ -313,19 +320,19 @@ class AffineTransform:
 
     @classmethod
     def scaling(cls, factor: float, center=ORIGIN) -> "AffineTransform":
+        """Scale uniformly by the given factor around the center."""
         lin = np.eye(3) * factor
         return cls(linear=lin, offset=center - lin @ center)
 
     @classmethod
     def from_affine_matrix(cls, matrix: np.ndarray) -> "AffineTransform":
-        """From a (4, 4) homogeneous matrix."""
+        """Create an AffineTransform from a (4, 4) homogeneous matrix."""
         matrix = np.asarray(matrix, dtype=float)
         return cls(linear=matrix[:3, :3], offset=matrix[:3, 3])
 
     @classmethod
     def coerce(cls, transform) -> "AffineTransform | None":
-        """Convert a transform to AffineTransform, or None if it is not known to be
-        affine.
+        """Convert a transform to AffineTransform, or None if it cannot be converted.
 
         Accepts AffineTransform, and objects with an `affine_matrix` (4, 4) attribute,
         such as GearTransform / TransformData (the result is a frozen snapshot of
@@ -339,7 +346,7 @@ class AffineTransform:
         return None
 
 
-PointTransform = Union[AffineTransform, Callable[[np.ndarray], np.ndarray]]
+PointTransform = AffineTransform | Callable[[np.ndarray], np.ndarray]
 """A point transform: AffineTransform, or any callable mapping (N, 3) -> (N, 3)."""
 
 
@@ -347,9 +354,10 @@ class Curve:
     """
     A class to represent a curve in space.
 
-    Calling a Curve object with a parameter (s) will return the point on the curve at that parameter.
-    The parameter (s) is in the range [0, 1] and is lenght-equalized, meaning equally distributed (s)
-    values will result in (approximately) equally distanced points in space.
+    Calling a Curve object with a parameter (s) will return the point on the curve at
+    that parameter. The parameter (s) is in the range [0, 1] and is lenght-equalized,
+    meaning equally distributed (s) values will result in (approximately) equally
+    distanced points in space.
     s=0 is considered the start and s=1 is considered the end of the curve.
     Extrapolation outside this range is possible, but not recommended.
 
@@ -362,7 +370,8 @@ class Curve:
         the curve shares curve_function: a closure or partial over mutable objects
         keeps using the originals, a bound method of the curve itself follows the
         copy.
-        Has to return one or more points in 3D space. Points has to correspond to the input argument.
+        Has to return one or more points in 3D space. Points have to correspond to
+        the input argument.
     active : bool
         Used in CurveChains to show if curve is degenerate, such as a 0 length line.
     t_0 : float
@@ -381,12 +390,12 @@ class Curve:
 
     def __init__(
         self,
-        curve_function: callable,
-        active=True,
-        t0=0.0,
-        t1=1.0,
-        enable_vectorize=None,
-        lenght_approx_ndiv=21,
+        curve_function: Callable,
+        active: bool = True,
+        t0: float = 0.0,
+        t1: float = 1.0,
+        enable_vectorize: bool | None = None,
+        lenght_approx_ndiv: int = 21,
     ):
         # active is used to show if curve is degenerate, such as a 0 length line
         self.active = active
@@ -416,11 +425,15 @@ class Curve:
             self.update_lengths()
 
     def __call__(self, s):
+        """Evaluate the curve at length-proportional parameter(s) s."""
         return self._eval_natural(self.s2t(s))
 
     def _is_numpy_like(self) -> bool:
-        """Check if curve_function maps an (N,) array to (N, 3) points, consistent
-        with its scalar calls. Any failure counts as not numpy-like."""
+        """Check if curve_function maps an (N,) array to (N, 3) points.
+
+        The array result also has to be consistent with the scalar calls. Any
+        failure counts as not numpy-like.
+        """
         t_probe = np.array([self.t_0, (self.t_0 + self.t_1) / 2], dtype=float)
         try:
             with np.errstate(all="ignore"), warnings.catch_warnings():
@@ -450,7 +463,7 @@ class Curve:
         return self.len_map.t2s(t)
 
     def update_lengths(self):
-        """Update the length of the curve and the length-proportional parameter lookup."""
+        """Update the curve length and the length-proportional parameter lookup."""
         self.length, self.len_map = sampled_len_map(
             self._eval_natural, self.t_0, self.t_1, self.len_approx_N
         )
@@ -487,7 +500,7 @@ class Curve:
         return numeric_derivative(self, t, direction, n, delta)
 
     def tangent(self, s, direction=0, step=1e-6):
-        """Unit tangent vector of the curve at length-proportional parameter s.
+        """Return the unit tangent vector at length-proportional parameter s.
 
         Normalized first derivative. If the derivative is not finite or zero, falls
         back to a short secant in s: forward or backward for direction = +-1,
@@ -538,7 +551,7 @@ class Curve:
         return curve1, curve2
 
     def copy(self):
-        """Deepcopy of the curve"""
+        """Return a deep copy of the curve."""
         return copy.deepcopy(self)
 
     def set_start_and_end_on(self, s0, s1):
@@ -575,9 +588,9 @@ class Curve:
         return self.transformed(AffineTransform.rotation(angle, axis, center))
 
     @property
-    def is_closed(self):
+    def is_closed(self) -> bool:
         """Property to check if the curve starts and ends on the same point."""
-        return np.linalg.norm(self(0) - self(1)) < DELTA / 100
+        return bool(np.linalg.norm(self(0) - self(1)) < DELTA / 100)
 
     def get_segments(self):
         """Return the segments of the curve. For a simple curve, it's just itself."""
@@ -616,7 +629,7 @@ class AnalyticCurve(Curve):
         raise NotImplementedError
 
     def has_exact_length(self) -> bool:
-        """True if arc_length_at() is available for the current parameters."""
+        """Return True if arc_length_at() is available for the current parameters."""
         return True
 
     def speed(self, t):
@@ -632,9 +645,14 @@ class AnalyticCurve(Curve):
         a zero derivative, typically with a roundoff-level residual, so scipy's own
         reporting is off and the residual is checked here instead.
         """
+        df = self._df
+        if df is None:
+            raise ValueError(
+                f"{type(self).__name__}: no exact arc length for these parameters."
+            )
         f = np.asarray(f, dtype=float)
         if guess is None:
-            guess = self.len_map.s2t((f - self._f0) / self._df)
+            guess = self.len_map.s2t((f - self._f0) / df)
         if f.ndim == 0:
             # scalar path of scipy's newton: less overhead per call
             t = float(guess)
@@ -672,7 +690,7 @@ class AnalyticCurve(Curve):
                         disp=False,
                     )
         residual = np.max(np.abs(self.arc_length_at(t) - target))
-        if residual > 1e-9 * max(abs(self._df), 1.0):
+        if residual > 1e-9 * max(abs(df), 1.0):
             warnings.warn(
                 f"{type(self).__name__}: arc length inversion did not converge "
                 f"(residual {residual:.1e}).",
@@ -682,6 +700,7 @@ class AnalyticCurve(Curve):
         return t
 
     def update_lengths(self):
+        """Update the length and length map, exactly where arc length is known."""
         if not self.has_exact_length():
             self._df = None
             super().update_lengths()
@@ -697,6 +716,7 @@ class AnalyticCurve(Curve):
         self.len_map = CurveLenMap(t=t_range, s=s_range)
 
     def s2t(self, s):
+        """Convert length-proportional parameter s to natural parameter t."""
         if self._df is None:
             return super().s2t(s)
         if self._df == 0:
@@ -707,6 +727,7 @@ class AnalyticCurve(Curve):
         )
 
     def t2s(self, t):
+        """Convert natural parameter t to length-proportional parameter s."""
         if self._df is None:
             return super().t2s(t)
         if self._df == 0:
@@ -722,7 +743,7 @@ class AnalyticCurve(Curve):
             self.update_lengths()
 
     def derivative(self, t, direction=0, n=1, delta=DELTA):
-        """Derivative of the curve in its length-proportional parameter s.
+        """Return the derivative in the length-proportional parameter s.
 
         With exact length, orders 1 and 2 are analytic: dp/ds = L T and
         d2p/ds2 = L^2 kappa N, with L = F(t_1) - F(t_0). At a cusp (zero speed) the
@@ -790,7 +811,7 @@ class AnalyticCurve(Curve):
 
 
 class CurveChain(Curve):
-    """A class to represent a kind of polyline made up of Curves. Also can behave like a Curve.
+    """A polyline-like chain of Curves that also behaves like a Curve.
 
     Parameters
     ----------
@@ -818,7 +839,7 @@ class CurveChain(Curve):
 
     @property
     def active(self):
-        """A CurveChain is active if its own _active attribute is True and has at least 1 subcurve that is active."""
+        """True if the chain's own _active flag is set and any member is active."""
         return self._active and any([curve.active for curve in self.curves])
 
     @active.setter
@@ -831,12 +852,14 @@ class CurveChain(Curve):
         return [curve.active for curve in self.curves]
 
     def update_lengths(self):
+        """Update the lengths of the active member curves."""
         for curve in self.curves:
             if curve.active:
                 curve.update_lengths()
 
     @property
     def num_curves(self):
+        """Number of curves in the chain, active or not."""
         return len(self.curves)
 
     @property
@@ -846,14 +869,17 @@ class CurveChain(Curve):
 
     @property
     def length(self):
+        """Total length of the active curves."""
         return np.sum(self.length_array)
 
     # these might still show up some time
     # needed to override these from inherited functions, but not needed for CurveChain
     def s2t(self, s):
+        """Identity: a chain has no natural parameter of its own."""
         return s
 
     def t2s(self, t):
+        """Identity: a chain has no natural parameter of its own."""
         return t
 
     @property
@@ -861,7 +887,7 @@ class CurveChain(Curve):
         """Find the first active curve in the chain."""
         try:
             return [curve.active for curve in self.curves].index(True)
-        # normally this shouldn't be called if the entire curve is inactive but just in case
+        # normally not called if the entire curve is inactive, but just in case
         except ValueError:
             return len(self.curves)
 
@@ -874,7 +900,7 @@ class CurveChain(Curve):
                 - [curve.active for curve in reversed(self.curves)].index(True)
                 - 1
             )
-        # normally this shouldn't be called if the entire curve is inactive but just in case
+        # normally not called if the entire curve is inactive, but just in case
         except ValueError:
             return -1
 
@@ -899,8 +925,15 @@ class CurveChain(Curve):
             Index of the curve in the chain and the length-proportional parameter of
             the indexed curve, scalars for scalar s.
         """
-        length_portions = self.get_length_portions()
         s_arr = np.asarray(s, dtype=float)
+        idx, s_idx = self._s_index_array(s_arr)
+        if s_arr.ndim == 0:
+            return int(idx), float(s_idx)
+        return idx, s_idx
+
+    def _s_index_array(self, s_arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Array form of get_s_index(): always returns arrays shaped like s_arr."""
+        length_portions = self.get_length_portions()
         idx = np.searchsorted(length_portions, s_arr)
         idx = np.minimum(idx, self.idx_active_max + 1)
         idx = np.maximum(idx, self.idx_active_min + 1)
@@ -910,8 +943,6 @@ class CurveChain(Curve):
             s_idx = np.where(
                 width != 0, (s_arr - length_portions[idx - 1]) / width, 0.5
             )
-        if s_arr.ndim == 0:
-            return int(idx) - 1, float(s_idx)
         return idx - 1, s_idx
 
     def _eval_members(self, s, member_func):
@@ -920,12 +951,12 @@ class CurveChain(Curve):
         Vectorized over s: the points are grouped by member curve, each member is
         called once with its group. Returns (3,) for scalar s, (N, 3) otherwise.
         """
+        s_arr = np.asarray(s, dtype=float)
         if self.periodic:
-            s = np.asarray(s, dtype=float)
-            s = np.where((s < 0) | (s > 1), s - np.floor(s), s)
-        idx, s_local = self.get_s_index(s)
-        if np.ndim(idx) == 0:
-            return member_func(self.curves[idx], s_local)
+            s_arr = np.where((s_arr < 0) | (s_arr > 1), s_arr - np.floor(s_arr), s_arr)
+        idx, s_local = self._s_index_array(s_arr)
+        if s_arr.ndim == 0:
+            return member_func(self.curves[int(idx)], float(s_local))
         out = np.empty(idx.shape + (3,))
         for k in np.unique(idx):
             mask = idx == k
@@ -933,11 +964,12 @@ class CurveChain(Curve):
         return out
 
     def get_s_for_index(self, idx):
+        """Return the start and end s of the curve at index idx in the chain."""
         length_portions = self.get_length_portions()
         return length_portions[idx], length_portions[idx + 1]
 
     def get_length_portions(self):
-        """Return an array of lenght-parameters of the curve starting and ending points."""
+        """Return the s values of the member curve start and end points."""
         length_sum = np.cumsum(self.length_array)
         length_portions = np.concatenate([[0], length_sum / self.length])
         return length_portions
@@ -947,11 +979,12 @@ class CurveChain(Curve):
         return self._eval_members(s, lambda curve, s_local: curve(s_local))
 
     def __call__(self, p):
+        """Evaluate the chain at length-proportional parameter(s) p."""
         # the functions belong to the members, a chain only navigates them
         return self.curve_list_eval(p)
 
     def get_segments(self) -> list[Curve]:
-        """Return the list of curves in the chain. Flattens the array structure if there are nested chains."""
+        """Return the list of curves in the chain, flattening nested chains."""
         curve_list = []
         for curve in self.curves:
             if isinstance(curve, CurveChain):
@@ -976,26 +1009,32 @@ class CurveChain(Curve):
         return iter(self.curves)
 
     def append(self, value):
+        """Append a curve to the end of the chain."""
         self.curves.append(value)
         self.update_lengths()
 
     def extend(self, iterable):
+        """Append the curves of iterable to the end of the chain."""
         self.curves = [*self.curves, *iterable]
         self.update_lengths()
 
     def insert(self, index, value):
+        """Insert a curve before index."""
         self.curves.insert(index, value)
         self.update_lengths()
 
     def pop(self, index=-1):
+        """Remove and return the curve at index (default last)."""
         ret_curve = self.curves.pop(index)
         self.update_lengths()
         return ret_curve
 
     def clear(self):
+        """Remove all curves from the chain."""
         self.curves.clear()
 
     def reverse(self):
+        """Reverse the chain in place: member order and each member."""
         self.curves.reverse()
         for curve in self.curves:
             curve.reverse()
@@ -1038,8 +1077,8 @@ class CurveChain(Curve):
             End of the chain in length-proportional parameter s. Both s0 and s1 are
             understood on the chain before trimming.
         preserve_inactive_curves : bool
-            If True, curves that are not part of the range will remain in the curves array of
-            the chain, with active=False status.
+            If True, curves that are not part of the range will remain in the curves
+            array of the chain, with active=False status.
             If False, curves outside of the range get removed.
         """
         self._trim(s0, s1, preserve_inactive_curves)
@@ -1052,8 +1091,8 @@ class CurveChain(Curve):
         s0 : float
             Start of the chain in length-proportional parameter s.
         preserve_inactive_curves : bool
-            If True, curves that are not part of the range will remain in the curves array of
-            the chain, with active=False status.
+            If True, curves that are not part of the range will remain in the curves
+            array of the chain, with active=False status.
             If False, curves outside of the range get removed.
         """
         self._trim(s0=s0, preserve_inactive_curves=preserve_inactive_curves)
@@ -1066,8 +1105,8 @@ class CurveChain(Curve):
         s1 : float
             End of the chain in length-proportional parameter s.
         preserve_inactive_curves : bool
-            If True, curves that are not part of the range will remain in the curves array of
-            the chain, with active=False status.
+            If True, curves that are not part of the range will remain in the curves
+            array of the chain, with active=False status.
             If False, curves outside of the range get removed.
         """
         self._trim(s1=s1, preserve_inactive_curves=preserve_inactive_curves)
@@ -1080,7 +1119,7 @@ class CurveChain(Curve):
         curve2.set_start_on(t, preserve_inactive_curves)
         return curve1, curve2
 
-    def transformed(self, transform: PointTransform) -> "CurveChain":
+    def transformed(self, transform: PointTransform) -> Curve:
         """Return a transformed copy of the chain.
 
         For affine transforms each member is transformed on its own (keeping exact
@@ -1096,10 +1135,11 @@ class CurveChain(Curve):
 
     @property
     def continuity_list(self):
-        """A list of booleans showing if the curves in the chain are continuous with each other.
+        """List of booleans, True where a curve continues into the next one.
 
-        The last value shows if the curve is closed (continuity between last and first curve).
-        Inactive curves count as continuous."""
+        The last value shows if the chain is closed (continuity between the last and
+        first curve). Inactive curves count as continuous.
+        """
         out_list = []
         for k in range(self.num_curves):
             diff = np.linalg.norm(
@@ -1114,11 +1154,13 @@ class CurveChain(Curve):
 
     @property
     def is_continuous(self):
+        """True if every curve continues into the next one (closure not required)."""
         return all(self.continuity_list[:-1])
 
     @property
-    def is_closed(self):
-        return np.linalg.norm(self(0) - self(1)) < DELTA / 100 and self.is_continuous
+    def is_closed(self) -> bool:
+        """True if the chain is continuous and ends where it starts."""
+        return super().is_closed and self.is_continuous
 
     def derivative(
         self, t, direction=0, n=1, delta=DELTA, sharp_edge_discontinuity=True
@@ -1144,7 +1186,6 @@ class CurveChain(Curve):
             derivatives. If False, the derivative will have small ramp due to numeric
             approximation of derivative.
         """
-
         if sharp_edge_discontinuity:
 
             def member_derivative(curve, s_local):
@@ -1162,9 +1203,11 @@ class CurveChain(Curve):
 
 
 class TransformedCurve(Curve):
-    """A transformed copy of a Curve, for curve types without an exact transform of
-    their own (e.g. involute, octoid). Prefer `curve.transformed(T)`, which returns
-    an exact type where one exists.
+    """A transformed copy of a Curve.
+
+    For curve types without an exact transform of their own (e.g. involute,
+    octoid). Prefer `curve.transformed(T)`, which returns an exact type where one
+    exists.
 
     The target curve is deep-copied on construction: later changes to the original
     do not reach the transformed curve. Trimming and reversing the transformed curve
@@ -1208,12 +1251,14 @@ class TransformedCurve(Curve):
 
     @property
     def is_similarity(self) -> bool:
+        """True if the transform is an affine similarity (s is kept unchanged)."""
         return (
             isinstance(self.transform, AffineTransform) and self.transform.is_similarity
         )
 
     @property
     def active(self):
+        """True if both this wrapper and the target curve are active."""
         return self._active and self.target_curve.active
 
     @active.setter
@@ -1233,9 +1278,10 @@ class TransformedCurve(Curve):
 
     @property
     def length(self):
+        """Length of the transformed curve."""
         if not self.target_curve.active:
             return 0
-        if self._len_map is None:
+        if self._len_map is None and isinstance(self.transform, AffineTransform):
             return self.transform.scale * self.target_curve.length
         return self._generic_length
 
@@ -1244,35 +1290,45 @@ class TransformedCurve(Curve):
         return s if self._len_map is None else self._len_map.s2t(s)
 
     def t2s(self, t):
+        """Target's s to own s. Identity for similarity transforms."""
         return t if self._len_map is None else self._len_map.t2s(t)
 
     def __call__(self, s):
+        """Evaluate the transformed curve at length-proportional parameter(s) s."""
         return self._eval_target(self.s2t(s))
 
     def update_lengths(self):
+        """Update the target's lengths and the own length map."""
         if self.target_curve.active:
             self.target_curve.update_lengths()
         self._update_own_map()
 
     def reverse(self):
+        """Reverse the curve in place (reverses the private target copy)."""
         self.target_curve.reverse()
         self._update_own_map()
 
     def set_start_and_end_on(self, s0, s1):
+        """Set the start and end of the curve in length-proportional parameter s."""
         self.target_curve.set_start_and_end_on(self.s2t(s0), self.s2t(s1))
         self._update_own_map()
 
     def set_start_on(self, s0):
+        """Set the start of the curve in length-proportional parameter s."""
         self.target_curve.set_start_on(self.s2t(s0))
         self._update_own_map()
 
     def set_end_on(self, s1):
+        """Set the end of the curve in length-proportional parameter s."""
         self.target_curve.set_end_on(self.s2t(s1))
         self._update_own_map()
 
     def derivative(self, t, direction=0, n=1, delta=DELTA):
-        """Derivative in s. For similarity transforms it is the target's derivative
-        mapped by the linear part (exact for any order); otherwise numeric."""
+        """Return the derivative in the length-proportional parameter s.
+
+        For similarity transforms it is the target's derivative mapped by the
+        linear part (exact for any order); otherwise numeric.
+        """
         if self._len_map is None and isinstance(self.transform, AffineTransform):
             return self.transform.map_vector(
                 self.target_curve.derivative(t, direction=direction, n=n, delta=delta)
@@ -1280,8 +1336,11 @@ class TransformedCurve(Curve):
         return numeric_derivative(self, t, direction, n, delta)
 
     def transformed(self, transform: PointTransform) -> Curve:
-        """Compose with another transform. For affine transforms this is delegated to
-        the target, so the result can be an exact type (e.g. an ArcCurve)."""
+        """Compose with another transform.
+
+        For affine transforms this is delegated to the target, so the result can be
+        an exact type (e.g. an ArcCurve).
+        """
         affine = AffineTransform.coerce(transform)
         if affine is not None and isinstance(self.transform, AffineTransform):
             result = self.target_curve.transformed(affine @ self.transform)

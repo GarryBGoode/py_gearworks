@@ -23,9 +23,6 @@ import numpy as np
 from scipy.optimize import OptimizeResult, least_squares, minimize, root
 from scipy.spatial.transform import Rotation
 
-from py_gearworks.defs import *
-from py_gearworks.function_generators import *
-from py_gearworks.fit_defs import DEFAULT_CURVE_FIT, recommend_n_points
 from py_gearworks.curves.curve_base import (
     AffineTransform,
     Curve,
@@ -38,9 +35,23 @@ from py_gearworks.curves.curve_lib import (
     RationalBezier,
     RationalBezierChain,
 )
+from py_gearworks.defs import DELTA, ORIGIN, OUT, PI, RIGHT
+from py_gearworks.fit_defs import DEFAULT_CURVE_FIT, recommend_n_points
+from py_gearworks.function_generators import (
+    angle_between_vectors,
+    bezier_diff_p,
+    calc_ratbezier_arc,
+    normalize_vector,
+    ratbezier,
+    ratbezier_diff_points,
+    ratbezier_diff_t,
+    ratbezier_diff_weights,
+)
 
 
 class IntersectMethod(Enum):
+    """Solver formulation of the intersection finders."""
+
     EQUALITY = 1
     MINDISTANCE = 2
 
@@ -48,7 +59,7 @@ class IntersectMethod(Enum):
 def find_curve_intersect(
     curve1: Curve,
     curve2: Curve,
-    guess=[0.5, 0.5],
+    guess=(0.5, 0.5),
     method: "IntersectMethod" = IntersectMethod.EQUALITY,
 ):
     """Find the intersection point of two curves."""
@@ -90,7 +101,7 @@ def find_curve_plane_intersect(
     return res
 
 
-def find_curve_nearest_point(curve: Curve, point, guesses=[0.5]):
+def find_curve_nearest_point(curve: Curve, point, guesses=(0.5,)):
     """Find the curve parameter where the curve is closest to a point."""
     results = []
     for guess in guesses:
@@ -105,8 +116,7 @@ def find_curve_nearest_point(curve: Curve, point, guesses=[0.5]):
 
 
 def _point_map(p_first, p_last, n_points, tangents=None):
-    """Control points as an affine function of the free point parameters q:
-    ``P.ravel() = p0 + A @ q``.
+    """Map the free point parameters q to control points, ``P.ravel() = p0 + A @ q``.
 
     End points are fixed. With tangents (n >= 4), P[1] = p_first + a T0 and
     P[-2] = p_last - b T1, and q starts with a, b; the remaining inner points are
@@ -134,8 +144,9 @@ def _point_map(p_first, p_last, n_points, tangents=None):
 
 @dataclasses.dataclass
 class CurveFitResult:
-    """Result of a rational Bezier curve fit (``fit_ratbezier_samples``,
-    ``fit_ratbezier_curve``).
+    """Result of a rational Bezier curve fit.
+
+    Returned by ``fit_ratbezier_samples`` and ``fit_ratbezier_curve``.
 
     Attributes
     ----------
@@ -165,10 +176,12 @@ class CurveFitResult:
 
     @property
     def n_points(self) -> int:
+        """Number of control points."""
         return self.points.shape[0]
 
     @property
     def n_samples(self) -> int:
+        """Number of samples."""
         return self.sample_points.shape[0]
 
     @property
@@ -183,14 +196,19 @@ class CurveFitResult:
 
     @property
     def min_weight(self) -> float:
-        """Smallest weight. Near ``CurveFitOptions.weight_min`` means the bound is
-        active, the fit wanted a smaller one."""
+        """Smallest weight.
+
+        Near ``CurveFitOptions.weight_min`` means the bound is active, the fit
+        wanted a smaller one.
+        """
         return float(np.min(self.weights))
 
     @property
     def converged(self) -> bool:
-        """True if the solver met a tolerance (``status > 0``), False if it hit
-        ``max_nfev``. True when nothing was solved."""
+        """Whether the solver met a tolerance.
+
+        True if ``status > 0`` or nothing was solved, False if it hit ``max_nfev``.
+        """
         return self.sol is None or bool(self.sol.status > 0)
 
     @property
@@ -292,7 +310,7 @@ def fit_ratbezier_samples(
     sol = least_squares(
         residual,
         x0,
-        jac=jacobian,
+        jac=jacobian,  # pyright: ignore[reportArgumentType] (scipy infers str)
         bounds=(lower, upper),
         method="trf",
         xtol=options.xtol,
@@ -316,8 +334,10 @@ def fit_ratbezier_samples(
 
 
 def _chord_fit(target_points: np.ndarray) -> CurveFitResult:
-    """The 2 point 'fit': the chord between the end samples. Each sample is
-    measured to its nearest chord point."""
+    """Return the 2 point 'fit': the chord between the end samples.
+
+    Each sample is measured to its nearest chord point.
+    """
     p_first, p_last = target_points[0], target_points[-1]
     chord = p_last - p_first
     chord_sq = chord @ chord
@@ -428,8 +448,9 @@ def convert_curve_ratbezier(
     RationalBezier or RationalBezierChain
     """
     if isinstance(input_curve, CurveChain):
+        # nested chains give chain members, see TODO.md (Open curve issues)
         return RationalBezierChain(
-            *[
+            *[  # pyright: ignore[reportArgumentType]
                 convert_curve_ratbezier(
                     curve, skip_inactive, n_points=n_points, options=options
                 )
@@ -561,17 +582,18 @@ def _tangent_arc_residual(curve1, curve2, radius, x):
 
 
 def _arc_from_contacts(curve1, curve2, radius, s1, s2) -> ArcCurve:
-    """The tangent arc from curve1(s1) to curve2(s2), around the axis n."""
-    p1, p2, t1, t2, n, c1, c2 = _tangent_arc_frame(curve1, curve2, radius, s1, s2)
+    """Return the tangent arc from curve1(s1) to curve2(s2), around the axis n."""
+    frame = _tangent_arc_frame(curve1, curve2, radius, s1, s2)
+    if frame is None:
+        raise FilletError(f"Degenerate tangent arc frame at s1={s1}, s2={s2}.")
+    p1, p2, _, _, n, c1, c2 = frame
     center = (c1 + c2) / 2
     x = p1 - center
     x = normalize_vector(x - (x @ n) * n)
     y = np.cross(n, x)
     v2 = p2 - center
     angle = np.arctan2(v2 @ y, v2 @ x) % (2 * PI)
-    yaw, pitch, roll = Rotation.from_matrix(np.column_stack([x, y, n])).as_euler(
-        "zyx"
-    )
+    yaw, pitch, roll = Rotation.from_matrix(np.column_stack([x, y, n])).as_euler("zyx")
     return ArcCurve(
         radius=np.linalg.norm(p1 - center),
         angle=angle,
@@ -593,12 +615,12 @@ def calc_tangent_arc(
     tol: float = 1e-7,
     max_angle: float = PI,
 ) -> TangentArc:
-    """Arc of the given radius tangent to curve1 and curve2: the fillet of the
-    corner where curve1 runs into curve2.
+    """Find the arc of the given radius tangent to curve1 and curve2.
 
-    The arc leaves curve1 at s1 and joins curve2 at s2, following the curves'
-    direction: curve1 is traversed toward the corner, curve2 away from it. The two
-    curves can be the same object, e.g. a single curve around a cusp:
+    It is the fillet of the corner where curve1 runs into curve2. The arc leaves
+    curve1 at s1 and joins curve2 at s2, following the curves' direction: curve1
+    is traversed toward the corner, curve2 away from it. The two curves can be the
+    same object, e.g. a single curve around a cusp:
     ``calc_tangent_arc(c, c, r, corner=(s, s))``. ``fillet_curve`` and
     ``fillet_chain`` wrap these cases.
 
@@ -704,8 +726,10 @@ def calc_tangent_arc(
 
 
 def _sub_members(curve: Curve, s0: float, s1: float) -> list[Curve]:
-    """Copy of curve trimmed to [s0, s1], as a list of chain members. Empty if the
-    piece is shorter than DELTA / 100."""
+    """Return a copy of curve trimmed to [s0, s1], as a list of chain members.
+
+    Empty if the piece is shorter than DELTA / 100.
+    """
     if (s1 - s0) * curve.length < DELTA / 100:
         return []
     piece = curve.copy()
@@ -716,7 +740,7 @@ def _sub_members(curve: Curve, s0: float, s1: float) -> list[Curve]:
 
 
 def _chain_like(curve: Curve, members: list[Curve]) -> CurveChain:
-    """A chain of members, with the settings of curve if it is a chain."""
+    """Return a chain of members, with the settings of curve if it is a chain."""
     if isinstance(curve, CurveChain):
         out = copy.copy(curve)
         out.curves = members
@@ -766,23 +790,26 @@ def fillet_curve(curve: Curve, radius: float, s: float, **kwargs) -> CurveChain:
 
 
 def _chain_joints(chain: CurveChain) -> list[tuple[int, int]]:
-    """Pairs (k, m) of consecutive active, non-degenerate members. For a closed
-    chain the last pair is the closing joint (last member, first member)."""
+    """Return pairs (k, m) of consecutive active, non-degenerate members.
+
+    For a closed chain the last pair is the closing joint (last member, first
+    member).
+    """
     active = [
         k for k, curve in enumerate(chain.curves) if curve.active and curve.length > 0
     ]
-    joints = list(zip(active[:-1], active[1:]))
+    joints = list(zip(active[:-1], active[1:], strict=True))
     if len(active) > 1 and chain.is_closed:
         joints.append((active[-1], active[0]))
     return joints
 
 
 def find_chain_corners(chain: CurveChain, angle_tol: float = 1e-6) -> list[int]:
-    """Indices of chain members whose end is a corner: the tangent turns by more
-    than angle_tol (radians) to the next active member.
+    """Return indices of chain members whose end is a corner.
 
-    For a closed chain the closing corner (last member to first) is included, as
-    the index of the last active member.
+    A corner is where the tangent turns by more than angle_tol (radians) to the
+    next active member. For a closed chain the closing corner (last member to
+    first) is included, as the index of the last active member.
     """
     corners = []
     for k, m in _chain_joints(chain):
@@ -893,10 +920,10 @@ def fillet_chain(
 
 
 def lerp_inactive_curves(curves: list[Curve]) -> list[Curve]:
-    """Return a copy of the list where inactive curves are replaced by inactive lines
-    bridging the neighbouring curves (cyclically).
+    """Return a copy of the list with inactive curves replaced by inactive lines.
 
-    Formerly ``CurveChain.get_curves(lerp_inactive=True)``.
+    The lines bridge the neighbouring curves (cyclically). Formerly
+    ``CurveChain.get_curves(lerp_inactive=True)``.
     """
     curve_list = list(curves)
     n = len(curve_list)

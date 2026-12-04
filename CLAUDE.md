@@ -35,7 +35,10 @@ Windows, PowerShell. The virtual environment is in `venv/`.
   racks, `mesh_to()`).
 - `core.py`: gear engine. `Gear` class, profile recipes, fillets, reference circles.
 - `gearteeth.py`: tooth flank generators (involute, octoid, undercut).
-- `curve.py`: curve engine (`Curve`, `CurveChain`) and its concrete curves.
+- `curves/`: curve engine. `curve_base.py` (`Curve`, `AnalyticCurve`, `CurveChain`,
+  transforms), `curve_lib.py` (concrete curves), `curve_ops.py` (intersections,
+  fillets, rational Bézier fitting).
+- `fit_defs.py`: fit tolerance and degree (n_points) rules.
 - `gearmath.py`: gear calculations (mesh distance, backlash, bevel placement).
 - `function_generators.py`: vector helpers and math functions, `vectorize` decorator.
 - `base_classes.py`: transforms, z-function mixin.

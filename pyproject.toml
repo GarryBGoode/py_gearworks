@@ -39,7 +39,7 @@ dev = [
     "pytest-xdist",
     "shapely",
     "matplotlib",
-    "flake8",
+    "ruff",
 ]
 
 ocp_vscode = [
@@ -79,13 +79,6 @@ package-dir = {"" = "src"}
 [tool.setuptools_scm]
 write_to = "src/py_gearworks/_version.py"
 
-[tool.black]
-target-version = ["py310", "py311", "py312", "py313"]
-line-length = 88
-
-[tool.isort]
-profile = "black"
-
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = "-ra -q --doctest-modules -m 'not slow'"
@@ -101,5 +94,21 @@ warn_return_any = true
 warn_unused_configs = true
 
 [tool.ruff]
-lint.select = ["E", "F", "W", "B"]
-lint.ignore = ["F403", "F405"]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "D"]
+# D105: magic methods (__repr__, __add__, ...) don't need their own docstring.
+ignore = ["D105"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "F403"]          # re-export hubs
+# old modules, until they move: star imports allowed, no docstring rules
+"src/py_gearworks/{core,wrapper,gearteeth,gearmath,conv_spline,conv_build123d,base_classes,planetary_gearset,function_generators}.py" = ["F403", "F405", "D"]
+"src/py_gearworks/{defs,fit_defs,_version}.py" = ["D"]
+# not library API: no docstring rules
+"{tests,examples,scripts,docs,misc}/**" = ["D"]

@@ -81,7 +81,7 @@ class GearToSplines:
             n_points_vert = recommend_n_points_vert(gear, options=options)
             logging.info(
                 f"n_points_vert {n_points_vert} chosen in "
-                f"{time.time()-start:.5f} seconds"
+                f"{time.time() - start:.5f} seconds"
             )
         self.n_points_vert = n_points_vert
         self.n_z_tweens = options.n_slices(n_points_vert)
@@ -93,15 +93,15 @@ class GearToSplines:
         ]
         start = time.time()
         self.gear_stacks: List[pgw.GearRefProfile] = self.generate_gear_stacks()
-        logging.info(f"Gears generated in {time.time()-start:.5f} seconds")
+        logging.info(f"Gears generated in {time.time() - start:.5f} seconds")
         self.gear_generator_ref = self.gear_stacks[0][0]
         self.tooth_n_points = self.recommend_tooth_n_points()
         start = time.time()
         self.spline_profile_stacks = self.generate_splines()
-        logging.info(f"Splines generated in {time.time()-start:.5f} seconds")
+        logging.info(f"Splines generated in {time.time() - start:.5f} seconds")
         start = time.time()
         self.side_surf_data = self.generate_surface_points_sides()
-        logging.info(f"Surfaces generated in {time.time()-start:.5f} seconds")
+        logging.info(f"Surfaces generated in {time.time() - start:.5f} seconds")
 
     def generate_splines(self):
         spline_profile_stacks = []
@@ -307,7 +307,6 @@ class RationalBezierSurfaceData:
 
     def get_patches(self):
         for ui in range(len(self.segment_breaks) - 1):
-
             u0 = self.segment_breaks[ui]
             u1 = self.segment_breaks[ui + 1]
             points = self.points[:, u0 : u1 + 1, :]
@@ -362,60 +361,56 @@ def gearprofile_to_spline(
         Spline_profile = pgw.GearRefProfileExtended(
             ra_curve=crv.convert_curve_ratbezier(
                 gearprofile.ra_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             rd_curve=crv.convert_curve_ratbezier(
                 gearprofile.rd_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_curve=crv.convert_curve_ratbezier(
                 gearprofile.ro_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
-            tooth_curve=tooth_spline.apply_transform(gearprofile.transform),
-            tooth_curve_mirror=tooth_mirror_spline.apply_transform(
-                gearprofile.transform
-            ),
+            ).transformed(gearprofile.transform),
+            tooth_curve=tooth_spline.transformed(gearprofile.transform),
+            tooth_curve_mirror=tooth_mirror_spline.transformed(gearprofile.transform),
             pitch_angle=gearprofile.pitch_angle,
             # unity transform since the transform is directly applied to the curves
             transform=pgw.GearTransform(),
             ro_connector_0=crv.convert_curve_ratbezier(
                 gearprofile.ro_connector_0, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_connector_1=crv.convert_curve_ratbezier(
                 gearprofile.ro_connector_1, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_connector_2=crv.convert_curve_ratbezier(
                 gearprofile.ro_connector_2, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             rd_connector=crv.convert_curve_ratbezier(
                 gearprofile.rd_connector, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ra_connector=crv.convert_curve_ratbezier(
                 gearprofile.ra_connector, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_curve_tooth=crv.convert_curve_ratbezier(
                 gearprofile.ro_curve_tooth, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_curve_dedendum=crv.convert_curve_ratbezier(
                 gearprofile.ro_curve_dedendum, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             tooth_centerline=crv.convert_curve_ratbezier(
                 gearprofile.tooth_centerline, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
         )
     elif isinstance(gearprofile, pgw.GearRefProfile):
         Spline_profile = pgw.GearRefProfile(
             ra_curve=crv.convert_curve_ratbezier(
                 gearprofile.ra_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             rd_curve=crv.convert_curve_ratbezier(
                 gearprofile.rd_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
+            ).transformed(gearprofile.transform),
             ro_curve=crv.convert_curve_ratbezier(
                 gearprofile.ro_curve, skip_inactive=not pad_inactive
-            ).apply_transform(gearprofile.transform),
-            tooth_curve=tooth_spline.apply_transform(gearprofile.transform),
-            tooth_curve_mirror=tooth_mirror_spline.apply_transform(
-                gearprofile.transform
-            ),
+            ).transformed(gearprofile.transform),
+            tooth_curve=tooth_spline.transformed(gearprofile.transform),
+            tooth_curve_mirror=tooth_mirror_spline.transformed(gearprofile.transform),
             pitch_angle=gearprofile.pitch_angle,
             # unity transform since the transform is directly applied to the curves
             transform=pgw.GearTransform(),

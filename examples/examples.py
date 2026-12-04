@@ -196,7 +196,7 @@ def helical_gears():
     gear_part_2 = gear2.build_part()
     gear_part_3 = gear3.build_part()
     gear_part_4 = gear4.build_part()
-    print(f"gear build time: {time.time()-start}")
+    print(f"gear build time: {time.time() - start}")
     return [gear_part_0, gear_part_1, gear_part_2, gear_part_3, gear_part_4]
 
 
@@ -282,7 +282,7 @@ def planetary_helical_gear():
         planets_cad.append(gear_planet1.build_part())
     gear_sun_cad = gear_sun.build_part()
     gear_ring_cad = gear_ring.build_part()
-    print(f"gear build time: {time.time()-start}")
+    print(f"gear build time: {time.time() - start}")
 
     return (
         gear_ring_cad,
@@ -423,7 +423,7 @@ def fishbone_bevels():
         oversampling_ratio=2.5,
     )
 
-    print(f"gear build time: {time.time()-start}")
+    print(f"gear build time: {time.time() - start}")
 
     gear2 = gear_base.copy()
     gear2.mesh_to(gear_base, target_dir=rotate_vector(RIGHT, 0))
@@ -569,4 +569,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(planetary_helical_gear(), deviation=0.1, angular_tolerance=0.2)
+    show(bevel_gear(), deviation=0.1, angular_tolerance=0.2)

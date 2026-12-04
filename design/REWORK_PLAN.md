@@ -11,6 +11,9 @@ Focus of the rework: **architecture**. File, class and function organization, co
 patterns, and a structure that lets new gear types, options and calculations be added
 without touching the core each time.
 
+**Status (2026-12-01):** M0 done except the tooling item, M1 done, M2 done (with two
+items carried into M3). Next: ruff setup (TODO.md "Tooling"), then M3a.
+
 ---
 
 ## 0. Decisions so far  [decided]
@@ -29,9 +32,9 @@ without touching the core each time.
   A Bézier chain is exactly a B-spline with internal knots of multiplicity `p`, so a
   standard knot vector adds nothing to the fit. Where one is needed (single OCCT faces
   without seams), it's built in the OCP backend at output time. The fitting *method*
-  (scipy-optimized control points) stays. It's revisited at the cut-sim stage, mainly
-  for tangency at joins (milestone M7). Fitting accuracy gets measured (section 5.2).
-  No ambition for novel fitting research.
+  (scipy-optimized control points) stays; it was reworked against a global tolerance,
+  with tangent joins, on 2026-11-22 (section 5.2). Fitting accuracy is measured
+  (section 5.2). No ambition for novel fitting research.
 - **Units: mm, N, MPa, s, °C** (angles in radians internally, GEOM_CONVENTIONS). Plain
   floats inside the package, no home-grown unit handling. Unit-aware input and output
   goes through an existing library at the API boundary (section 2.7).
@@ -41,6 +44,14 @@ without touching the core each time.
 - **`GearPair` and `GearTrain` are separate classes.** A pair is exactly two gears in
   mesh. A train is a many-gear system: planetary first, others later (section 2.5).
 - **No new hard dependency.** shapely as an optional extra for cut-sim checking.
+- **Three generalization targets drive the engine design** (decided 2026-12-02):
+  circular *and* linear tooth pattern (gear and rack), incomplete gears (a 20-tooth
+  pitch arc with 7 teeth made and 13 cut out), and asymmetric tooth profiles. The
+  section abstraction is done right when all three fall out of it without special
+  cases (M3).
+- **The branch stays local through the volatile part** (until about M7). No
+  outside contributions while the architecture moves, so nothing in the rework may
+  depend on GitHub CI. Tooling (ruff, later Sphinx) runs locally.
 - **Usage context:** 50–100 daily PyPI downloads, ~700 around the last release. More
   real users than assumed. This doesn't change the breaking-change decision, but the
   rework should probably ship as a new major version with a short migration note.
@@ -84,6 +95,9 @@ The diagnosis the architecture has to answer. Grounded in the code as of the
    length-parameter lookup. Curves get created and trimmed many times per section, so
    this has been a bottleneck. Mutable curves forced eager updates, because there was
    no safe point to invalidate a cache.
+   *Partly addressed in M2:* most named curves now have closed-form lengths
+   (`AnalyticCurve`), so the update is cheap for them. Updates are still eager and
+   trims still mutate (carried into M3).
 
 ---
 
@@ -153,6 +167,26 @@ circles → second flank → closing arcs and connectors. This is today's
 split into named steps. `SectionSpec` is a plain dataclass of **values**, with no
 callables.
 
+*No mirror plane  [proposed].* Today's trimming and fillets assume the half-pitch
+plane is a symmetry plane (`angle < pitch_angle / 2` in `apply_fillet`, the
+`-pitch_angle / 2` plane in `trim_reference_profile`). Under the three targets
+(section 0), that goes:
+
+- Each tooth side is built on its own: flank → trim against the tip and root
+  references → fillets to tip and root. Nothing in this step knows the other side.
+- The **tooth unit** is: left side, tip land, right side. The root land is a
+  *connector* between the right side of one unit and the left side of the next. It
+  is built at assembly, when the pattern has supplied the next unit's position.
+- Degenerate cases are explicit, named outcomes of the connector steps, not
+  thresholds inside a solver: tip land vanishes (pointed tooth), root land vanishes
+  (fillets meet), fillets collide (fillet too large for the gap). The z=6 invalid
+  solid and the roots-cycloid sliver arc (TODO.md) are cases of this.
+- The **pattern supplies the frame**: the tooth-to-tooth transform (rotation or
+  translation) and the reference curves (circles of radius r, or lines at height h).
+  Sections don't know whether they belong to a gear or a rack. Bevel sections keep
+  working through today's conic polar transform, which the frame wraps. This is
+  checked in M3 but not built (cone body is M5).
+
 **3. Face-width law.** Describes how the section changes along the face width. It's a
 callable `law(s) -> (SectionSpec, SectionTransform)` with `s ∈ [0, 1]` normalized,
 which settles the "z values are weird" item in IDEAS.md. A law is built by composition:
@@ -177,7 +211,11 @@ stations where segment roles appear or disappear (the topology-change problem), 
 
 **4. Pattern.** How the tooth repeats. `CircularPattern(n_teeth, inside, n_cutout)`
 or `LinearPattern(n_teeth)`. A rack is a gear with a linear pattern and a planar body
-(IDEAS.md "Rack is gear?"). A partial gear is `n_cutout > 0`.
+(IDEAS.md "Rack is gear?"). A partial gear is `n_cutout > 0`. The pattern also
+supplies the section frame (tooth-to-tooth transform, reference curves; see "No
+mirror plane" above), and closes the boundary: a full circular pattern is periodic,
+a partial one or a rack needs a closing segment over the gap (root-level continuation
+for a partial gear, ends and back for a rack).
 
 `GearBody(spec)` combines law + pattern + face width + station selection and yields the
 section stack the output layer consumes. **This is the exposed engine.** Users can make
@@ -208,7 +246,8 @@ rework. Background in section 5.4.
   conversion, module, cone angle vs. half-cone angle (GEOM_CONVENTIONS) happen here and
   only here.
 
-**Preset form  [proposed].** There are two ways to write a preset.
+**Preset form  [decided 2026-12-02: A, thin subclasses with the two rules below].**
+There are two ways to write a preset.
 
 *A. Thin subclass:* a class whose only job is translation in `__init__`, plus named
 accessors.
@@ -288,8 +327,10 @@ recomputing everything. The answer has four parts.
 3. **Lazy evaluation.** Nothing is computed at construction. Curves compute their
    length lookup on first use (`functools.cached_property`), not in `__init__`.
    Trimming returns a new curve (`trimmed()`, CODING_CONVENTIONS 4.1) whose lookup is
-   again computed only if needed. Closed-form lengths are used where they exist (line,
-   arc, involute: `L = r·t²/2`). This removes the bottleneck from section 1, item 8.
+   again computed only if needed. Closed-form lengths are used where they exist.
+   Status: closed-form lengths done in M2 (line, arc, involute, spherical involute,
+   octoid, cycloids). Lazy lookup and `trimmed()` are M3 work, done together with
+   `build_section`, which owns most of the trim call sites.
 4. **Design loops run on the cheap levels.** A profile-shift optimizer evaluates
    nominal formulas thousands of times and never touches curves. Geometry-based
    analysis checks the chosen result once at the end. The architecture should make this
@@ -405,11 +446,11 @@ py_gearworks/
   __init__.py          public API re-exports (presets, Gear, GearPair, GearTrain, analyses)
   defs.py              constants, labels/roles
   funcs/               pure math: vectors, involute, cycloid, octoid, spherical, bezier
-  curves/
-    base.py            Curve, CurveChain                         (mechanism)
-    ratbezier.py       rational Bézier segment, chain and surface patch types
-    ops.py             intersect, fillet, nearest point, fit
-    library.py         Line, Arc, Involute, Cycloid, Transformed...    (library)
+  curves/              (exists since M2)
+    curve_base.py      Curve, AnalyticCurve, CurveChain, transforms   (mechanism)
+    curve_lib.py       Line, Arc, Involute, Octoid, Cycloid, RationalBezier(Chain)  (library)
+    curve_ops.py       intersect, fillet, nearest point, rational Bézier fit
+  fit_defs.py          fit tolerance and degree rules (exists; moves to output/ in M6)
   engine/              (mechanism)
     section.py         SectionSpec, ToothSection, build_section steps
     flank.py           FlankSource protocol, SectionContext, roles
@@ -516,18 +557,57 @@ Every milestone has a definition of done that includes documentation (section 6.
     [done]
   - Curated test matrix in place of the full cartesian products. The full matrix moves
     behind a `slow` marker (TODO.md, Testing). [done]
-  - Tooling: ruff lint + format as a failing CI check (section 4). Sphinx build in CI.
-- **M1. Rational Bézier rename** (section 5.1). Rename the "NURBS" classes, functions
-  and the `knots` attribute to rational-Bézier names. No behaviour change: M0
-  snapshots pass unchanged. [done]
-- **M2. Curve engine cleanup.** Mechanism/library split of `curve.py`, lazy length
-  lookup, non-mutating trims. A mechanical move with little behaviour change, which
-  also exercises the star-import cleanup.
-- **M3. Vertical slice: spur gear end to end on the new structure.** This covers an
-  involute flank source, `build_section`, `Cylinder` law, `CircularPattern`,
-  `GearBody` into the existing output, `Placement`, a `ParallelExternal` pair,
-  `contact_ratio` in the registry, and stage caching. Compare it with the old
-  `SpurGear`. **Review the architecture after this slice, before widening.**
+  - Tooling: ruff lint + format (section 4). [moved to M3 start, run locally]
+- **M1. Rational Bézier rename** (section 5.1). [done]
+- **M2. Curve engine cleanup.** [done 2026-11]
+  - Done: `curve.py` split into the `curves/` package (`curve_base` mechanism,
+    `curve_lib` library, `curve_ops` operations). Closed-form lengths and derivatives
+    for the named curves (`AnalyticCurve`), type-preserving `transformed()` /
+    `mirrored()` / `rotated()`, `get_segments()`, tangent and fillet rework, curve
+    arithmetic removed. Fit rework (5.2) landed alongside.
+  - Behaviour changed, accepted: fit quality improved, snapshots regenerated
+    (107038c, 4637529).
+  - Carried into M3: lazy length lookup and non-mutating `trimmed()`. Their call
+    sites are in `core.py` / `gearteeth.py` trimming, which M3 rewrites anyway.
+  - Left open: star imports inside `curves/` (`from defs import *`,
+    `function_generators import *`), the curve items in TODO.md "Curve engine",
+    the curve library docs page (TODO.md "Docs").
+- **M3. Vertical slice: spur gear on the new structure, built to the three
+  generalization targets** (section 0: circular + linear pattern, partial gear,
+  asymmetric teeth). Prerequisite: ruff set up and `curves/` clean (TODO.md
+  "Tooling"). Each step leaves the old path working. New modules: no star imports,
+  numpydoc, ruff-clean, type hints.
+  - **M3a. Section model, on paper first.** Write down the tooth unit, connectors,
+    pattern frame and degenerate outcomes (2.2 "No mirror plane") with sketches for
+    each target, and check that a bevel section fits the frame. Value types:
+    `SectionContext`, `SectionSpec`, segment roles. Short review before code.
+  - **M3b. One tooth side.** `FlankSource` protocol and the involute source (with
+    the analytic undercut), built from `gearteeth.py` without mutating it. Per-side
+    trim and fillets against the frame's reference curves. Curve trims become
+    `trimmed()` with lazy length lookup here (M2 carry-over). Tooth flanks always a
+    `CurveChain`. This is the trim/fillet rewrite.
+  - **M3c. Unit and assembly, 2D.** Tip land, root connector, degenerate outcomes.
+    `CircularPattern` (full, partial, inside) and `LinearPattern` give closed 2D
+    boundaries. Replaces `generate_boundary*` and the `profile_closed` variants
+    (TODO.md "Core"). Checked in 2D only: all three targets plus the z=6 and
+    roots-sliver cases.
+  - **M3d. Body, gear, output.** `FaceWidthLaw` with `Cylinder`, `GearBody`,
+    `GearSpec`, `Gear`, `Placement`, the `SpurGear` preset. Into today's
+    `GearToSplines` through an adapter (it needs `z_vals`, `curve_gen_at_z`,
+    `shape_recipe(z).cone`). 3D for circular patterns, including partial and
+    asymmetric. A 3D rack needs the output to take the pattern transform instead of
+    the hard-coded `rot_z` in `conv_build123d`, plus end faces. That is in M3 only
+    if it's small; otherwise it moves to M5 with the rack preset.
+  - **Architecture review** after M3d, before widening.
+  - **M3e. Pair and analysis.** `GearPair` with `ParallelExternal`, positioning,
+    `contact_ratio` in the registry, stage caching. Positioning is compared with the
+    old `mesh_to` here, not earlier.
+  - **Checks.** Symmetric spur geometry against the gear cases (section 7). The new
+    capabilities have no old reference, so they are checked from principles:
+    asymmetric with equal sides equals symmetric; partial equals full with teeth
+    removed; rack flank is a straight line at the pressure angle and matches the
+    large-z limit of a gear; involute normals tangent to the base circle; no
+    interference with the mate (M3e).
 - **M4. Strength and the first design loop.** `InvoluteNominal`, ISO 21771 geometry
   formulas, ISO 6336-2 pitting and ISO 6336-3 root bending (method level to be decided),
   `GearMaterial` with ISO 6336-5 values, `LoadCase`, units at the boundary. Design
@@ -562,7 +642,14 @@ M0–M5 are the backbone. M6–M9 can be reordered by interest.
 
 ---
 
-## 4. Code quality tooling  [proposed]
+## 4. Code quality tooling  [decided 2026-12-02: ruff, locally]
+
+Decision: ruff for lint and format, run locally (the branch isn't pushed during the
+rework, section 0). Scope: new modules and `curves/`; other old modules join as they
+move. Triggered by a test in the default pytest run. Setup is a TODO.md item and a
+prerequisite for M3. CI stays as it is until the branch is published.
+
+Original proposal and state, for reference:
 
 Supports GOALS principle 5. Current state:
 
@@ -581,21 +668,13 @@ as modules move, not as a separate big-bang change.
 
 ## 5. Splines and fitting
 
-### 5.1 Rational Bézier chains, renamed  [decided; names proposed]
+### 5.1 Rational Bézier chains, renamed  [decided, done in M1]
 
-Today:
-
-- `NurbCurve` is one rational Bézier segment.
-- `NURBSCurve` is a `CurveChain` of them, with mixed degree per segment (lines 2
-  poles, arcs 3, flanks 4).
-- Its `knots` are pole-index breakpoints between segments, and `NurbSurfaceData`
-  carries the same breakpoints.
-- The build123d converter turns each segment into its own face, which causes seam
-  edges.
-- Fitting: each analytic curve (flank, undercut, fillet, ...) becomes one segment.
-  End poles are the exact end points. Inner poles, weights and the sample parameters
-  `t` are fitted with scipy `least_squares` (BFGS until 2026-11-22, see 5.2 "Fit
-  rework record"). Lines and arcs under 180° are exact.
+State: `RationalBezier` is one segment, `RationalBezierChain` a `CurveChain` of them
+with per-segment degree, `segment_breaks` the pole index where each segment starts.
+Each analytic curve (flank, undercut, fillet, ...) becomes one segment, fitted as in
+5.2. Lines and arcs under 180° are exact. The build123d converter still makes one face
+per segment (seam edges, M6).
 
 **Decision: no standard NURBS type for now.** The representation is right, only the
 names are wrong.
@@ -612,7 +691,7 @@ names are wrong.
 - Seam edges are an output problem. They're solved in the OCP backend (M6, step 4) by
   converting a chain to one OCCT B-spline.
 
-**M1 scope: rename only, no behaviour change.** [done] Names:
+**M1 rename table** (kept for finding old names in history and issues):
 
 | Today | New |
 |---|---|
@@ -626,32 +705,16 @@ names are wrong.
 | `nurbezier*`, `calc_nurbezier_arc` (`function_generators.py`) | `ratbezier*`, `calc_ratbezier_arc` |
 
 The word NURBS is kept only for things that really are NURBS: OCCT B-splines in the
-backend. Done when M0 snapshots pass unchanged and nothing in `src/` is called "nurb"
-except backend code that builds OCCT B-splines.
+backend.
 
-**Tangency at joins**  [open, revisit at M7]
+**Tangency at joins**  [decided, done 2026-11-22]
 
-Status 2026-11-22: end tangents are now pinned as described below (`P1 = P0 + a·T0`,
-a >= 0) in the curve fit rework; fitted joins are tangent to 1e-7..5e-5 rad and the
-error did not grow (5.2 "Fit rework record"). Splitting hard segments was not needed.
-
-Only the end points of each segment are fixed. The end tangents start from a Hermite
-guess but are free in the fit. Where the exact curves are tangent (flank to fillet,
-fillet to root circle), the fitted joins are only nearly tangent.
-
-- How to enforce it: `P1 = P0 + a·T0` and `P(n-1) = Pn − b·T1`, one scalar unknown per
-  end. A rational Bézier's end tangent points along `P1 − P0`, whatever the weights.
-- Cost: the constraint removes freedom, so the error may grow elsewhere in the
-  segment. How much is unknown. Measure it before deciding.
-- Where it matters: probably for roots-type cycloid lobes, where the whole profile
-  is in contact. Probably not for the undercut, which has no contact. Cut-sim flanks
-  will be more complex and may well need it.
-- A hard segment can be split at a parameter and fitted as several tangent cubics,
-  instead of raising the degree.
-
-Revisit together with M7, using the 5.2 metrics (join angle, deviation). First
-numbers: fitted joins are off by 0.03 to 0.045 rad at undercut joins and up to
-0.085 rad on the roots cycloid lobe (5.2, first results).
+End tangents are pinned in the profile fit: `P1 = P0 + a·T0`, `P(n-1) = Pn − b·T1`,
+`a, b >= 0` (a rational Bézier's end tangent follows `P1 − P0` whatever the weights).
+Fitted joins are tangent to 1e-7..5e-5 rad (were up to 0.085 rad), and the deviation
+did not grow. Splitting hard segments was not needed. Cut-sim flanks (M7) get the same
+treatment; if one is too hard for one segment, split it into several tangent pieces
+instead of raising the degree.
 
 ### 5.2 Measure fitting, don't rewrite it  [decided]
 
@@ -715,15 +778,13 @@ results, not guessed. Until then, `test_07_fit_metrics.py` only checks for regre
 against stored baselines (no worse than recorded, with margin; weights positive).
 
 Implementation: `tests/fit_metrics.py` reads the `GearToSplines` data after
-`build_part()`, so it measures exactly what was built. It stays in tests/ until
-M2/M3 give it a home in the engine (M7 needs it as a tool). Report and fit parameter
+`build_part()`, so it measures exactly what was built. It stays in tests/ until the
+output layer (M6) gives it a home; M7 needs it as a tool. Report and fit parameter
 sweep: `scripts/fit_report.py`.
 
-First results (M0 baseline, module units): profile deviation 7e-6 (bevel z60 flat)
-to 1.4e-3 (roots cycloid z3), typically 2e-4 to 9e-4. Fitted tangent angle at
-exactly tangent joins up to 0.085 rad (roots), 0.03 to 0.045 rad at undercut joins,
-3e-3 at bevel flank-to-fillet joins. The surface fit adds little on top of the
-profile fit for the twisted helical case (surface 3.7e-5 vs. profile 7.1e-5).
+The M0 baseline numbers (profile deviation up to 1.4e-3, join angles up to 0.085 rad)
+are superseded by the fit rework record above; the current baselines are in
+`tests/snapshots/fit/`.
 
 ### 5.3 Dependency notes (kept for reference)
 
@@ -804,7 +865,26 @@ hand.
 
 ## 7. Open questions
 
-- **Presets**: thin subclasses with the two rules (recommended, 2.3)?
+### Before M3
+
+Decided 2026-12-02:
+- Preset form: thin subclasses (2.3).
+- New path side by side with the old one: new modules (`engine/`, `flanks/`,
+  `laws/`, `gear.py`, `pairs/`, `analysis/`, `presets/`). The new `SpurGear` lives in
+  `py_gearworks.presets` and isn't exported from the package top level until M5
+  parity. The old `wrapper.SpurGear` stays the default and the comparison reference.
+- Ruff: yes, locally, run as a test in the default pytest run (section 4, TODO.md
+  "Tooling"). Set up before M3.
+- M3 is split into M3a–M3e around the three generalization targets (section 3).
+- Comparison with the old code (for now): geometry only. The symmetric spur
+  cases in `tests/gear_cases.py`, built on the new path, are compared with the
+  existing snapshots. Positioning is compared only in M3e. Where the old and new
+  structures differ too much for a fair comparison, don't force it. Check the new
+  gears from principles instead (interference, transmission error, textbook
+  values; M3 "Checks"). Still being thought over.
+
+### Later
+
 - **Material library**: is py-materials the one meant (2.7)?
 - **ISO 6336 sources**: the standard is paywalled. Do you have access to ISO 6336-1/2/3/5
   and ISO 21771 (or DIN 3990 / a textbook like Niemann–Winter) for implementing and

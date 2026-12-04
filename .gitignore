@@ -37,3 +37,7 @@ docs/_build/
 fit_report.pdf
 
 # claude
+
+
+#vscode
+.vscode/

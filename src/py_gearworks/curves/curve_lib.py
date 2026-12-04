@@ -11,13 +11,12 @@
 
 """Curve library: concrete Curve and CurveChain implementations."""
 
+import copy
+
 import numpy as np
 from scipy.spatial.transform import Rotation as scp_Rotation
 
-from py_gearworks.defs import *
-from py_gearworks.function_generators import *
-import copy
-
+import py_gearworks.function_generators as fg
 from py_gearworks.curves.curve_base import (
     AffineTransform,
     AnalyticCurve,
@@ -26,6 +25,21 @@ from py_gearworks.curves.curve_base import (
     CurveLenMap,
     PointTransform,
 )
+from py_gearworks.defs import DELTA, ORIGIN, OUT, PI, RIGHT, UP
+
+__all__ = [
+    "LineCurve",
+    "PolyLineCurve",
+    "ArcCurve",
+    "InvoluteCurve",
+    "SphericalInvoluteCurve",
+    "OctoidCurve",
+    "OctoidLineOfContactCurve",
+    "RationalBezier",
+    "RationalBezierChain",
+    "CycloidCurve",
+    "CycloidConicCurve",
+]
 
 
 class LineCurve(Curve):
@@ -45,6 +59,7 @@ class LineCurve(Curve):
         )
 
     def line_func(self, t):
+        """Evaluate the line at parameter(s) t."""
         if isinstance(t, np.ndarray):
             return (1 - t)[:, np.newaxis] * self.p0[np.newaxis, :] + t[
                 :, np.newaxis
@@ -53,6 +68,7 @@ class LineCurve(Curve):
             return self.p0 * (1 - t) + self.p1 * t
 
     def update_lengths(self):
+        """Update the cached length and length map."""
         self.length = np.linalg.norm(self.p1 - self.p0) * np.abs(self.t_1 - self.t_0)
         self.len_map = CurveLenMap(
             t=np.array([self.t_0, self.t_1]), s=np.array([0.0, 1.0])
@@ -73,7 +89,7 @@ class LineCurve(Curve):
         self.update_lengths()
 
     def transformed(self, transform: PointTransform) -> Curve:
-        """Transformed copy. Exact LineCurve for any affine transform."""
+        """Transform the curve, returning an exact LineCurve."""
         affine = AffineTransform.coerce(transform)
         if affine is None:
             return super().transformed(transform)
@@ -82,14 +98,17 @@ class LineCurve(Curve):
         return new_line
 
     def set_start_and_end_on(self, s0, s1):
+        """Trim or extend the curve according to curve parameter s0 and s1."""
         self.p0, self.p1 = self(s0), self(s1)
         self.update_lengths()
 
     def set_start_on(self, s0):
+        """Set the start point of the line based on the curve parameter s0."""
         self.p0 = self(s0)
         self.update_lengths()
 
     def set_end_on(self, s1):
+        """Set the end point of the line based on the curve parameter s1."""
         self.p1 = self(s1)
         self.update_lengths()
 
@@ -127,6 +146,7 @@ class ArcCurve(Curve):
         super().__init__(self.arcfunc, active=active, enable_vectorize=False)
 
     def gen_rotmat(self):
+        """Generate the rotation matrix from yaw, pitch, and roll."""
         return scp_Rotation.from_euler(
             "zyx", [self._yaw, self._pitch, self._roll]
         ).as_matrix()
@@ -140,9 +160,11 @@ class ArcCurve(Curve):
         return local @ self._rotmat.T
 
     def arcfunc(self, t):
+        """Compute the point on the arc corresponding to the parameter t."""
         return self._circle_vector(self._angle * np.asarray(t)) + self._center
 
     def update_lengths(self):
+        """Update the length and length mapping of the arc."""
         self.length = np.abs(self._radius * self._angle * (self.t_1 - self.t_0))
         self.len_map = CurveLenMap(
             t=np.array([self.t_0, self.t_1]), s=np.array([0.0, 1.0])
@@ -160,6 +182,7 @@ class ArcCurve(Curve):
 
     @property
     def radius(self):
+        """Get the radius of the arc."""
         return self._radius
 
     @radius.setter
@@ -170,58 +193,72 @@ class ArcCurve(Curve):
 
     @property
     def r(self):
+        """Alias for the radius of the arc."""
         return self._radius
 
     @property
     def angle(self):
+        """Get the angle of the arc."""
         return self._angle
 
     @property
     def center(self):
+        """Get the center of the arc."""
         return self._center
 
     @center.setter
     def center(self, value):
+        """Set the center of the arc."""
         self._center = value
 
     @property
     def p0(self):
+        """Get the start point of the arc."""
         return self(0)
 
     @property
     def p1(self):
+        """Get the end point of the arc."""
         return self(1)
 
     @property
     def curvature(self):
+        """Get the curvature of the arc."""
         return 1 / self._radius
 
     @property
     def revolutions(self):
+        """Get the number of full revolutions of the arc."""
         return self._angle // (PI * 2)
 
     @property
     def axis(self):
+        """Get the axis of the arc."""
         return self._rotmat @ OUT
 
     @property
     def roll(self):
+        """Get the roll angle of the arc."""
         return self._roll
 
     @property
     def pitch(self):
+        """Get the pitch angle of the arc."""
         return self._pitch
 
     @property
     def yaw(self):
+        """Get the yaw angle of the arc."""
         return self._yaw
 
     @property
     def rotmat(self):
+        """Get the rotation matrix of the arc."""
         return self._rotmat
 
     @rotmat.setter
     def rotmat(self, R):
+        """Set the rotation matrix of the arc and update the corresponding Euler angles."""  # noqa: E501
         yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
         self._rotmat = R
         self._yaw = yaw
@@ -229,21 +266,23 @@ class ArcCurve(Curve):
         self._roll = roll
 
     def gen_rotation_angles(self):
+        """Generate the Euler angles (yaw, pitch, roll) from rot-matrix of the arc."""
         return scp_Rotation.from_matrix(self._rotmat).as_euler("zyx")
 
     @classmethod
     def from_2_point_center(
         cls, p0=RIGHT, p1=UP, center=ORIGIN, revolutions=0, active=True
     ):
+        """Create an arc from two points and the center."""
         r = np.linalg.norm(p0 - center)
-        x = normalize_vector(p0 - center)
-        z = normalize_vector(np.cross(p0 - center, p1 - center))
+        x = fg.normalize_vector(p0 - center)
+        z = fg.normalize_vector(np.cross(p0 - center, p1 - center))
         y = np.cross(z, x)
         R = np.transpose(np.array([x, y, z]))
         yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
         return cls(
             radius=r,
-            angle=angle_between_vectors(p0 - center, p1 - center)
+            angle=fg.angle_between_vectors(p0 - center, p1 - center)
             + revolutions * PI * 2,
             center=center,
             yaw=yaw,
@@ -256,14 +295,15 @@ class ArcCurve(Curve):
     def from_2_point_curvature(
         cls, p0=RIGHT, p1=UP, curvature=1, axis=OUT, revolutions=0, active=True
     ):
+        """Create an arc from two points and the curvature."""
         r = 1 / curvature
         if any((p1 - p0) != 0):
-            dp = normalize_vector(p1 - p0)
+            dp = fg.normalize_vector(p1 - p0)
         else:
             # this is baaad but can't deal with it rn
             dp = UP
 
-        axis = normalize_vector(axis - np.dot(axis, dp) * dp)
+        axis = fg.normalize_vector(axis - np.dot(axis, dp) * dp)
 
         if abs(r) < np.linalg.norm(p1 - p0) / 2:
             r = np.linalg.norm(p1 - p0) / 2 * np.sign(r)
@@ -279,9 +319,10 @@ class ArcCurve(Curve):
     def from_point_center_angle(
         cls, p0=RIGHT, center=ORIGIN, angle=PI / 2, axis=OUT, active=True
     ):
+        """Create an arc from a point, the center, and the angle."""
         r = np.linalg.norm(p0 - center)
-        x = normalize_vector(p0 - center)
-        y = normalize_vector(np.cross(axis, x))
+        x = fg.normalize_vector(p0 - center)
+        y = fg.normalize_vector(np.cross(axis, x))
         z = np.cross(x, y)
         R = np.transpose(np.array([x, y, z]))
         yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
@@ -305,12 +346,13 @@ class ArcCurve(Curve):
         axis=OUT,
         active=True,
     ):
+        """Create an arc from the radius, center, and start/end angles."""
         z = axis
         x = np.cross(UP, z)
         if np.linalg.norm(x) == 0:
             x = OUT
         else:
-            x = normalize_vector(x)
+            x = fg.normalize_vector(x)
         y = np.cross(z, x)
         R = np.transpose(np.array([x, y, z]))
         # in theory this should not return any yaw value
@@ -326,7 +368,7 @@ class ArcCurve(Curve):
         )
 
     def transformed(self, transform: PointTransform) -> Curve:
-        """Transformed copy. Exact ArcCurve for similarity transforms.
+        """Transform a copy. Exact ArcCurve for similarity transforms.
 
         The new arc covers the visible part only: it starts at the current start
         point and sweeps the current (trimmed, possibly reversed) angle, with t
@@ -351,8 +393,7 @@ class ArcCurve(Curve):
 
 
 class InvoluteCurve(AnalyticCurve):
-    """Involute of a circle, or with v_offs, the trochoid of a point attached to the
-    rolling tangent line (undercut). Exact arc length and derivatives."""
+    """Involute of a circle, or Involute-trochoid."""
 
     def __init__(
         self,
@@ -378,47 +419,51 @@ class InvoluteCurve(AnalyticCurve):
         )
 
     def involute_func(self, t):
-        return involute_circle(
+        """Evaluate the involute curve at parameter t."""
+        return fg.involute_circle(
             t, r=self.r, angle=self.angle, v_offs=self.v_offs, z_offs=self.z_offs
         )
 
     def natural_derivative(self, t, n=1):
-        return involute_circle_derivative(
+        """Evaluate the n-th natural derivative of the involute curve at parameter t."""
+        return fg.involute_circle_derivative(
             t, r=self.r, angle=self.angle, v_offs=self.v_offs, n=n
         )
 
     def speed(self, t):
-        return involute_circle_speed(t, r=self.r, v_offs=self.v_offs)
+        """Evaluate the speed of the involute curve at parameter t."""
+        return fg.involute_circle_speed(t, r=self.r, v_offs=self.v_offs)
 
     def arc_length_at(self, t):
-        return involute_circle_arc_length(t, r=self.r, v_offs=self.v_offs)
+        """Evaluate the arc length of the involute curve at parameter t."""
+        return fg.involute_circle_arc_length(t, r=self.r, v_offs=self.v_offs)
 
     def natural_from_arc_length(self, f, guess=None):
-        return involute_circle_arc_length_inverse(
+        """Evaluate the natural parameter t from the arc length f."""
+        return fg.involute_circle_arc_length_inverse(
             f, r=self.r, v_offs=self.v_offs, guess=guess
         )
 
     @property
     def base_radius(self):
+        """Return the base radius of the involute curve."""
         return self.r
 
 
 class SphericalInvoluteCurve(AnalyticCurve):
-    """Spherical involute (bevel flank), or with v_offs, the spherical trochoid of a
-    point attached to the rolling great-circle plane (bevel undercut). Exact arc
-    length and derivatives."""
+    """Spherical involute (bevel flank), or spherical trochoid."""
 
     def __init__(
         self,
-        r=1,
-        t0=0,
-        t1=1,
-        angle=0,
-        c_sphere=1,
-        v_offs=ORIGIN,
-        z_offs=0,
-        active=True,
-        enable_vectorize=False,
+        r: float = 1,
+        t0: float = 0,
+        t1: float = 1,
+        angle: float = 0,
+        c_sphere: float = 1,
+        v_offs: np.ndarray = ORIGIN,
+        z_offs: float = 0,
+        active: bool = True,
+        enable_vectorize: bool = False,
     ):
         self.r = r
         self.angle = angle
@@ -443,9 +488,9 @@ class SphericalInvoluteCurve(AnalyticCurve):
         t1: float = 1.0,
         active=True,
     ) -> "SphericalInvoluteCurve":
-        """Tooth flank of the spherical involute crown gear: the reference rack of
-        spherical involute bevel gears.
+        """Make the tooth flank of the spherical involute crown gear.
 
+        The crown gear is the reference rack of spherical involute bevel gears.
         The sphere is centered at the origin, the crown gear's pitch circle is the
         equator (XY plane). The crown gear's base cone has half-angle
         pi/2 - pressure_angle (sin(base) = sin(pi/2) cos(alpha)), so its base circle
@@ -483,7 +528,8 @@ class SphericalInvoluteCurve(AnalyticCurve):
         )
 
     def involute_func(self, t):
-        return involute_sphere(
+        """Evaluate the spherical involute at natural parameter(s) t."""
+        return fg.involute_sphere(
             t,
             r=self.r,
             C=self.c_sphere,
@@ -493,21 +539,31 @@ class SphericalInvoluteCurve(AnalyticCurve):
         )
 
     def natural_derivative(self, t, n=1):
-        return involute_sphere_derivative(
+        """Return the exact n-th derivative in natural parameter t."""
+        return fg.involute_sphere_derivative(
             t, r=self.r, C=self.c_sphere, angle=self.angle, v_offs=self.v_offs, n=n
         )
 
     def speed(self, t):
-        return involute_sphere_speed(t, r=self.r, C=self.c_sphere, v_offs=self.v_offs)
+        """Return the exact speed |dp/dt| at natural parameter(s) t."""
+        return fg.involute_sphere_speed(
+            t, r=self.r, C=self.c_sphere, v_offs=self.v_offs
+        )
 
     def arc_length_at(self, t):
-        return involute_sphere_arc_length(
+        """Return the exact arc length antiderivative F(t)."""
+        return fg.involute_sphere_arc_length(
             t, r=self.r, C=self.c_sphere, v_offs=self.v_offs
         )
 
     def natural_from_arc_length(self, f, guess=None):
+        """Return the natural parameter t where arc_length_at(t) == f.
+
+        Closed-form inverse. With v_offs normal to the rolling plane there is none,
+        and it falls back to the Newton solver of AnalyticCurve.
+        """
         try:
-            return involute_sphere_arc_length_inverse(
+            return fg.involute_sphere_arc_length_inverse(
                 f, r=self.r, C=self.c_sphere, v_offs=self.v_offs
             )
         except ValueError:
@@ -516,26 +572,33 @@ class SphericalInvoluteCurve(AnalyticCurve):
 
     @property
     def center(self):
+        """Center of the sphere the curve lies on, on the Z axis."""
         return (
             np.sqrt(self.R**2 - self.r**2) * np.sign(self.c_sphere) + self.z_offs
         ) * OUT
 
     @property
     def center_sphere(self):
+        """Alias of center."""
         return self.center
 
     @property
     def R(self):
+        """Sphere radius, 1 / c_sphere."""
         return 1 / self.c_sphere
 
     @property
     def base_radius(self):
+        """Radius of the base circle, r."""
         return self.r
 
 
 class OctoidCurve(AnalyticCurve):
-    """Octoidal bevel flank. Analytic derivatives; the arc length has no closed form,
-    so the sampled length map is used."""
+    """Octoidal bevel flank.
+
+    Analytic derivatives. The arc length has no closed form, so the sampled length
+    map is used.
+    """
 
     def __init__(
         self,
@@ -565,7 +628,8 @@ class OctoidCurve(AnalyticCurve):
         )
 
     def octoid_func(self, t):
-        return octoid(
+        """Evaluate the octoid at rolling parameter(s) t."""
+        return fg.octoid(
             t,
             base_rad=self.r,
             sphere_rad=1 / self.c_sphere,
@@ -576,10 +640,12 @@ class OctoidCurve(AnalyticCurve):
         )
 
     def has_exact_length(self) -> bool:
+        """Return False: the octoid has no closed-form arc length."""
         return False
 
     def natural_derivative(self, t, n=1):
-        return octoid_derivative(
+        """Return the exact n-th derivative in rolling parameter t."""
+        return fg.octoid_derivative(
             t,
             base_rad=self.r,
             sphere_rad=1 / self.c_sphere,
@@ -590,28 +656,33 @@ class OctoidCurve(AnalyticCurve):
 
     @property
     def center(self):
+        """Center of the sphere the curve lies on, on the Z axis."""
         return (
             np.sqrt(self.R**2 - self.r**2) * np.sign(self.c_sphere) + self.z_offs
         ) * OUT
 
     @property
     def center_sphere(self):
+        """Alias of center."""
         return self.center
 
     @property
     def R(self):
+        """Sphere radius, 1 / c_sphere."""
         return 1 / self.c_sphere
 
     @property
     def base_radius(self):
+        """Radius of the base circle, r."""
         return self.r
 
 
 class OctoidLineOfContactCurve(AnalyticCurve):
-    """Line of contact (path of contact) of octoidal bevel gears: the figure-eight
-    path on the sphere. Analytic derivatives; the arc length is an elliptic integral
-    of the third kind (see octoid_line_of_contact_derivative()), so the sampled
-    length map is used.
+    """Line of contact (path of contact) of octoidal bevel gears.
+
+    The figure-eight path on the sphere. Analytic derivatives. The arc length is an
+    elliptic integral of the third kind (see octoid_line_of_contact_derivative()),
+    so the sampled length map is used.
 
     Parameters match OctoidCurve: r base radius, c_sphere = 1 / sphere radius,
     alpha pressure angle, angle rotation around Z, t0, t1 range of the rolling
@@ -635,7 +706,8 @@ class OctoidLineOfContactCurve(AnalyticCurve):
         super().__init__(self.contact_func, active, t0, t1, enable_vectorize=False)
 
     def contact_func(self, t):
-        return octoid_line_of_contact(
+        """Evaluate the line of contact at rolling parameter(s) t."""
+        return fg.octoid_line_of_contact(
             t,
             base_rad=self.r,
             sphere_rad=1 / self.c_sphere,
@@ -644,10 +716,12 @@ class OctoidLineOfContactCurve(AnalyticCurve):
         )
 
     def has_exact_length(self) -> bool:
+        """Return False: the arc length has no closed form."""
         return False
 
     def natural_derivative(self, t, n=1):
-        return octoid_line_of_contact_derivative(
+        """Return the exact n-th derivative in rolling parameter t."""
+        return fg.octoid_line_of_contact_derivative(
             t,
             base_rad=self.r,
             sphere_rad=1 / self.c_sphere,
@@ -658,16 +732,28 @@ class OctoidLineOfContactCurve(AnalyticCurve):
 
     @property
     def R(self):
+        """Sphere radius, 1 / c_sphere."""
         return 1 / self.c_sphere
 
     @property
     def center(self):
+        """Center of the sphere the curve lies on, on the Z axis."""
         return np.sqrt(self.R**2 - self.r**2) * OUT
 
 
 class RationalBezier(Curve):
-    """Class to represent a Rational Bezier (bezier with weights) curve as a Curve.
-    A single rational Bezier segment. Chains of segments are RationalBezierChain.
+    """A single rational Bézier segment (Bézier curve with weights).
+
+    Chains of segments are RationalBezierChain.
+
+    Parameters
+    ----------
+    points : np.ndarray
+        Control points, shape (n, 3). The degree is n - 1.
+    weights : np.ndarray
+        Weights of the control points, shape (n,).
+    active : bool
+        False marks a degenerate (e.g. zero-length) curve.
     """
 
     def __init__(self, points, weights, active=True):
@@ -676,7 +762,8 @@ class RationalBezier(Curve):
         super().__init__(self.function, active, t0=0, t1=1, enable_vectorize=False)
 
     def function(self, t):
-        return ratbezier(t, self.points, self.weights)
+        """Evaluate the rational Bézier at natural parameter(s) t in [0, 1]."""
+        return fg.ratbezier(t, self.points, self.weights)
 
     def reverse(self):
         """Reverse the curve in place by flipping the control points and weights.
@@ -693,15 +780,24 @@ class RationalBezier(Curve):
 
     @property
     def n_points(self):
+        """Number of control points, degree + 1."""
         return self.points.shape[0]
 
-    def apply_transform(self, transform):
+    def transform(self, transform):
+        """Transform the control points in place.
+
+        transform maps an (n, 3) array of points. The weights stay, which is exact
+        for affine transforms. The cached length and length map are not updated,
+        so they stay valid only for rigid motions.
+        """
         self.points = transform(self.points)
-        return self
 
     def transformed(self, transform: PointTransform) -> Curve:
-        """Transformed copy. Exact RationalBezier for any affine transform (control
-        points transform, weights stay). Similarities keep the length map as is."""
+        """Return a transformed copy.
+
+        Exact RationalBezier for any affine transform: the control points are
+        transformed, the weights stay. Similarities keep the length map as is.
+        """
         affine = AffineTransform.coerce(transform)
         if affine is None:
             return super().transformed(transform)
@@ -713,20 +809,34 @@ class RationalBezier(Curve):
 
 
 class RationalBezierChain(CurveChain):
-    """Class to represent a Rational Bezier curve chain as a CurveChain of Rational Bezier curves.
-    Equivalent to a B-spline with internal knots of full multiplicity, but stored as segments, and the degree can change from segment to segment.
+    """A CurveChain of RationalBezier segments.
+
+    Equivalent to a B-spline with internal knots of full multiplicity, but stored as
+    segments, and the degree can change from segment to segment. Neighbouring
+    segments share their end control point, which appears once in points and
+    weights.
     """
 
-    def __init__(self, *curves: "RationalBezier", active=True, **kwargs):
-        super().__init__(*curves, active=active)
+    def __init__(
+        self, *curves: "RationalBezier", active=True, periodic=False, **kwargs
+    ):
+        super().__init__(*curves, active=active, periodic=periodic)
         self.curves: list[RationalBezier]
 
     @property
     def n_points(self):
+        """Sum of the segments' control point counts (shared points counted twice).
+
+        This is larger than len(points) by the number of segments - 1.
+        """
         return sum([curve.n_points for curve in self.curves])
 
     @property
     def points(self):
+        """Control points of the chain, shared segment end points once, (N, 3).
+
+        Setting it needs an array of the same shape and writes into the segments.
+        """
         out_arr = np.concatenate([curve.points[:-1] for curve in self.curves])
         out_arr = np.append(out_arr, self.curves[-1].points[-1, np.newaxis], axis=0)
         return out_arr
@@ -742,19 +852,29 @@ class RationalBezierChain(CurveChain):
 
     @property
     def weights(self):
+        """Weights of the chain, matching points, shape (N,)."""
         out_arr = np.concatenate([curve.weights[:-1] for curve in self.curves])
         out_arr = np.append(out_arr, self.curves[-1].weights[-1, np.newaxis], axis=0)
         return out_arr
 
     @property
     def segment_breaks(self):
+        """Index into points where each segment starts, plus the last index.
+
+        Segment k uses points[segment_breaks[k] : segment_breaks[k + 1] + 1].
+        """
         out_arr = np.array([0])
         for curve in self.curves:
             out_arr = np.append(out_arr, curve.n_points - 1 + out_arr[-1])
         return out_arr
 
     def enforce_continuity(self):
-        for curve1, curve2 in zip(self.curves[:-1], self.curves[1:]):
+        """Make neighbouring segments share their joining point and weight, in place.
+
+        Each joint gets the average of the two segments' end values. A closed chain
+        also joins its last segment to the first.
+        """
+        for curve1, curve2 in zip(self.curves[:-1], self.curves[1:], strict=True):
             midpoints = (curve1.points[-1] + curve2.points[0]) / 2
             midweights = (curve1.weights[-1] + curve2.weights[0]) / 2
             curve1.points[-1] = midpoints
@@ -770,6 +890,12 @@ class RationalBezierChain(CurveChain):
             self.curves[0].weights[0] = midweights
 
     def update_inactive_continuity(self):
+        """Collapse each inactive segment onto its start point, in place.
+
+        All control points of an inactive (degenerate) segment are set to the
+        chain's point at that segment's start, so it stays a zero-length piece
+        connected to its neighbours.
+        """
         for k in range(len(self.curves)):
             if not self.curves[k].active:
                 p = self(self.get_s_for_index(k)[0])
@@ -778,8 +904,23 @@ class RationalBezierChain(CurveChain):
 
     @classmethod
     def from_points(cls, points, segment_breaks, weights=None, active=True):
+        """Make a chain from shared control points and segment breaks.
+
+        Parameters
+        ----------
+        points : np.ndarray
+            Control points of the whole chain, shape (N, 3), shared segment end
+            points once.
+        segment_breaks : array_like of int
+            Index into points where each segment starts, plus the last index (see
+            the segment_breaks property).
+        weights : np.ndarray, optional
+            Weights, shape (N,). Default: all 1 (non-rational).
+        active : bool
+            Passed to the chain and every segment.
+        """
         if weights is None:
-            weights = np.ones((points.shape[0]))
+            weights = np.ones(points.shape[0])
         curves = []
         for k in range(len(segment_breaks) - 1):
             curves.append(
@@ -791,13 +932,31 @@ class RationalBezierChain(CurveChain):
             )
         return cls(*curves, active=active)
 
-    def apply_transform(self, transform):
+    def transform(self, transform):
+        """Transform every segment in place.
+
+        See RationalBezier.apply_transform().
+        """
         for curve in self.curves:
-            curve.apply_transform(transform)
-        return self
+            curve.transform(transform)
+
+    def transformed(self, transform):
+        """Return a new chain with every segment transformed."""
+        copy = self.copy()
+        copy.transform(transform)
+        return copy
 
     @classmethod
     def from_curve_chain(cls, curve_chain: CurveChain):
+        """Make a chain from a CurveChain whose segments are all RationalBezier.
+
+        The segments are used as they are, not copied.
+
+        Raises
+        ------
+        ValueError
+            If a segment is not a RationalBezier.
+        """
         check = all(
             [isinstance(curve, RationalBezier) for curve in curve_chain.get_segments()]
         )
@@ -808,9 +967,12 @@ class RationalBezierChain(CurveChain):
 
 
 class CycloidCurve(AnalyticCurve):
-    """Epicycloid (rc > 0) or hypocycloid (rc < 0) of a circle rolling on a base
-    circle, or with v_offs, the trochoid of a point attached to the rolling circle.
-    Exact arc length and derivatives."""
+    """Epicycloid (rc > 0) or hypocycloid (rc < 0) of a circle rolling on a circle.
+
+    A circle of radius rc rolls on a base circle of radius rb. With v_offs, the curve
+    is the trochoid of a point attached to the rolling circle. Exact arc length and
+    derivatives.
+    """
 
     def __init__(
         self,
@@ -839,7 +1001,8 @@ class CycloidCurve(AnalyticCurve):
         )
 
     def cycloid_func(self, t):
-        return cycloid_circle(
+        """Evaluate the cycloid at rolling angle(s) t."""
+        return fg.cycloid_circle(
             t,
             rb=self.rb,
             rc=self.rc,
@@ -849,21 +1012,29 @@ class CycloidCurve(AnalyticCurve):
         )
 
     def natural_derivative(self, t, n=1):
-        return cycloid_circle_derivative(
+        """Return the exact n-th derivative in rolling angle t."""
+        return fg.cycloid_circle_derivative(
             t, rb=self.rb, rc=self.rc, angle=self.angle, v_offs=self.v_offs, n=n
         )
 
     def speed(self, t):
-        return cycloid_circle_speed(t, rb=self.rb, rc=self.rc, v_offs=self.v_offs)
+        """Return the exact speed |dp/dt| at rolling angle(s) t."""
+        return fg.cycloid_circle_speed(t, rb=self.rb, rc=self.rc, v_offs=self.v_offs)
 
     def arc_length_at(self, t):
-        return cycloid_circle_arc_length(t, rb=self.rb, rc=self.rc, v_offs=self.v_offs)
+        """Return the exact arc length antiderivative F(t)."""
+        return fg.cycloid_circle_arc_length(
+            t, rb=self.rb, rc=self.rc, v_offs=self.v_offs
+        )
 
 
 class CycloidConicCurve(AnalyticCurve):
-    """Conic (spherical) cycloid of a cone rolling on a base cone. Analytic
-    derivatives; exact arc length without v_offs, sampled length map with it (the
-    arc length of the trochoid is a general elliptic integral)."""
+    """Conic (spherical) cycloid of a cone rolling on a base cone.
+
+    Analytic derivatives. The arc length is exact without v_offs; with it the
+    sampled length map is used (the arc length of the trochoid is a general elliptic
+    integral).
+    """
 
     def __init__(
         self,
@@ -895,10 +1066,12 @@ class CycloidConicCurve(AnalyticCurve):
 
     @property
     def R(self):
+        """Sphere radius, 1 / C."""
         return 1 / self.C
 
     def cycloid_func(self, t):
-        return cycloid_cone(
+        """Evaluate the conic cycloid at rolling angle(s) t."""
+        return fg.cycloid_cone(
             t,
             rb=self.rb,
             rc=self.rc,
@@ -909,10 +1082,12 @@ class CycloidConicCurve(AnalyticCurve):
         )
 
     def has_exact_length(self) -> bool:
+        """Return True if v_offs has no x or y component (true cycloid)."""
         return not np.any(np.asarray(self.v_offs)[:2] != 0)
 
     def natural_derivative(self, t, n=1):
-        return cycloid_cone_derivative(
+        """Return the exact n-th derivative in rolling angle t."""
+        return fg.cycloid_cone_derivative(
             t,
             rb=self.rb,
             rc=self.rc,
@@ -923,9 +1098,11 @@ class CycloidConicCurve(AnalyticCurve):
         )
 
     def speed(self, t):
-        return cycloid_cone_speed(
+        """Return the exact speed |dp/dt| at rolling angle(s) t."""
+        return fg.cycloid_cone_speed(
             t, rb=self.rb, rc=self.rc, C=self.C, v_offs=self.v_offs
         )
 
     def arc_length_at(self, t):
-        return cycloid_cone_arc_length(t, rb=self.rb, rc=self.rc, C=self.C)
+        """Return the exact arc length antiderivative F(t), without v_offs."""
+        return fg.cycloid_cone_arc_length(t, rb=self.rb, rc=self.rc, C=self.C)

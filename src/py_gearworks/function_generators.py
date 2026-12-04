@@ -10,15 +10,76 @@
 # limitations under the License.
 
 import functools
-from typing import Callable
+from collections.abc import Callable
+from typing import Concatenate, ParamSpec, TypeVar
 
 import numpy as np
-from py_gearworks.defs import *
 from scipy.spatial.transform import Rotation as scp_Rotation
 from scipy.special import comb, ellipeinc
 
+from py_gearworks.defs import *
 
-def rotate_vector(v, angle):
+__all__ = [
+    "rotate_vector",
+    "normalize_vector",
+    "angle_between_vectors",
+    "angle_between_vector_and_plane",
+    "project_vector_to_plane",
+    "project_point_to_line",
+    "angle_of_vector_in_xy",
+    "involute_circle",
+    "involute_sphere",
+    "cycloid_circle",
+    "rotate_xy",
+    "involute_circle_derivative",
+    "involute_circle_speed",
+    "involute_circle_arc_length",
+    "involute_circle_arc_length_inverse",
+    "cycloid_circle_derivative",
+    "cycloid_circle_speed",
+    "cycloid_circle_arc_length",
+    "cycloid_line",
+    "cycloid_cone",
+    "involute_sphere_derivative",
+    "involute_sphere_speed",
+    "involute_sphere_arc_length",
+    "involute_sphere_arc_length_inverse",
+    "cycloid_cone_derivative",
+    "cycloid_cone_speed",
+    "cycloid_cone_arc_length",
+    "octoid_derivative",
+    "vectorize",
+    "arc_from_2_point",
+    "arc_from_2_point_center",
+    "bezier",
+    "bezier_coeff",
+    "bezierdc",
+    "lerp",
+    "interpolate",
+    "ratbezier",
+    "bezier_diff_t",
+    "ratbezier_diff_t",
+    "bezier_diff_p",
+    "ratbezier_diff_points",
+    "ratbezier_diff_weights",
+    "ratbezier_surface",
+    "ratbezier_surface_2",
+    "calc_ratbezier_arc",
+    "calc_quadratic_bezier_interp",
+    "xyz_to_spherical",
+    "spherical_to_xyz",
+    "xyz_to_cylindrical",
+    "cylindrical_to_xyz",
+    "octoid",
+    "octoid_line_of_contact",
+    "octoid_line_of_contact_derivative",
+]
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def rotate_vector(v: np.ndarray, angle: float) -> np.ndarray:
     """
     Rotate a vector v by a given angle around the Z-axis.
     """
@@ -26,21 +87,21 @@ def rotate_vector(v, angle):
     return rot1.apply(v)
 
 
-def normalize_vector(v):
+def normalize_vector(v: np.ndarray) -> np.ndarray:
     """
     Normalize a vector v.
     """
     return v / np.linalg.norm(v)
 
 
-def angle_between_vectors(v1, v2):
+def angle_between_vectors(v1: np.ndarray, v2: np.ndarray) -> float:
     """
     Calculate the angle between two vectors v1 and v2.
     """
     return np.arctan2(np.linalg.norm(np.cross(v1, v2)), np.dot(v1, v2))
 
 
-def angle_between_vector_and_plane(v, plane_normal):
+def angle_between_vector_and_plane(v: np.ndarray, plane_normal: np.ndarray) -> float:
     """
     Calculate the angle between a vector v and a plane defined by its normal vector plane_normal.
     """
@@ -51,14 +112,16 @@ def angle_between_vector_and_plane(v, plane_normal):
         return angle_between_vectors(v_plane, v)
 
 
-def project_vector_to_plane(v, plane_normal):
+def project_vector_to_plane(v: np.ndarray, plane_normal: np.ndarray) -> np.ndarray:
     """
     Project a vector v onto a plane defined by its normal vector plane_normal.
     """
     return v - np.dot(v, plane_normal) * plane_normal
 
 
-def project_point_to_line(p, line_point, line_dir):
+def project_point_to_line(
+    p: np.ndarray, line_point: np.ndarray, line_dir: np.ndarray
+) -> np.ndarray:
     """
     Project a point p onto a line defined by a point line_point and direction line_dir.
     """
@@ -68,99 +131,15 @@ def project_point_to_line(p, line_point, line_dir):
     return line_point + d * line_dir_norm
 
 
-def angle_of_vector_in_xy(v):
+def angle_of_vector_in_xy(v: np.ndarray) -> float:
     """
     Calculate the angle of a vector v in the XY plane.
     """
     return np.arctan2(v[1], v[0])
 
 
-def involute_func(t, r, a=0, rad_offs=0, tan_offs=0, z_offs=0, csph=0):
-    """
-    Returns the x-y-z values of the involute function.
-    t: input angle
-    r: base circle radius
-    a: offset angle, angle of the starting point of the involute on the base circle
-    rad_offs, tan_offs: radial and tangential offset values to generate the trochoid of the undercut curve.
-    csph: curvature of spherical involute for bevel gears. Zero curvature means straight (spur) gear.
-    """
-
-    def involute_val(val):
-
-        rot_mat_z = np.asarray(
-            [
-                [np.cos(val + a), -np.sin(val + a), 0],
-                [np.sin(val + a), np.cos(val + a), 0],
-                [0, 0, 1],
-            ]
-        )
-        rot_z = scp_Rotation.from_euler("z", angles=val + a)
-        rot_mat_z = rot_z.as_matrix()
-
-        # offset vector
-        ov = np.asarray([[rad_offs], [tan_offs], [z_offs]])
-
-        if csph == 0:
-
-            z = 0
-            beta = 0
-
-            d = r * val * DOWN
-            # rotation likes row vectors, I like column vectors, hence transpose()
-            return rot_z.apply((r * RIGHT + d + ov).transpose()).transpose()
-        else:
-
-            R = 1 / csph
-            gamma = r * val / R
-
-            v1 = ov + R * RIGHT
-
-            l = R * np.sin(gamma)
-            z = R * (1 - np.cos(gamma))
-            beta = np.arcsin(r / R)
-            # d = l * np.array([[0], [-1], [0]]) + np.array([[0], [0], [z]])
-            d = l * DOWN + z * OUT
-
-            # z_center = np.array([[0],[0],[np.cos(beta)*R]])
-            z_center = np.cos(beta) * R * OUT
-
-            # rot_mat_y0 = np.array([[np.cos(PI/2-beta), 0, np.sin(PI/2-beta)],
-            #                          [0, 1, 0],
-            #                          [-np.sin(PI/2-beta), 0, np.cos(PI/2-beta)]])
-
-            rot_mat_y0 = scp_Rotation.from_euler("y", beta - PI / 2).as_matrix()
-
-            # rot_mat_z0 = np.array([[np.cos(gamma), np.sin(gamma), 0],
-            #                          [-np.sin(gamma), np.cos(gamma), 0],
-            #                          [0, 0, 1]])
-
-            rot_mat_z0 = scp_Rotation.from_euler("z", -gamma).as_matrix()
-            v2 = rot_mat_y0 @ rot_mat_z0 @ v1 + z_center
-
-            # rot_mat_x = np.array([[1,0,0],
-            #                         [0, np.cos(gamma), np.sin(gamma)],
-            #                         [0, -np.sin(gamma), np.cos(gamma)]])
-            # rot_mat_y = np.array([[np.cos(beta), 0, -np.sin(beta)],
-            #                         [0, 1, 0],
-            #                         [np.sin(beta), 0, np.cos(beta)]])
-
-            # ov = rot_mat_y @ rot_mat_x @ ov
-            # d = rot_mat_y @ d
-
-            return np.reshape(rot_mat_z @ (v2), (1, 3))[0]
-
-    if hasattr(t, "__iter__"):
-        ret = np.empty((0, 3, 1))
-        for u in t:
-            point = involute_val(u)
-            ret = np.concatenate([ret, point[np.newaxis, :, :]], 0)
-        return ret
-    else:
-        return involute_val(t)
-
-
 def involute_circle(
-    t,
+    t: float | np.ndarray,
     r: float = 1,
     angle: float = 0,
     v_offs: np.ndarray = ORIGIN,
@@ -195,7 +174,14 @@ def involute_circle(
     return rotate_xy(a + t[..., np.newaxis] * (r * DOWN), t + angle) + z_offs * OUT
 
 
-def involute_sphere(t, r=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+def involute_sphere(
+    t: float | np.ndarray,
+    r: float = 1,
+    C: float = 0.5,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    z_offs: float = 0,
+) -> np.ndarray:
     """Point(s) of the spherical involute, vectorized.
 
     The base circle is in the XY plane, the sphere center is in +Z for positive C.
@@ -233,7 +219,14 @@ def involute_sphere(t, r=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarr
     return rotate_xy(rotate_xy(v1, -k * t) @ G.T, t + angle) + z_center * OUT
 
 
-def cycloid_circle(t, rb=1, rc=1, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+def cycloid_circle(
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    z_offs: float = 0,
+) -> np.ndarray:
     """Point(s) of the cycloid of a circle rc rolling on a circle rb, vectorized.
 
     rc > 0 rolls outside (epicycloid), rc < 0 inside (hypocycloid).
@@ -271,7 +264,7 @@ def cycloid_circle(t, rb=1, rc=1, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarra
 # length between t0 and t1 is F(t1) - F(t0). F is increasing in t.
 
 
-def rotate_xy(v: np.ndarray, angle) -> np.ndarray:
+def rotate_xy(v: np.ndarray, angle: float | np.ndarray) -> np.ndarray:
     """Rotate vector(s) v around the Z axis by angle(s), vectorized.
 
     Parameters
@@ -296,7 +289,7 @@ def rotate_xy(v: np.ndarray, angle) -> np.ndarray:
     return np.concatenate([x_new, y_new, np.broadcast_to(z, x_new.shape)], axis=-1)
 
 
-def _cache_on_values(func):
+def _cache_on_values(func: Callable[..., _R]) -> Callable[..., _R]:
     """Cache a small helper whose arguments are floats and short arrays.
 
     The curve formulas call their coefficient helpers (fixed frames, speed
@@ -306,7 +299,7 @@ def _cache_on_values(func):
     """
 
     @functools.lru_cache(maxsize=256)
-    def cached(*key):
+    def cached(*key: float | tuple[float, ...]) -> _R:
         out = func(*(np.array(k) if isinstance(k, tuple) else k for k in key))
         for item in out if isinstance(out, tuple) else (out,):
             if isinstance(item, np.ndarray):
@@ -314,7 +307,7 @@ def _cache_on_values(func):
         return out
 
     @functools.wraps(func)
-    def wrapper(*args):
+    def wrapper(*args: float | np.ndarray) -> _R:
         key = tuple(
             (
                 tuple(np.asarray(a, dtype=float).ravel().tolist())
@@ -334,7 +327,11 @@ def _perp_xy(v: np.ndarray) -> np.ndarray:
 
 
 def involute_circle_derivative(
-    t, r: float = 1, angle: float = 0, v_offs: np.ndarray = ORIGIN, n: int = 1
+    t: float | np.ndarray,
+    r: float = 1,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    n: int = 1,
 ) -> np.ndarray:
     """n-th derivative of involute_circle() with respect to t.
 
@@ -368,7 +365,9 @@ def involute_circle_derivative(
     return rotate_xy(a + t[..., np.newaxis] * b, t + angle)
 
 
-def involute_circle_speed(t, r: float = 1, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+def involute_circle_speed(
+    t: float | np.ndarray, r: float = 1, v_offs: np.ndarray = ORIGIN
+) -> float | np.ndarray:
     """|d/dt involute_circle()| = sqrt((r t - v_offs[1])^2 + v_offs[0]^2).
 
     This is the distance of the point from the pitch point (the instantaneous
@@ -378,8 +377,8 @@ def involute_circle_speed(t, r: float = 1, v_offs: np.ndarray = ORIGIN) -> np.nd
 
 
 def involute_circle_arc_length(
-    t, r: float = 1, v_offs: np.ndarray = ORIGIN
-) -> np.ndarray:
+    t: float | np.ndarray, r: float = 1, v_offs: np.ndarray = ORIGIN
+) -> float | np.ndarray:
     """Arc length antiderivative F(t) of involute_circle().
 
     The speed is |p'(t)| = sqrt(u^2 + h^2) with u = r t - v_offs[1] and
@@ -407,12 +406,12 @@ def involute_circle_arc_length(
 
 
 def involute_circle_arc_length_inverse(
-    f,
+    f: float | np.ndarray,
     r: float = 1,
     v_offs: np.ndarray = ORIGIN,
-    guess=None,
+    guess: float | np.ndarray | None = None,
     rtol: float = 1e-11,
-) -> np.ndarray:
+) -> float | np.ndarray:
     """Inverse of involute_circle_arc_length(): the roll angle t where F(t) = f.
 
     For h = v_offs[0] = 0 the inverse is closed form. Otherwise it is solved by
@@ -458,7 +457,7 @@ def involute_circle_arc_length_inverse(
 
 
 def cycloid_circle_derivative(
-    t,
+    t: float | np.ndarray,
     rb: float = 1,
     rc: float = 1,
     angle: float = 0,
@@ -496,7 +495,9 @@ def cycloid_circle_derivative(
 
 
 @_cache_on_values
-def _cycloid_speed_coeffs(rb: float, rc: float, v_offs: np.ndarray):
+def _cycloid_speed_coeffs(
+    rb: float, rc: float, v_offs: np.ndarray
+) -> tuple[float, float, float, float]:
     """Coefficients of the cycloid speed |p'(t)| = sqrt(A + B cos(k t + phi)).
 
     Returns (A, B, k, phi) with B >= 0. See cycloid_circle_arc_length().
@@ -514,8 +515,11 @@ def _cycloid_speed_coeffs(rb: float, rc: float, v_offs: np.ndarray):
 
 
 def cycloid_circle_speed(
-    t, rb: float = 1, rc: float = 1, v_offs: np.ndarray = ORIGIN
-) -> np.ndarray:
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """|d/dt cycloid_circle()|, see cycloid_circle_arc_length()."""
     a_coeff, b_coeff, k, phi = _cycloid_speed_coeffs(rb, rc, v_offs)
     t = np.asarray(t, dtype=float)
@@ -523,8 +527,11 @@ def cycloid_circle_speed(
 
 
 def cycloid_circle_arc_length(
-    t, rb: float = 1, rc: float = 1, v_offs: np.ndarray = ORIGIN
-) -> np.ndarray:
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """Arc length antiderivative F(t) of cycloid_circle().
 
     With c = rb + rc, d = rc LEFT + v_offs, w = 1 + rb / rc (as in
@@ -554,11 +561,25 @@ def cycloid_circle_arc_length(
     return 2 * np.sqrt(a_coeff + b_coeff) * ellipeinc((k * t + phi) / 2, m) / k
 
 
-def cycloid_line(t, rc=1, angle=0, v_offs=ORIGIN, z_offs=0):
+def cycloid_line(
+    t: float | np.ndarray,
+    rc: float = 1,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    z_offs: float = 0,
+):
     pass
 
 
-def cycloid_cone(t, rb=1, rc=1, C=0.5, angle=0, v_offs=ORIGIN, z_offs=0) -> np.ndarray:
+def cycloid_cone(
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    C: float = 0.5,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    z_offs: float = 0,
+) -> np.ndarray:
     """Point(s) of the conic (spherical) cycloid, vectorized.
 
     A cone with base radius rc rolls on a cone with base radius rb, both with apex at
@@ -610,7 +631,9 @@ def _rotation_y(angle: float) -> np.ndarray:
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
 
 
-def _rotate_z_derivative(v: np.ndarray, angle, j: int) -> np.ndarray:
+def _rotate_z_derivative(
+    v: np.ndarray, angle: float | np.ndarray, j: int
+) -> np.ndarray:
     """j-th derivative of Rz(theta) v at theta = angle: Rz(angle + j pi/2) v, with the
     z component dropped for j >= 1."""
     if j > 0:
@@ -619,7 +642,13 @@ def _rotate_z_derivative(v: np.ndarray, angle, j: int) -> np.ndarray:
 
 
 def _rolling_point_derivative(
-    t, angle: float, c0: np.ndarray, G: np.ndarray, q: float, w: np.ndarray, n: int
+    t: float | np.ndarray,
+    angle: float,
+    c0: np.ndarray,
+    G: np.ndarray,
+    q: float,
+    w: np.ndarray,
+    n: int,
 ) -> np.ndarray:
     """n-th derivative (n >= 1) of p(t) = Rz(t + angle) (c0 + G Rz(q t) w).
 
@@ -641,7 +670,9 @@ def _rolling_point_derivative(
 
 
 @_cache_on_values
-def _involute_sphere_frame(r: float, C: float, v_offs: np.ndarray):
+def _involute_sphere_frame(
+    r: float, C: float, v_offs: np.ndarray
+) -> tuple[np.ndarray, float, np.ndarray, float]:
     """Rolling-body data of involute_sphere(): (G, k, v1, cos_beta).
 
     p(t) = Rz(t + angle) G Rz(-k t) v1 + z_center, k = sin(beta) = r / R.
@@ -655,7 +686,12 @@ def _involute_sphere_frame(r: float, C: float, v_offs: np.ndarray):
 
 
 def involute_sphere_derivative(
-    t, r=1, C=0.5, angle=0, v_offs: np.ndarray = ORIGIN, n: int = 1
+    t: float | np.ndarray,
+    r: float = 1,
+    C: float = 0.5,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    n: int = 1,
 ) -> np.ndarray:
     """n-th derivative of involute_sphere() with respect to t.
 
@@ -680,7 +716,9 @@ def involute_sphere_derivative(
 
 
 @_cache_on_values
-def _involute_sphere_speed_coeffs(r: float, C: float, v_offs: np.ndarray):
+def _involute_sphere_speed_coeffs(
+    r: float, C: float, v_offs: np.ndarray
+) -> tuple[float, float, float, float, float, bool]:
     """(k, cos_beta, |v1|, rho, psi, plain) of the speed
     |p'(t)| = cos(beta) sqrt(|v1|^2 - rho^2 cos^2(k t - psi)).
 
@@ -696,7 +734,12 @@ def _involute_sphere_speed_coeffs(r: float, C: float, v_offs: np.ndarray):
     return k, cos_beta, np.linalg.norm(v1), rho, psi, v1[2] == 0
 
 
-def involute_sphere_speed(t, r=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+def involute_sphere_speed(
+    t: float | np.ndarray,
+    r: float = 1,
+    C: float = 0.5,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """|d/dt involute_sphere()|, see involute_sphere_arc_length()."""
     if C == 0:
         return involute_circle_speed(t, r, v_offs)
@@ -708,8 +751,11 @@ def involute_sphere_speed(t, r=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.ndar
 
 
 def involute_sphere_arc_length(
-    t, r=1, C=0.5, v_offs: np.ndarray = ORIGIN
-) -> np.ndarray:
+    t: float | np.ndarray,
+    r: float = 1,
+    C: float = 0.5,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """Arc length antiderivative F(t) of involute_sphere().
 
     The speed is cos(beta) sqrt(|v1|^2 - rho^2 cos^2(k t - psi)), with k = sin(beta)
@@ -739,8 +785,11 @@ def involute_sphere_arc_length(
 
 
 def involute_sphere_arc_length_inverse(
-    f, r=1, C=0.5, v_offs: np.ndarray = ORIGIN
-) -> np.ndarray:
+    f: float | np.ndarray,
+    r: float = 1,
+    C: float = 0.5,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """Closed-form inverse of involute_sphere_arc_length() for m = 1.
 
     m = 1 holds when the rolling body's point lies in the plane swept by the contact
@@ -766,7 +815,9 @@ def involute_sphere_arc_length_inverse(
 
 
 @_cache_on_values
-def _cycloid_cone_frame(rb: float, rc: float, C: float, v_offs: np.ndarray):
+def _cycloid_cone_frame(
+    rb: float, rc: float, C: float, v_offs: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray, float, float, float]:
     """Rolling-body data of cycloid_cone(): (c0, G, q, w, R, gamma1, gamma2).
 
     p(t) = Rz(t + angle) (c0 + G Rz(q t) w) + z_offs OUT.
@@ -782,7 +833,13 @@ def _cycloid_cone_frame(rb: float, rc: float, C: float, v_offs: np.ndarray):
 
 
 def cycloid_cone_derivative(
-    t, rb=1, rc=1, C=0.5, angle=0, v_offs: np.ndarray = ORIGIN, n: int = 1
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    C: float = 0.5,
+    angle: float = 0,
+    v_offs: np.ndarray = ORIGIN,
+    n: int = 1,
 ) -> np.ndarray:
     """n-th derivative of cycloid_cone() with respect to t.
 
@@ -807,7 +864,9 @@ def cycloid_cone_derivative(
 
 
 @_cache_on_values
-def _cycloid_cone_plain_coeffs(rb: float, rc: float, C: float):
+def _cycloid_cone_plain_coeffs(
+    rb: float, rc: float, C: float
+) -> tuple[float, float, float]:
     """(scale, q, k) of the plain conic cycloid speed
     |p'(t)| = scale |sin(y)| sqrt(1 - k^2 sin^2(y)),  y = q t / 2.
 
@@ -822,7 +881,13 @@ def _cycloid_cone_plain_coeffs(rb: float, rc: float, C: float):
     return 2 * omega * R * k, q, k
 
 
-def cycloid_cone_speed(t, rb=1, rc=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.ndarray:
+def cycloid_cone_speed(
+    t: float | np.ndarray,
+    rb: float = 1,
+    rc: float = 1,
+    C: float = 0.5,
+    v_offs: np.ndarray = ORIGIN,
+) -> float | np.ndarray:
     """|d/dt cycloid_cone()|. Closed form without offset, see
     _cycloid_cone_plain_coeffs(); the norm of the derivative otherwise."""
     if C == 0:
@@ -836,7 +901,9 @@ def cycloid_cone_speed(t, rb=1, rc=1, C=0.5, v_offs: np.ndarray = ORIGIN) -> np.
     return scale * np.abs(sin_y) * np.sqrt(1 - k**2 * sin_y**2)
 
 
-def cycloid_cone_arc_length(t, rb=1, rc=1, C=0.5) -> np.ndarray:
+def cycloid_cone_arc_length(
+    t: float | np.ndarray, rb: float = 1, rc: float = 1, C: float = 0.5
+) -> float | np.ndarray:
     """Arc length antiderivative F(t) of the plain conic cycloid (no v_offs).
 
     With y = q t / 2 (see _cycloid_cone_plain_coeffs()), the substitution
@@ -864,7 +931,7 @@ def cycloid_cone_arc_length(t, rb=1, rc=1, C=0.5) -> np.ndarray:
     scale, q, k = _cycloid_cone_plain_coeffs(rb, rc, C)
     k_c = np.sqrt(1 - k**2)
 
-    def antideriv(u):
+    def antideriv(u: float | np.ndarray) -> float | np.ndarray:
         if k == 0:
             return u
         return (
@@ -877,7 +944,9 @@ def cycloid_cone_arc_length(t, rb=1, rc=1, C=0.5) -> np.ndarray:
     return 2 * scale / q * (2 * j * q1 + q1 - antideriv(np.cos(y - j * PI)))
 
 
-def _octoid_profile_q(w, alpha, beta, r, n: int):
+def _octoid_profile_q(
+    w: float | np.ndarray, alpha: float, beta: float, r: float, n: int
+) -> np.ndarray:
     """n-th derivative (n = 0, 1, 2) in w of the octoid's in-frame vector q(w).
 
     With u the rolling parameter and w = u sin(beta), Figliolini's formula (see
@@ -900,7 +969,9 @@ def _octoid_profile_q(w, alpha, beta, r, n: int):
     B = [ca**2 * s2w / 2, ca**2 * c2w, -2 * ca**2 * s2w]
     V2 = [-cb * D[0] + L * sw, -cb * D[1] + L * cw, -cb * D[2] - L * sw]
 
-    def product(f, g):
+    def product(
+        f: list[float | np.ndarray], g: list[float | np.ndarray]
+    ) -> float | np.ndarray:
         # Leibniz rule up to n = 2
         return [
             f[0] * g[0],
@@ -912,7 +983,12 @@ def _octoid_profile_q(w, alpha, beta, r, n: int):
 
 
 def octoid_derivative(
-    t, base_rad=0.5, sphere_rad=1.0, alpha=20 * PI / 180, angle=0.0, n: int = 1
+    t: float | np.ndarray,
+    base_rad: float = 0.5,
+    sphere_rad: float = 1.0,
+    alpha: float = 20 * PI / 180,
+    angle: float = 0.0,
+    n: int = 1,
 ) -> np.ndarray:
     """n-th derivative (n = 1 or 2) of octoid() with respect to t.
 
@@ -951,7 +1027,9 @@ def octoid_derivative(
     return result @ outer.T
 
 
-def vectorize(func: Callable) -> Callable:
+def vectorize(
+    func: Callable[Concatenate[float, _P], _R],
+) -> Callable[Concatenate[float | np.ndarray | list, _P], _R | np.ndarray]:
     """Make a function of one scalar parameter numpy-like in that parameter.
 
     Usable as a decorator or a wrapper. The first argument may be a scalar, a 0-d
@@ -973,7 +1051,9 @@ def vectorize(func: Callable) -> Callable:
     """
 
     @functools.wraps(func)
-    def vector_handler(t, *args, **kwargs):
+    def vector_handler(
+        t: float | np.ndarray | list, *args: _P.args, **kwargs: _P.kwargs
+    ) -> _R | np.ndarray:
         if np.ndim(t) == 0:
             return func(t[()] if isinstance(t, np.ndarray) else t, *args, **kwargs)
         t_arr = np.asarray(t)
@@ -991,11 +1071,17 @@ def vectorize(func: Callable) -> Callable:
     return vector_handler
 
 
-def arc_from_2_point(t, p0=RIGHT, p1=UP, curvature=1.0, axis=OUT, revolutions=0.0):
+def arc_from_2_point(
+    t: float,
+    p0: np.ndarray = RIGHT,
+    p1: np.ndarray = UP,
+    curvature: float = 1.0,
+    axis: np.ndarray = OUT,
+    revolutions: float = 0.0,
+) -> np.ndarray:
     if curvature == 0:
         return p0 + t * (p1 - p0)
     else:
-
         # axis = normalize_vector( np.cross((p0-center),(p1-center)))
         if any((p1 - p0) != 0):
             dp = normalize_vector(p1 - p0)
@@ -1021,7 +1107,13 @@ def arc_from_2_point(t, p0=RIGHT, p1=UP, curvature=1.0, axis=OUT, revolutions=0.
         return center + rot1.apply((p0 - center)).reshape(VSHAPE)
 
 
-def arc_from_2_point_center(t, p0=RIGHT, p1=UP, center=ORIGIN, revolutions=0.0):
+def arc_from_2_point_center(
+    t: float,
+    p0: np.ndarray = RIGHT,
+    p1: np.ndarray = UP,
+    center: np.ndarray = ORIGIN,
+    revolutions: float = 0.0,
+) -> np.ndarray:
 
     axis = normalize_vector(np.cross(p0 - center, p1 - center))
 
@@ -1036,7 +1128,7 @@ def arc_from_2_point_center(t, p0=RIGHT, p1=UP, center=ORIGIN, revolutions=0.0):
     return center + rot1.apply((p0 - center)).reshape(VSHAPE)
 
 
-def bezier(t, points):
+def bezier(t: float | np.ndarray, points: np.ndarray) -> float | np.ndarray:
     # n is the number of points, degree of polynomial is n-1
     n = np.shape(points)[0]
     d = n - 1
@@ -1046,14 +1138,14 @@ def bezier(t, points):
     return output
 
 
-def bezier_coeff(t, n: int):
+def bezier_coeff(t: float | np.ndarray, n: int) -> np.ndarray:
     return np.stack(
         [comb((n - 1), k) * (t**k) * ((1 - t) ** ((n - 1) - k)) for k in range(n)],
         axis=-1,
     )
 
 
-def bezierdc(t, points: np.ndarray) -> np.ndarray:
+def bezierdc(t: float | np.ndarray, points: np.ndarray) -> np.ndarray:
     """
     Bezier curve evaluation using decasteljau algorithm. Works faster for arrays of t than iterating naive Bezier algorithm with bernstein polynomials.
     t: float or np 1darray
@@ -1087,17 +1179,25 @@ def bezierdc(t, points: np.ndarray) -> np.ndarray:
         return points2.squeeze(1)
 
 
-def lerp(t, a, b):
+def lerp(t: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     t_shape = t.shape + (1,) * a.ndim  # Add as many singleton dimensions as needed
     t_expanded = t.reshape(t_shape)
     return (1 - t_expanded) * a + (t_expanded) * b
 
 
-def interpolate(x, x0, x1, y0, y1):
+def interpolate(
+    x: float | np.ndarray,
+    x0: float | np.ndarray,
+    x1: float | np.ndarray,
+    y0: float | np.ndarray,
+    y1: float | np.ndarray,
+) -> float | np.ndarray:
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
-def ratbezier(t, points, weights):
+def ratbezier(
+    t: float | np.ndarray, points: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
     """Non-uniform rational bezier curve evaluation at parameter t."""
     n = points.shape[0]
     point2 = points * weights.reshape(n, 1)
@@ -1111,7 +1211,7 @@ def ratbezier(t, points, weights):
         return bezierdc(t, point2) / bezierdc(t, weights)
 
 
-def bezier_diff_t(t, points, n=1):
+def bezier_diff_t(t: float | np.ndarray, points: np.ndarray, n: int = 1) -> np.ndarray:
     d = points.shape[0]
     diffpoints = points
     if n > d:
@@ -1123,7 +1223,9 @@ def bezier_diff_t(t, points, n=1):
     return diffpoints_bez
 
 
-def ratbezier_diff_t(t, points, weights):
+def ratbezier_diff_t(
+    t: float | np.ndarray, points: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
     """Derivative of a rational bezier segment by t"""
     n = points.shape[0]
     wpoints = points * weights.reshape(n, 1)
@@ -1156,7 +1258,7 @@ def ratbezier_diff_t(t, points, weights):
     return out_points
 
 
-def bezier_diff_p(t, n):
+def bezier_diff_p(t: float | np.ndarray, n: int) -> np.ndarray:
     """The coefficients of points for a bezier same as differentiation by points"""
     if not isinstance(t, np.ndarray):
         t = np.array([t])
@@ -1176,7 +1278,9 @@ def bezier_diff_p(t, n):
         return out_points
 
 
-def ratbezier_diff_points(t, n, weights):
+def ratbezier_diff_points(
+    t: float | np.ndarray, n: int, weights: np.ndarray
+) -> np.ndarray:
     """the derivative of a rational bezier segment by points"""
     if not isinstance(t, np.ndarray):
         t = np.array([t])
@@ -1195,7 +1299,9 @@ def ratbezier_diff_points(t, n, weights):
         return outval
 
 
-def ratbezier_diff_weights(t, points, weights):
+def ratbezier_diff_weights(
+    t: float | np.ndarray, points: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
     """Derivative of a rational bezier segment by weights"""
     if not isinstance(t, np.ndarray):
         t = np.array([t])
@@ -1225,7 +1331,9 @@ def ratbezier_diff_weights(t, points, weights):
         return out
 
 
-def ratbezier_surface(u, v, points, weights):
+def ratbezier_surface(
+    u: float, v: float, points: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
     # u is for first coord (dimension), v is for second dimension
     n_0 = points.shape[0]
     n_1 = points.shape[1]
@@ -1243,7 +1351,9 @@ def ratbezier_surface(u, v, points, weights):
     return p_out
 
 
-def ratbezier_surface_2(u, v, points, weights):
+def ratbezier_surface_2(
+    u: float, v: float, points: np.ndarray, weights: np.ndarray
+) -> np.ndarray:
     n, m = points.shape[:2]
     cn = bezier_coeff(u, n)
     cm = bezier_coeff(v, m)
@@ -1257,7 +1367,9 @@ def ratbezier_surface_2(u, v, points, weights):
     return np.sum(parts, axis=0) / np.sum(weights_bezier)
 
 
-def calc_ratbezier_arc(p0, p2, center):
+def calc_ratbezier_arc(
+    p0: np.ndarray, p2: np.ndarray, center: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     """Returns points and weights of a quadratic non-uniform bezier segment representing
     an arc of a circle defined by the points p0, p2, and the center."""
     pmid = (p0 + p2) / 2
@@ -1275,13 +1387,15 @@ def calc_ratbezier_arc(p0, p2, center):
     return bz_points, bz_weights
 
 
-def calc_quadratic_bezier_interp(p0, p1, p2):
+def calc_quadratic_bezier_interp(
+    p0: np.ndarray, p1: np.ndarray, p2: np.ndarray
+) -> np.ndarray:
     """Returns the control points of a quadratic bezier curve that interpolates the
     points p0, p1, p2 at t=0, t=0.5, t=1 respectively."""
     return np.array([p0, (4 * p1 - p0 - p2), p2])
 
 
-def xyz_to_spherical(v, center=ORIGIN):
+def xyz_to_spherical(v: np.ndarray, center: np.ndarray = ORIGIN) -> np.ndarray:
     """Convert to spherical coordinates. Spherical center can be set as kwarg. Zero angles are at the north pole and along the x axis.
     Returns: r: radius, phi: azimuth angle (rotation around z), theta: polar angle (altitude angle)
     """
@@ -1297,7 +1411,7 @@ def xyz_to_spherical(v, center=ORIGIN):
     return result[0] if single_vector else result
 
 
-def spherical_to_xyz(s, center=ORIGIN):
+def spherical_to_xyz(s: np.ndarray, center: np.ndarray = ORIGIN) -> np.ndarray:
     """
     Convert to cartesian coordinates. Spherical center can be set as kwarg. Zero angles are at the north pole and along the x axis.
     Input convention: s= [r, phi, theta] (radius, azimuth angle, polar angle)
@@ -1316,7 +1430,7 @@ def spherical_to_xyz(s, center=ORIGIN):
     return result[0] if single_vector else result
 
 
-def xyz_to_cylindrical(v, center=ORIGIN):
+def xyz_to_cylindrical(v: np.ndarray, center: np.ndarray = ORIGIN) -> np.ndarray:
     """
     Convert to cylindrical coordinates. Cylindrical center can be set as kwarg. Zero angles are at the x axis.
     Returns:
@@ -1335,7 +1449,7 @@ def xyz_to_cylindrical(v, center=ORIGIN):
     return result[0] if single_vector else result
 
 
-def cylindrical_to_xyz(c, center=ORIGIN):
+def cylindrical_to_xyz(c: np.ndarray, center: np.ndarray = ORIGIN) -> np.ndarray:
     """
     Convert to cartesian coordinates. Cylindrical center can be set as kwarg. Zero angles are at the x axis.
     Input convention: c= [r, phi, z]
@@ -1355,13 +1469,13 @@ def cylindrical_to_xyz(c, center=ORIGIN):
 
 
 def octoid(
-    t,
-    base_rad=0.5,
-    sphere_rad=1.0,
-    alpha=20 * PI / 180,
-    angle=0.0,
-    v_offs=ORIGIN,
-    z_offs=0.0,
+    t: float | np.ndarray,
+    base_rad: float = 0.5,
+    sphere_rad: float = 1.0,
+    alpha: float = 20 * PI / 180,
+    angle: float = 0.0,
+    v_offs: np.ndarray = ORIGIN,
+    z_offs: float = 0.0,
 ) -> np.ndarray:
     """Point(s) of the octoidal bevel gear tooth flank for rolling parameter(s) t,
     vectorized.
@@ -1404,7 +1518,9 @@ def octoid(
     return rotate_xy(q, PI / 2 - t) @ outer.T + zshift * OUT
 
 
-def _octoid_contact_q(w, alpha, r, n: int):
+def _octoid_contact_q(
+    w: float | np.ndarray, alpha: float, r: float, n: int
+) -> np.ndarray:
     """n-th derivative (n = 0, 1, 2) in w of the octoid contact point's in-frame
     vector q(w), w = t sin(beta).
 
@@ -1428,7 +1544,9 @@ def _octoid_contact_q(w, alpha, r, n: int):
     minus_D = [-D[0], -D[1], -D[2]]
     V2 = [L * sw, L * cw, -L * sw]
 
-    def product(f, g):
+    def product(
+        f: list[float | np.ndarray], g: list[float | np.ndarray]
+    ) -> float | np.ndarray:
         # Leibniz rule up to n = 2
         return [
             f[0] * g[0],
@@ -1440,11 +1558,11 @@ def _octoid_contact_q(w, alpha, r, n: int):
 
 
 def octoid_line_of_contact(
-    t,
-    base_rad=0.5,
-    sphere_rad=1.0,
-    alpha=20 * PI / 180,
-    angle=0.0,
+    t: float | np.ndarray,
+    base_rad: float = 0.5,
+    sphere_rad: float = 1.0,
+    alpha: float = 20 * PI / 180,
+    angle: float = 0.0,
 ) -> np.ndarray:
     """Point(s) of the line of contact of octoidal bevel gears, vectorized.
 
@@ -1480,7 +1598,12 @@ def octoid_line_of_contact(
 
 
 def octoid_line_of_contact_derivative(
-    t, base_rad=0.5, sphere_rad=1.0, alpha=20 * PI / 180, angle=0.0, n: int = 1
+    t: float | np.ndarray,
+    base_rad: float = 0.5,
+    sphere_rad: float = 1.0,
+    alpha: float = 20 * PI / 180,
+    angle: float = 0.0,
+    n: int = 1,
 ) -> np.ndarray:
     """n-th derivative (n = 1 or 2) of octoid_line_of_contact() with respect to t.
 
@@ -1508,6 +1631,8 @@ def octoid_line_of_contact_derivative(
         )
     beta = np.arcsin(base_rad / sphere_rad)
     sb = np.sin(beta)
-    q_n = sb**n * _octoid_contact_q(np.asarray(t, dtype=float) * sb, alpha, sphere_rad, n)
+    q_n = sb**n * _octoid_contact_q(
+        np.asarray(t, dtype=float) * sb, alpha, sphere_rad, n
+    )
     outer = scp_Rotation.from_euler("yz", angles=[PI, -PI / 2 + angle]).as_matrix()
     return q_n @ outer.T

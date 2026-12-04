@@ -99,7 +99,7 @@ class GearBuilder(GearToSplines):
                 oversampling_ratio=oversampling_ratio,
             )
             logging.info(
-                f"Spline generation time: {time.time()-start_builder:.5f} seconds"
+                f"Spline generation time: {time.time() - start_builder:.5f} seconds"
             )
             bot_cover = self.generate_cover(
                 self.spline_profile_stacks[0][0], self.gear_stacks[0][0]
@@ -115,7 +115,9 @@ class GearBuilder(GearToSplines):
                     bot_cover.wrapped, gp_Vec(0, 0, z_top - z_bot)
                 )
                 self.solid = bd.Solid(TopoDS.Solid(prism.Shape()))
-                logging.info(f"Extrusion time: {time.time()-time_extrude:.5f} seconds")
+                logging.info(
+                    f"Extrusion time: {time.time() - time_extrude:.5f} seconds"
+                )
             else:
                 top_cover = self.generate_cover(
                     self.spline_profile_stacks[-1][-1], self.gear_stacks[-1][-1]
@@ -133,7 +135,7 @@ class GearBuilder(GearToSplines):
                     outward=lambda p: bd.Vector(0, 0, z_bot - z_top),
                 )
                 logging.info(
-                    f"Solid stitching time: {time.time()-time_solid_stitch:.5f} seconds"
+                    f"Solid stitching time: {time.time() - time_solid_stitch:.5f} seconds"
                 )
         else:
             # gear construction by trimming over-extended side surfaces and spherical
@@ -168,7 +170,7 @@ class GearBuilder(GearToSplines):
                     )
                     logging.info(
                         f"Trimming and stitching time: "
-                        f"{time.time()-start_trim:.5f} seconds"
+                        f"{time.time() - start_trim:.5f} seconds"
                     )
                     break
                 except RuntimeError as err:
@@ -191,7 +193,7 @@ class GearBuilder(GearToSplines):
         self.part_transformed = apply_transform_part(self.part, self.gear.transform)
 
         logging.info(
-            f"Total time for generation: {time.time()-start_builder:.5f} seconds"
+            f"Total time for generation: {time.time() - start_builder:.5f} seconds"
         )
 
     def gen_bevel_solid(
@@ -315,7 +317,7 @@ class GearBuilder(GearToSplines):
                     surfaces.append(face)
 
         logging.info(
-            f"Surface generation time: {time.time()-surface_gen_start:.5f} seconds"
+            f"Surface generation time: {time.time() - surface_gen_start:.5f} seconds"
         )
         return surfaces
 
@@ -336,7 +338,6 @@ class GearBuilder(GearToSplines):
     ):
 
         if self.gear.cone.cone_angle != 0:
-
             if not self.gear.tooth_param.inside_teeth:
                 curve = crv.RationalBezierChain.from_curve_chain(
                     spline_stack.tooth_profile_closed
@@ -385,11 +386,10 @@ class GearBuilder(GearToSplines):
                     ]
                 )
                 logging.info(
-                    f"Face fuse time: {time.time()-face_fuse_time:.5f} seconds"
+                    f"Face fuse time: {time.time() - face_fuse_time:.5f} seconds"
                 )
                 return out_face
         else:
-
             num_teeth = self.gear.tooth_param.num_teeth_act
             curve = cover_profile_curve(spline_stack)
             profile_edge_time = time.time()
@@ -407,7 +407,7 @@ class GearBuilder(GearToSplines):
                     )
             profile_wire = make_wire_ordered(edges)
             logging.info(
-                f"Profile edge generation time: {time.time()-profile_edge_time:.5f} seconds"
+                f"Profile edge generation time: {time.time() - profile_edge_time:.5f} seconds"
             )
 
             face_fuse_time = time.time()
@@ -424,7 +424,7 @@ class GearBuilder(GearToSplines):
                 )
             else:
                 face = make_planar_face(z_val, profile_wire)
-            logging.info(f"Face fuse time: {time.time()-face_fuse_time:.5f} seconds")
+            logging.info(f"Face fuse time: {time.time() - face_fuse_time:.5f} seconds")
             return face
 
     def is_prismatic(self, tol=1e-7):
@@ -740,7 +740,7 @@ def generate_boundary_edges(
     for i in range(N):
         for ratbez in spline_profile.profile.copy().get_segments():
             if ratbez.active:
-                curves.extend([ratbez.apply_transform(transform)])
+                curves.extend([ratbez.transformed(transform)])
         transform.angle += gearprofile.pitch_angle
 
     spline_chain = crv.RationalBezierChain(*curves)
