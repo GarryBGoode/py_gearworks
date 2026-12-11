@@ -17,24 +17,26 @@ import build123d as bd
 from py_gearworks.conv_spline import *
 from py_gearworks.base_classes import *
 from scipy.spatial.transform import Rotation as scp_Rotation
-from OCP.BRepAlgoAPI import BRepAlgoAPI_BuilderAlgo
-from OCP.BRepBuilderAPI import (
+# direct OCCT access, from the binding build123d uses (OCP or nanocct)
+from py_gearworks._occt import (
+    BRepAlgoAPI_BuilderAlgo,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Sewing,
+    BRepPrimAPI_MakePrism,
+    ShapeFix_Face,
+    ShapeFix_Solid,
+    TopAbs_SHELL,
+    TopoDS,
+    gp_Ax3,
+    gp_Dir,
+    gp_Pln,
+    gp_Pnt,
+    gp_Sphere,
+    gp_Vec,
+    new_shape_list,
 )
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-from OCP.ShapeFix import ShapeFix_Face, ShapeFix_Solid
-from OCP.TopAbs import TopAbs_SHELL
-from OCP.TopoDS import TopoDS
-
-try:
-    # OCP >= 8.0 (OCCT 8) moved the NCollection list bindings to OCP.collections
-    from OCP.collections import List_TopoDS_Shape as TopTools_ListOfShape
-except ImportError:
-    from OCP.TopTools import TopTools_ListOfShape
-from OCP.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Sphere, gp_Vec
 from typing import Callable
 import dataclasses
 import numpy as np
@@ -252,7 +254,7 @@ class GearBuilder(GearToNurbs):
         # The center faces are included so that their r_o circle edges get merged
         # with the coinciding edges of the cover rings.
         fuse = BRepAlgoAPI_BuilderAlgo()
-        arguments = TopTools_ListOfShape()
+        arguments = new_shape_list()
         # Side surfaces go in a single compound argument. OCCT does not compute
         # interferences between sub-shapes of the same argument, so the side faces
         # are only intersected with the covers, not with each other (they only touch
