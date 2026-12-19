@@ -21,11 +21,11 @@ py_gearworks CAD model creation uses build123d package: [build123d github](https
 
 **compatibility notice**
 
-py_gearworks was designed for algebra-style usage of build123d. If users need it in builder context, please use the `add()` or `insert()` function as so:
+py_gearworks was designed for algebra-style usage of build123d. If users need it in builder context, please use the `insert()` function as so:
 
 ```
 with BuildPart() as build_context:
-    add(gear.build_part())
+    insert(gear.build_part())
     ...
 ```
 

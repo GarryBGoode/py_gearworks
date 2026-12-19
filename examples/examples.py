@@ -322,7 +322,7 @@ def bevel_gear():
 
     gear1.mesh_to(gear2, target_dir=LEFT)
     with BuildPart() as gear1_builder:
-        add(gear1.build_part())
+        insert(gear1.build_part())
         with Locations([gear1.face_location_top]):
             Cylinder(2, 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
@@ -340,7 +340,7 @@ def bevel_gear():
             Hole(1, depth=None)
 
     with BuildPart() as gear2_builder:
-        add(gear2.build_part())
+        insert(gear2.build_part())
         with Locations([gear2.face_location_top]):
             Cylinder(4, 4, align=(Align.CENTER, Align.CENTER, Align.MIN))
             Hole(1, depth=None)
