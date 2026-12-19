@@ -45,7 +45,7 @@ gear2 = pgw.SpurRingGear(
 
 
 with BuildPart() as gearpart1:
-    add(gear1.build_part())
+    insert(gear1.build_part())
     with Locations((gear1.center_location_bottom)):
         # notch
         # a rectangular hole on the radius in Y direction
@@ -71,7 +71,7 @@ gearpart1.part.location = gear1.center_location_middle
 
 # ring gear needs no modifications
 with BuildPart() as gearpart2:
-    add(gear2.build_part())
+    insert(gear2.build_part())
 
 gearpart2.part.label = "gear2"
 # set up rendering colors
@@ -92,7 +92,7 @@ with BuildPart() as housing_base:
 
 # split housing base to top and bottom parts
 with BuildPart() as housing_bottom:
-    add(housing_base.part.split(tool=Plane.XY, keep=Keep.BOTTOM))
+    insert(housing_base.part.split(tool=Plane.XY, keep=Keep.BOTTOM))
     # axle hole
     with Locations((gear1.center_location_bottom)):
         Hole(radius=axis_diameter / 2)
@@ -164,7 +164,7 @@ blocker_width = max(
 )
 
 with BuildPart() as housing_top:
-    add(housing_base.part.split(tool=Plane.XY, keep=Keep.TOP))
+    insert(housing_base.part.split(tool=Plane.XY, keep=Keep.TOP))
 
     # main cavity + horizontal blocker
     # the center_location_top is a location object that moves and rotates with the gear,
