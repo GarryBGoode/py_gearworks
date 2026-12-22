@@ -54,7 +54,7 @@ import py_gearworks.core as pgw
 import py_gearworks.curves as crv
 import py_gearworks.conv_spline as conv_spline
 from py_gearworks.conv_spline import GearToSplines
-from py_gearworks.function_generators import ratbezier, ratbezier_diff_t
+from py_gearworks.functions import ratbezier, ratbezier_diff_t
 
 N_SEGMENT_SAMPLES = 101  # measured points per segment (and per patch, per z level)
 N_DENSE = 401  # dense samples for the closest-point initial guess
@@ -439,9 +439,9 @@ def paired_segments(profile, spline_profile, check_tol=1e-4):
     """
     exact = exact_closed_segments(profile)
     fitted = fitted_closed_segments(spline_profile)
-    assert len(exact) == len(
-        fitted
-    ), f"segment count mismatch: exact {len(exact)}, fitted {len(fitted)}"
+    assert len(exact) == len(fitted), (
+        f"segment count mismatch: exact {len(exact)}, fitted {len(fitted)}"
+    )
     segments = []
     for (label, curve, exactly), fit in zip(exact, fitted):
         ends = np.array([0.0, 1.0])
@@ -722,9 +722,9 @@ def measure_builder(builder: GearToSplines, scale=1.0):
         labels = [
             lab for lab, _, _ in exact_closed_segments(builder.gear_stacks[zi][0])
         ]
-        assert len(patches) == len(
-            labels
-        ), f"patch count {len(patches)} != segment count {len(labels)}"
+        assert len(patches) == len(labels), (
+            f"patch count {len(patches)} != segment count {len(labels)}"
+        )
         n = len(patches)
         for z in _surface_z_values(builder.z_levels[zi]):
             profile = pgw.GearRefProfileExtended.from_refprofile(

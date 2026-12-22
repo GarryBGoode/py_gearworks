@@ -21,7 +21,6 @@ from enum import Enum
 
 import numpy as np
 from scipy.optimize import OptimizeResult, least_squares, minimize, root
-from scipy.spatial.transform import Rotation
 
 from py_gearworks.curves.curve_base import (
     AffineTransform,
@@ -37,15 +36,16 @@ from py_gearworks.curves.curve_lib import (
 )
 from py_gearworks.defs import DELTA, ORIGIN, OUT, PI, RIGHT
 from py_gearworks.fit_defs import DEFAULT_CURVE_FIT, recommend_n_points
-from py_gearworks.function_generators import (
+from py_gearworks.functions import (
     angle_between_vectors,
     bezier_diff_p,
     calc_ratbezier_arc,
-    normalize_vector,
+    orthonormal_frame,
     ratbezier,
     ratbezier_diff_points,
     ratbezier_diff_t,
     ratbezier_diff_weights,
+    winding_number,
 )
 
 
@@ -472,7 +472,7 @@ def convert_curve_ratbezier(
             converted = converted.transformed(input_curve.transform)
         else:
             # approximation: a non-affine map applied to control points
-            converted.apply_transform(input_curve.transform)
+            converted.transform(input_curve.transform)
         if not input_curve.active:
             converted.active = False
         return converted
@@ -589,18 +589,12 @@ def _arc_from_contacts(curve1, curve2, radius, s1, s2) -> ArcCurve:
     p1, p2, _, _, n, c1, c2 = frame
     center = (c1 + c2) / 2
     x = p1 - center
-    x = normalize_vector(x - (x @ n) * n)
-    y = np.cross(n, x)
+    # the axis n is exact, the start direction is made perpendicular to it
+    frame = orthonormal_frame(x - (x @ n) * n, n)
     v2 = p2 - center
-    angle = np.arctan2(v2 @ y, v2 @ x) % (2 * PI)
-    yaw, pitch, roll = Rotation.from_matrix(np.column_stack([x, y, n])).as_euler("zyx")
-    return ArcCurve(
-        radius=np.linalg.norm(p1 - center),
-        angle=angle,
-        center=center,
-        yaw=yaw,
-        pitch=pitch,
-        roll=roll,
+    angle = np.arctan2(v2 @ frame[:, 1], v2 @ frame[:, 0]) % (2 * PI)
+    return ArcCurve.from_frame(
+        frame, radius=np.linalg.norm(p1 - center), angle=angle, center=center
     )
 
 
@@ -936,26 +930,10 @@ def lerp_inactive_curves(curves: list[Curve]) -> list[Curve]:
 
 
 def curve_index(curve: Curve, center: np.ndarray = ORIGIN, n_points=1000):
-    """Calculate the index (winding number) of a curve around a point or points."""
-    # assumed curve is closed
+    """Calculate the index (winding number) of a curve around a point or points.
+
+    The curve is assumed closed, and sampled with n_points. See
+    functions.winding_number().
+    """
     points = curve(np.linspace(0, 1, n_points + 1))[:-1, :]
-    cpoints = points[:, 0].astype(complex) + points[:, 1].astype(complex) * 1j
-    diffs = (np.roll(cpoints, -1, axis=0) - np.roll(cpoints, 1, axis=0)) / 2
-    if center.ndim == 1:
-        ccenter = center[0] + center[1] * 1j
-        index = np.abs(np.sum(diffs / (cpoints - ccenter))) * 1 / (2 * PI)
-        return index
-    else:
-        ccenter = center[:, 0] + center[:, 1] * 1j
-        index = (
-            np.abs(
-                np.sum(
-                    diffs[np.newaxis, :]
-                    / (cpoints[np.newaxis, :] - ccenter[:, np.newaxis]),
-                    axis=1,
-                )
-            )
-            * 1
-            / (2 * PI)
-        )
-        return index
+    return winding_number(points, center)

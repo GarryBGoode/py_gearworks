@@ -40,7 +40,7 @@ Windows, PowerShell. The virtual environment is in `venv/`.
   fillets, rational Bézier fitting).
 - `fit_defs.py`: fit tolerance and degree (n_points) rules.
 - `gearmath.py`: gear calculations (mesh distance, backlash, bevel placement).
-- `function_generators.py`: vector helpers and math functions, `vectorize` decorator.
+- `functions.py`: vector helpers and math functions, `vectorize` decorator.
 - `base_classes.py`: transforms, z-function mixin.
 - `conv_spline.py`: gear profile to rational Bezier surface data (fitting, z-stacking).
 - `conv_build123d.py`: rational Bezier data to build123d / OCP solids.

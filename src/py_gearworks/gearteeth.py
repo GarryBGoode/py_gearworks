@@ -11,7 +11,7 @@
 
 
 from py_gearworks.base_classes import *
-from py_gearworks.function_generators import *
+from py_gearworks.functions import *
 import py_gearworks.curves as crv
 from py_gearworks.defs import *
 from scipy.optimize import root, minimize
@@ -59,7 +59,6 @@ class InvoluteTooth(GearToothConicGenerator):
         gamma = self.cone_angle / 2
 
         if self.cone_angle == 0:
-
             involute_curve = crv.InvoluteCurve(
                 r=self.pitch_radius * np.cos(alpha), angle=0, t0=0, t1=2
             )
@@ -241,7 +240,6 @@ class OctoidTooth(GearToothConicGenerator):
 
         # in 2D, without any conic angle it's an involute
         if self.cone_angle == 0:
-
             involute_curve = crv.InvoluteCurve(
                 r=self.pitch_radius * np.cos(alpha), angle=0, t0=0, t1=2
             )
@@ -326,7 +324,6 @@ class OctoidUndercutTooth(GearToothConicGenerator):
 
         # in 2D, without any conic angle it's an involute
         if self.cone_angle == 0:
-
             involute_curve = crv.InvoluteCurve(
                 r=self.pitch_radius * np.cos(alpha), angle=0, t0=0, t1=2
             )
@@ -346,7 +343,6 @@ class OctoidUndercutTooth(GearToothConicGenerator):
             involute_curve.label = LABEL_INVOLUTE_FLANK
             return involute_curve
         else:
-
             R = np.abs(rp / np.sin(gamma))
             C_sph = 1 / R  # spherical curvature
 
@@ -420,7 +416,6 @@ def generate_flat_rack_curve(
 ) -> crv.Curve:
     rp = pitch_radius
     if cone_angle == 0:
-
         pitch_len_ref = rp * pitch_intersect_angle
         p0 = RIGHT * rp + DOWN * pitch_len_ref
         direction = rotate_vector(RIGHT, pressure_angle)
@@ -485,14 +480,18 @@ def generate_involute_rack_curve(
         )
 
         sol2 = root(
-            lambda t: np.arcsin(curve1(t[0])[2] / conic_transform.R)
-            + ref_limits.h_d / conic_transform.R,
+            lambda t: (
+                np.arcsin(curve1(t[0])[2] / conic_transform.R)
+                + ref_limits.h_d / conic_transform.R
+            ),
             [0],
         )
 
         sol1 = root(
-            lambda t: np.arcsin(curve1(t[0])[2] / conic_transform.R)
-            - ref_limits.h_a / conic_transform.R,
+            lambda t: (
+                np.arcsin(curve1(t[0])[2] / conic_transform.R)
+                - ref_limits.h_a / conic_transform.R
+            ),
             [0],
         )
         curve1.set_start_and_end_on(sol2.x[0], sol1.x[0])
@@ -532,8 +531,10 @@ def generate_undercut_curve(
     undercut_curve.label = LABEL_UNDERCUT
 
     sol1 = root(
-        lambda t: np.dot(undercut_curve(t[0]), undercut_curve(t[0]))
-        - (pitch_radius * 1.0) ** 2,
+        lambda t: (
+            np.dot(undercut_curve(t[0]), undercut_curve(t[0]))
+            - (pitch_radius * 1.0) ** 2
+        ),
         [1],
     )
     if sol1.x[0] > 0:

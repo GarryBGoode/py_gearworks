@@ -11,7 +11,7 @@
 
 
 from py_gearworks.core import *
-from py_gearworks.function_generators import *
+from py_gearworks.functions import *
 from py_gearworks.curves import *
 import build123d as bd
 from py_gearworks.conv_spline import *

@@ -9,7 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from py_gearworks.function_generators import *
+from py_gearworks.functions import *
 from py_gearworks.defs import *
 from py_gearworks.base_classes import *
 from py_gearworks.gearmath import *
@@ -61,7 +61,6 @@ class GearPolarTransform(ConicData):
         if self.cone_angle == 0:
             return xyz_to_cylindrical(point)
         else:
-
             z_comp = np.array([1, 1, np.sign(self.cone_angle)])
 
             point = xyz_to_spherical(point * z_comp, center=self.center * z_comp)

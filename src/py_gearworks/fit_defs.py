@@ -42,7 +42,7 @@ import numpy as np
 from scipy.interpolate import BarycentricInterpolator
 
 from py_gearworks.defs import PI
-from py_gearworks.function_generators import bezier_diff_p
+from py_gearworks.functions import bezier_diff_p
 
 FIT_TOLERANCE = 1e-4
 """Global deviation target of fitted geometry, in module units. 1e-4 module is about
@@ -411,7 +411,12 @@ def flank_reference_trajectories(gear, z0: float, z1: float, n_samples: int = 17
         for radius in (abs(r_p + limits.h_a), abs(r_p - limits.h_d)):
             for side in (-1, 1):
                 local = np.array(
-                    [radius * np.cos(side * offset), radius * np.sin(side * offset), 0, 1]
+                    [
+                        radius * np.cos(side * offset),
+                        radius * np.sin(side * offset),
+                        0,
+                        1,
+                    ]
                 )
                 points.append((matrix @ local)[:3])
         rows.append(np.concatenate(points))

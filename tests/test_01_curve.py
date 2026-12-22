@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from py_gearworks.defs import *
 from py_gearworks.curves.curve_base import numeric_derivative
-from py_gearworks.function_generators import angle_between_vectors, vectorize
+from py_gearworks.functions import angle_between_vectors, vectorize
 import pytest as pytest
 
 
@@ -173,8 +173,9 @@ def test_involute_doc_formulas(v_offs):
     vx, vy = v_offs[0], v_offs[1]
 
     def rot(x, y):
-        return np.stack([x * np.cos(th) - y * np.sin(th),
-                         x * np.sin(th) + y * np.cos(th)], axis=-1)
+        return np.stack(
+            [x * np.cos(th) - y * np.sin(th), x * np.sin(th) + y * np.cos(th)], axis=-1
+        )
 
     # definition: R(t + phi) (r e_x - r t e_y + v)
     p = curve.function(t)

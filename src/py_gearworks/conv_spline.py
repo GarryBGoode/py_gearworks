@@ -14,7 +14,7 @@ import numpy as np
 import py_gearworks.curves as crv
 from scipy.optimize import least_squares
 from py_gearworks.defs import *
-from py_gearworks.function_generators import *
+from py_gearworks.functions import *
 from py_gearworks.fit_defs import (
     DEFAULT_SURFACE_FIT,
     CurveFitOptions,

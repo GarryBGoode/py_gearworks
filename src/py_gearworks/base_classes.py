@@ -19,7 +19,7 @@ import numpy as np
 from py_gearworks.defs import *
 from scipy.optimize import brentq, minimize_scalar
 from scipy.spatial.transform import Rotation as scp_Rotation
-from py_gearworks.function_generators import (
+from py_gearworks.functions import (
     angle_between_vectors,
     normalize_vector,
 )
@@ -595,7 +595,6 @@ class GearToothConicGenerator(GearToothGenerator):
         if self.cone_angle == 0:
             return super().generate_tooth_curve()
         else:
-
             cone = ConicData(cone_angle=self.cone_angle, base_radius=self.pitch_radius)
             R = cone.R
             h = cone.height

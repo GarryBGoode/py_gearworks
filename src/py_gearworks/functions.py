@@ -10,6 +10,7 @@
 # limitations under the License.
 
 import functools
+import warnings
 from collections.abc import Callable
 from typing import Concatenate, ParamSpec, TypeVar
 
@@ -27,6 +28,12 @@ __all__ = [
     "project_vector_to_plane",
     "project_point_to_line",
     "angle_of_vector_in_xy",
+    "rotation_matrix_axis_angle",
+    "reflection_matrix",
+    "rotation_matrix_from_euler",
+    "euler_from_rotation_matrix",
+    "orthonormal_frame",
+    "arc_center_from_2_point_curvature",
     "involute_circle",
     "involute_sphere",
     "cycloid_circle",
@@ -56,6 +63,7 @@ __all__ = [
     "bezierdc",
     "lerp",
     "interpolate",
+    "interp_extrapolate",
     "ratbezier",
     "bezier_diff_t",
     "ratbezier_diff_t",
@@ -70,6 +78,9 @@ __all__ = [
     "spherical_to_xyz",
     "xyz_to_cylindrical",
     "cylindrical_to_xyz",
+    "xyz_to_hpv",
+    "hpv_to_xyz",
+    "winding_number",
     "octoid",
     "octoid_line_of_contact",
     "octoid_line_of_contact_derivative",
@@ -136,6 +147,192 @@ def angle_of_vector_in_xy(v: np.ndarray) -> float:
     Calculate the angle of a vector v in the XY plane.
     """
     return np.arctan2(v[1], v[0])
+
+
+# Rotations, reflections and frames, as (3, 3) matrices acting on column vectors.
+
+
+def rotation_matrix_axis_angle(
+    angle: float | np.ndarray, axis: np.ndarray = OUT
+) -> np.ndarray:
+    """Matrix of the rotation by angle around axis (right-hand rule).
+
+    Parameters
+    ----------
+    angle : float or np.ndarray
+        Angle(s), shape () or S.
+    axis : np.ndarray
+        (3,) axis direction, need not be unit length.
+
+    Returns
+    -------
+    np.ndarray
+        (3, 3) for scalar angle, S + (3, 3) otherwise.
+    """
+    angle = np.asarray(angle, dtype=float)
+    unit_axis = normalize_vector(np.asarray(axis, dtype=float))
+    rotvec = np.multiply.outer(angle, unit_axis)
+    matrix = scp_Rotation.from_rotvec(rotvec.reshape(-1, 3)).as_matrix()
+    return matrix.reshape(angle.shape + (3, 3))
+
+
+def reflection_matrix(plane_normal: np.ndarray) -> np.ndarray:
+    """Householder matrix I - 2 n n^T: reflection across the plane through the
+    origin with normal n.
+
+    Parameters
+    ----------
+    plane_normal : np.ndarray
+        (3,) or (..., 3) normal(s), need not be unit length.
+
+    Returns
+    -------
+    np.ndarray
+        (3, 3) or (..., 3, 3).
+    """
+    n = np.asarray(plane_normal, dtype=float)
+    n = n / np.linalg.norm(n, axis=-1, keepdims=True)
+    return np.eye(3) - 2 * n[..., :, np.newaxis] * n[..., np.newaxis, :]
+
+
+def _elementary_rotations(
+    yaw: float | np.ndarray, pitch: float | np.ndarray, roll: float | np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Rz(yaw), Ry(pitch), Rx(roll), broadcast together, shape S + (3, 3)."""
+    yaw, pitch, roll = np.broadcast_arrays(
+        *(np.asarray(a, dtype=float) for a in (yaw, pitch, roll))
+    )
+    zero, one = np.zeros_like(yaw), np.ones_like(yaw)
+
+    def matrix(rows):
+        return np.stack([np.stack(row, axis=-1) for row in rows], axis=-2)
+
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cr, sr = np.cos(roll), np.sin(roll)
+    r_z = matrix([[cy, -sy, zero], [sy, cy, zero], [zero, zero, one]])
+    r_y = matrix([[cp, zero, sp], [zero, one, zero], [-sp, zero, cp]])
+    r_x = matrix([[one, zero, zero], [zero, cr, -sr], [zero, sr, cr]])
+    return r_z, r_y, r_x
+
+
+def rotation_matrix_from_euler(
+    yaw: float | np.ndarray,
+    pitch: float | np.ndarray,
+    roll: float | np.ndarray,
+    extrinsic: bool = False,
+) -> np.ndarray:
+    """Rotation matrix from yaw, pitch and roll angles (Z, Y and X rotations).
+
+    Two conventions:
+
+    - intrinsic (default): R = Rz(yaw) @ Ry(pitch) @ Rx(roll). Yaw, then pitch
+      around the turned Y, then roll around the turned X; equivalently roll first
+      around the fixed X. scipy's "ZYX", the usual yaw-pitch-roll of vehicles.
+    - extrinsic (ArcCurve, Placement): R = Rx(roll) @ Ry(pitch) @ Rz(yaw). Yaw
+      first, around the object's own Z: it turns an arc within its plane, or a gear
+      around its axis, while pitch and roll set where that axis points.
+      scipy's "zyx".
+
+    The angles broadcast together. Returns (3, 3) for scalar angles, S + (3, 3)
+    otherwise.
+    """
+    r_z, r_y, r_x = _elementary_rotations(yaw, pitch, roll)
+    if extrinsic:
+        return r_x @ r_y @ r_z
+    return r_z @ r_y @ r_x
+
+
+def euler_from_rotation_matrix(
+    matrix: np.ndarray, extrinsic: bool = False
+) -> tuple[float | np.ndarray, float | np.ndarray, float | np.ndarray]:
+    """Inverse of rotation_matrix_from_euler(): (yaw, pitch, roll) of a rotation.
+
+    pitch is in [-pi/2, pi/2], yaw and roll in [-pi, pi]. At gimbal lock
+    (pitch = +-pi/2) only yaw +- roll is defined: roll is set to 0, and the matrix
+    is still reproduced.
+
+    Parameters
+    ----------
+    matrix : np.ndarray
+        (3, 3) or S + (3, 3) rotation matrix.
+    extrinsic : bool
+        Convention, see rotation_matrix_from_euler().
+
+    Returns
+    -------
+    tuple
+        yaw, pitch, roll: floats for a single matrix, arrays of shape S otherwise.
+    """
+    matrix = np.asarray(matrix, dtype=float)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Gimbal lock detected")
+        angles = scp_Rotation.from_matrix(matrix.reshape(-1, 3, 3)).as_euler(
+            "zyx" if extrinsic else "ZYX"
+        )
+    angles = angles.reshape(matrix.shape[:-2] + (3,))
+    yaw, pitch, roll = (angles[..., k][()] for k in range(3))
+    return yaw, pitch, roll
+
+
+def orthonormal_frame(x: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """Right-handed orthonormal frame with x along x and z as close to z as possible.
+
+    x is kept (normalized), z is made perpendicular to it (Gram-Schmidt), y = z cross
+    x.
+
+    Parameters
+    ----------
+    x, z : np.ndarray
+        (3,) or (..., 3) directions, not parallel.
+
+    Returns
+    -------
+    np.ndarray
+        (3, 3) or (..., 3, 3) rotation matrix with the unit axes as columns.
+    """
+    x = np.asarray(x, dtype=float)
+    z = np.asarray(z, dtype=float)
+    x = x / np.linalg.norm(x, axis=-1, keepdims=True)
+    z = z - np.sum(z * x, axis=-1, keepdims=True) * x
+    z = z / np.linalg.norm(z, axis=-1, keepdims=True)
+    y = np.cross(z, x)
+    return np.stack([x, y, z], axis=-1)
+
+
+def arc_center_from_2_point_curvature(
+    p0: np.ndarray, p1: np.ndarray, curvature: float, axis: np.ndarray = OUT
+) -> np.ndarray:
+    """Center of the arc from p0 to p1 with the given curvature, turning around axis.
+
+    The axis is made perpendicular to the chord. Positive curvature turns
+    counterclockwise around the axis. If the radius is less than half the chord,
+    it is raised to half the chord (half circle). For p0 == p1 the chord direction
+    falls back to UP.
+
+    Parameters
+    ----------
+    p0, p1 : np.ndarray
+        (3,) start and end points.
+    curvature : float
+        Signed curvature 1 / r, not 0.
+    axis : np.ndarray
+        (3,) approximate rotation axis.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) center.
+    """
+    r = 1 / curvature
+    chord = p1 - p0
+    chord_len = np.linalg.norm(chord)
+    dp = normalize_vector(chord) if chord_len > 0 else UP
+    axis = normalize_vector(axis - np.dot(axis, dp) * dp)
+    if abs(r) < chord_len / 2:
+        r = chord_len / 2 * np.sign(r)
+    h = np.sqrt(r**2 - (chord_len / 2) ** 2) * np.sign(r)
+    return (p0 + p1) / 2 - np.cross(dp, axis) * h
 
 
 def involute_circle(
@@ -1195,6 +1392,39 @@ def interpolate(
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
+def interp_extrapolate(
+    x: float | np.ndarray, xp: np.ndarray, fp: np.ndarray
+) -> float | np.ndarray:
+    """Piecewise linear interpolation, like np.interp, with linear extrapolation.
+
+    Outside [xp[0], xp[-1]] the first and last segments are extended, where np.interp
+    would clamp.
+
+    Parameters
+    ----------
+    x : float or np.ndarray
+        Where to evaluate, any shape.
+    xp : np.ndarray
+        (N,) increasing sample locations, N >= 2.
+    fp : np.ndarray
+        (N,) sample values.
+
+    Returns
+    -------
+    float or np.ndarray
+        Same shape as x, a scalar for scalar x.
+    """
+    x = np.asarray(x, dtype=float)
+    out = np.array(np.interp(x, xp, fp), dtype=float)
+    below = x < xp[0]
+    if np.any(below):
+        out[below] = interpolate(x[below], xp[0], xp[1], fp[0], fp[1])
+    above = x > xp[-1]
+    if np.any(above):
+        out[above] = interpolate(x[above], xp[-1], xp[-2], fp[-1], fp[-2])
+    return out[()]
+
+
 def ratbezier(
     t: float | np.ndarray, points: np.ndarray, weights: np.ndarray
 ) -> np.ndarray:
@@ -1215,7 +1445,7 @@ def bezier_diff_t(t: float | np.ndarray, points: np.ndarray, n: int = 1) -> np.n
     d = points.shape[0]
     diffpoints = points
     if n > d:
-        return np.zeros(t.shape + points.shape)
+        return np.zeros(np.shape(t) + points.shape)
     for k in range(n):
         diffpoints = (d - k - 1) * (diffpoints[1:] - diffpoints[:-1])
     # diffpoints = points[1:] - points[:-1]
@@ -1466,6 +1696,155 @@ def cylindrical_to_xyz(c: np.ndarray, center: np.ndarray = ORIGIN) -> np.ndarray
     z = z + center[2]
     result = np.stack([x, y, z], axis=-1)
     return result[0] if single_vector else result
+
+
+# hpv coordinates (GEOM_CONVENTIONS), in the unit frame of a gear: pitch point at the
+# origin, gear axis parallel to Z through (-r, 0, 0), r = 1 / curvature.
+
+
+def _hpv_carrier(curvature: float, gamma: float) -> tuple[float, float, np.ndarray]:
+    """Pitch radius r, sphere radius R (inf on a plane) and the carrier center.
+
+    The center is the gear center for a plane, the cone apex for a sphere.
+    """
+    r = 1 / curvature
+    if gamma == 0:
+        return r, np.inf, np.array([-r, 0.0, 0.0])
+    big_r = r / np.sin(gamma)
+    return r, big_r, np.array([-r, 0.0, big_r * np.cos(gamma)])
+
+
+def xyz_to_hpv(points: np.ndarray, curvature: float, gamma: float) -> np.ndarray:
+    """hpv coordinates of unit-frame points.
+
+    - h: distance along the carrier surface from the pitch circle, positive
+      towards the addendum (+x at the pitch point, for any curvature and gamma).
+    - p: arc length along the pitch circle (r * azimuth), 0 at the pitch point. One
+      tooth is p -> p + PI, like a module-1 rack. The azimuth wraps at +-PI, so p
+      is returned in (-PI*|r|, PI*|r|].
+    - v: signed distance off the carrier surface, 0 on it (+z for spur).
+
+    Per kind:
+
+    - rack (curvature == 0): identity, h = x, p = y, v = z.
+    - cylindrical (gamma == 0): h = radius offset, v = z.
+    - spherical: h = arc along the meridian great circle, v = radial offset from
+      the sphere around the cone apex.
+
+    Works for negative curvature (inside ring) and negative gamma, where r and R
+    are negative.
+
+    Parameters
+    ----------
+    points : np.ndarray
+        (3,) or (N, 3) points in the unit frame.
+    curvature : float
+        Curvature of the pitch circle, 2 / z for z teeth at unit module.
+    gamma : float
+        Half cone angle, 0 for a plane.
+
+    Returns
+    -------
+    np.ndarray
+        Same shape as points.
+    """
+    points = np.asarray(points, dtype=float)
+    if curvature == 0:
+        return points.copy()
+
+    r, big_r, center = _hpv_carrier(curvature, gamma)
+    s = np.sign(r)
+    d = points - center
+    dx, dy, dz = d[..., 0], d[..., 1], d[..., 2]
+    rho = np.hypot(dx, dy)
+    # rotated by pi for s < 0, so the pitch point is at 0 for rings too
+    p = r * np.arctan2(s * dy, s * dx)
+
+    if gamma == 0:
+        h = s * rho - r
+        return np.stack([h, p, dz], axis=-1)
+
+    altitude = np.arctan2(dz, rho)
+    altitude_0 = np.arctan2(-center[2], abs(r))
+    h = s * big_r * (altitude - altitude_0)
+    v = big_r - np.sign(big_r) * np.hypot(rho, dz)
+    return np.stack([h, p, v], axis=-1)
+
+
+def hpv_to_xyz(hpv: np.ndarray, curvature: float, gamma: float) -> np.ndarray:
+    """Inverse of xyz_to_hpv(): unit-frame points from hpv coordinates.
+
+    p is not wrapped, so p -> p + 2*PI*|r| returns the same point.
+
+    Parameters
+    ----------
+    hpv : np.ndarray
+        (3,) or (N, 3) hpv coordinates.
+    curvature, gamma : float
+        See xyz_to_hpv().
+
+    Returns
+    -------
+    np.ndarray
+        Same shape as hpv.
+    """
+    hpv = np.asarray(hpv, dtype=float)
+    if curvature == 0:
+        return hpv.copy()
+
+    r, big_r, center = _hpv_carrier(curvature, gamma)
+    s = np.sign(r)
+    h, p, v = hpv[..., 0], hpv[..., 1], hpv[..., 2]
+    azimuth = p / r
+
+    if gamma == 0:
+        rho_signed = h + r  # = s * rho
+        dz = v
+    else:
+        altitude_0 = np.arctan2(-center[2], abs(r))
+        altitude = altitude_0 + h / (s * big_r)
+        dist = np.sign(big_r) * (big_r - v)
+        rho_signed = s * dist * np.cos(altitude)
+        dz = dist * np.sin(altitude)
+
+    d = np.stack(
+        [rho_signed * np.cos(azimuth), rho_signed * np.sin(azimuth), dz], axis=-1
+    )
+    return d + center
+
+
+def winding_number(
+    points: np.ndarray, center: np.ndarray = ORIGIN
+) -> float | np.ndarray:
+    """Winding number of a closed polygon around point(s), in the XY plane.
+
+    Absolute value, from the discrete contour integral of dz / (z - c). Accurate
+    for densely sampled smooth loops.
+
+    Parameters
+    ----------
+    points : np.ndarray
+        (N, 2+) vertices of the closed loop, the first point not repeated at the end.
+    center : np.ndarray
+        (2+,) point or (M, 2+) points.
+
+    Returns
+    -------
+    float or np.ndarray
+        Scalar for a single center, (M,) otherwise.
+    """
+    cpoints = points[:, 0].astype(complex) + points[:, 1].astype(complex) * 1j
+    diffs = (np.roll(cpoints, -1, axis=0) - np.roll(cpoints, 1, axis=0)) / 2
+    if center.ndim == 1:
+        ccenter = center[0] + center[1] * 1j
+        return np.abs(np.sum(diffs / (cpoints - ccenter))) / (2 * PI)
+    ccenter = center[:, 0] + center[:, 1] * 1j
+    return np.abs(
+        np.sum(
+            diffs[np.newaxis, :] / (cpoints[np.newaxis, :] - ccenter[:, np.newaxis]),
+            axis=1,
+        )
+    ) / (2 * PI)
 
 
 def octoid(

@@ -12,7 +12,7 @@
 
 import numpy as np
 from py_gearworks.base_classes import *
-from py_gearworks.function_generators import *
+from py_gearworks.functions import *
 from scipy.optimize import root
 from scipy.spatial.transform import Rotation as scp_Rotation
 
@@ -91,14 +91,16 @@ def calc_involute_mesh_distance(
         d2 = r_base_2 * np.abs(angle_base_2)
         bl_sign = np.sign(d2 - d1)
         sol = root(
-            lambda a: np.tan(a)
-            - a
-            + (d2 - d1 - backlash / 2 * bl_sign) / (r_base_2 - r_base_1),
+            lambda a: (
+                np.tan(a)
+                - a
+                + (d2 - d1 - backlash / 2 * bl_sign) / (r_base_2 - r_base_1)
+            ),
             0,
         )
         Dist = (r_base_2 - r_base_1) / np.cos(sol.x[0])
     else:
-        d1 = r_base_1 * ((angle_base_1))
+        d1 = r_base_1 * (angle_base_1)
         d2 = r_base_2 * (pitch_angle_2 / 2 - (angle_base_2))
         sol = root(
             lambda a: a - np.tan(a) + (d1 - d2 + backlash / 2) / (r_base_1 + r_base_2),

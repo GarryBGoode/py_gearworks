@@ -15,6 +15,9 @@ Will keep an eye on use cases for a NURBS library, but it seems that just conver
 Currently I doubt that developing a proper NURBS Curve, with or without library is beneficial.
 Maybe for importing from other places?
 
+# shapely library
+Need to investigate, consider using shapely more widely in the project, not just for testing.
+
 # Topology change along Z
 This is a long standing issue.
 3D construction is built on "extruding" spline segments into 4 sided spline patches.

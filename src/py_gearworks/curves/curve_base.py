@@ -22,12 +22,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.optimize import newton
-from scipy.spatial.transform import Rotation as scp_Rotation
 
 from py_gearworks.defs import DELTA, ORIGIN, OUT, RIGHT
-from py_gearworks.function_generators import (
-    interpolate,
+from py_gearworks.functions import (
+    interp_extrapolate,
     normalize_vector,
+    reflection_matrix,
+    rotation_matrix_axis_angle,
     vectorize,
 )
 
@@ -106,92 +107,22 @@ class CurveLenMap:
         return out[()] if np.ndim(out) == 0 else out
 
     def s2t(self, s):
-        """Convert length-proportional parameter s to natural parameter t."""
-        # numpy interp is faster and more efficient but cannot extrapolate
-        retval = np.interp(s, self.s, self.t)
-        # custom interpolation function used for extrapolation
-        if np.ndim(s) > 0:
-            if any(s < 0):
-                retval[s < 0] = interpolate(
-                    s[s < 0],
-                    self.s[0],
-                    self.s[1],
-                    self.t[0],
-                    self.t[1],
-                )
-            if any(s > 1):
-                retval[s > 1] = interpolate(
-                    s[s > 1],
-                    self.s[-1],
-                    self.s[-2],
-                    self.t[-1],
-                    self.t[-2],
-                )
-        else:
-            if s < 0:
-                retval = interpolate(
-                    s,
-                    self.s[0],
-                    self.s[1],
-                    self.t[0],
-                    self.t[1],
-                )
-            elif s > 1:
-                retval = interpolate(
-                    s,
-                    self.s[-1],
-                    self.s[-2],
-                    self.t[-1],
-                    self.t[-2],
-                )
-        return retval
+        """Convert length-proportional parameter s to natural parameter t.
+
+        Outside the map the end segments are extended.
+        """
+        return interp_extrapolate(s, self.s, self.t)
 
     def t2s(self, t):
-        """Convert natural parameter t to length-proportional parameter s."""
-        # np.interp requires increasing xp and does not check it. After reverse()
-        # t is decreasing, so work on flipped views (t ascending, s descending).
-        if self.t[0] > self.t[-1]:
-            t_map, s_map = self.t[::-1], self.s[::-1]
-        else:
-            t_map, s_map = self.t, self.s
-        t_lo, t_hi = t_map[0], t_map[-1]
+        """Convert natural parameter t to length-proportional parameter s.
 
-        retval = np.interp(t, t_map, s_map)
-        if np.ndim(t) > 0:
-            if any(t < t_lo):
-                retval[t < t_lo] = interpolate(
-                    t[t < t_lo],
-                    t_map[0],
-                    t_map[1],
-                    s_map[0],
-                    s_map[1],
-                )
-            if any(t > t_hi):
-                retval[t > t_hi] = interpolate(
-                    t[t > t_hi],
-                    t_map[-1],
-                    t_map[-2],
-                    s_map[-1],
-                    s_map[-2],
-                )
-        else:
-            if t < t_lo:
-                retval = interpolate(
-                    t,
-                    t_map[0],
-                    t_map[1],
-                    s_map[0],
-                    s_map[1],
-                )
-            elif t > t_hi:
-                retval = interpolate(
-                    t,
-                    t_map[-1],
-                    t_map[-2],
-                    s_map[-1],
-                    s_map[-2],
-                )
-        return retval
+        Outside the map the end segments are extended.
+        """
+        # interpolation needs increasing t. After reverse() t is decreasing, so
+        # work on flipped views (t ascending, s descending).
+        if self.t[0] > self.t[-1]:
+            return interp_extrapolate(t, self.t[::-1], self.s[::-1])
+        return interp_extrapolate(t, self.t, self.s)
 
 
 def sampled_len_map(func: Callable, t0, t1, n: int) -> tuple[float, CurveLenMap]:
@@ -306,16 +237,13 @@ class AffineTransform:
     @classmethod
     def rotation(cls, angle: float, axis=OUT, center=ORIGIN) -> "AffineTransform":
         """Rotate by angle around axis through center (right-hand rule)."""
-        axis = np.asarray(axis, dtype=float)
-        rot = scp_Rotation.from_rotvec(angle * axis / np.linalg.norm(axis)).as_matrix()
+        rot = rotation_matrix_axis_angle(angle, axis)
         return cls(linear=rot, offset=center - rot @ center)
 
     @classmethod
     def mirror(cls, plane_normal=RIGHT, center=ORIGIN) -> "AffineTransform":
         """Reflection across the plane through center with the given normal."""
-        n = np.asarray(plane_normal, dtype=float)
-        n = n / np.linalg.norm(n)
-        lin = np.eye(3) - 2 * np.outer(n, n)
+        lin = reflection_matrix(plane_normal)
         return cls(linear=lin, offset=center - lin @ center)
 
     @classmethod
@@ -335,8 +263,8 @@ class AffineTransform:
         """Convert a transform to AffineTransform, or None if it cannot be converted.
 
         Accepts AffineTransform, and objects with an `affine_matrix` (4, 4) attribute,
-        such as GearTransform / TransformData (the result is a frozen snapshot of
-        it). Any other callable gives None.
+        such as GearTransform / TransformData / Placement(the result is a frozen
+        snapshot of it). Any other callable gives None.
         """
         if isinstance(transform, AffineTransform):
             return transform
@@ -381,7 +309,7 @@ class Curve:
     enable_vectorize : bool or None
         Curves are numpy-like: scalar s gives a (3,) point, an (N,) array gives
         (N, 3) points. A curve_function that does not handle arrays that way is
-        wrapped with function_generators.vectorize (one call per value).
+        wrapped with functions.vectorize (one call per value).
         None (default): detect it on construction, by calling the function once with
         a 2-element array and comparing with the two scalar calls; wrap only if the
         result is not (2, 3) and equal. True: always wrap. False: trust the function
@@ -633,7 +561,7 @@ class AnalyticCurve(Curve):
         return True
 
     def speed(self, t):
-        """|dp/dt| at natural parameter(s) t."""
+        """``|dp/dt|`` at natural parameter(s) t."""
         return np.linalg.norm(self.natural_derivative(t, 1), axis=-1)
 
     def natural_from_arc_length(self, f, guess=None):

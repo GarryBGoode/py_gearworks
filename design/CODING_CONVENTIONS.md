@@ -31,10 +31,10 @@ Supports [GOALS.md](GOALS.md) principle 5.
 
 ## 2. Functions vs. classes
 
-**2.1 Pure math is functions.** 
-Separate hard scientific content from architecture and coding mechanisms.
-One-liners or a couple lines for finding a normal vector are OK in-place, elaborate things like involute function, backlash or contact ratio calculation should be performed in functions.
-*Why:* readability, consistency. Verify the hard math separately from behavior.
+**2.1 Named or reusable math is functions.**
+Math that is reusable (projections, angles, coordinate transforms), has a textbook name (involute, octoid), or deserves a test with plain numbers goes into a math module (`gearmath.py`, or a geometry module).
+Keep it in place if it is short and reads as part of a derivation, or if extracting it would mean passing most of an object's state.
+*Why:* Tangled math is hard to read and verify. It helps to verify math on its own. Forced extraction of class-bound math hurts readability too, so don't over-do it.
 
 **2.2 A class needs a reason.** Write a class when at least one applies:
 - it holds state with invariants to protect,

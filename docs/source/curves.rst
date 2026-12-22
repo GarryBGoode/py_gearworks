@@ -177,7 +177,7 @@ The inverse :math:`t(F)` is closed form for :math:`h = 0`:
 For :math:`h \neq 0` it is solved by Newton's method in :math:`u`. The iteration
 starts from the bound :math:`|u| \leq \min\bigl(\sqrt{2r|F|},\; r|F|/h\bigr)` and
 converges monotonically after at most one overshoot, see
-:py:func:`~py_gearworks.function_generators.involute_circle_arc_length_inverse`.
+:py:func:`~py_gearworks.functions.involute_circle_arc_length_inverse`.
 
 Cusps and loops
 ^^^^^^^^^^^^^^^
@@ -206,8 +206,8 @@ API
    :no-inherited-members:
 
 The underlying functions are
-:py:func:`~py_gearworks.function_generators.involute_circle`,
-:py:func:`~py_gearworks.function_generators.involute_circle_derivative`,
-:py:func:`~py_gearworks.function_generators.involute_circle_speed`,
-:py:func:`~py_gearworks.function_generators.involute_circle_arc_length` and
-:py:func:`~py_gearworks.function_generators.involute_circle_arc_length_inverse`.
+:py:func:`~py_gearworks.functions.involute_circle`,
+:py:func:`~py_gearworks.functions.involute_circle_derivative`,
+:py:func:`~py_gearworks.functions.involute_circle_speed`,
+:py:func:`~py_gearworks.functions.involute_circle_arc_length` and
+:py:func:`~py_gearworks.functions.involute_circle_arc_length_inverse`.

@@ -24,13 +24,26 @@ LEFT, DOWN, IN: negative X, Y, Z unit vectors
 Radians are preferred over degrees.
 Distances are unitless (for now).
 
-## Standard gear orientation
-2D gear segments lie on XY plane, extruded in Z direction.
-In default construction orientation:
-- Tooth 0 lies on the X line. Reference line (center line) of tooth on X axis.
-- Primary tooth flank lies under the X line. Secondary tooth flank (if symmetric) is mirrored around X axis, lies above X line.
-- Standard tooth profile segment has full dedendum section below X line. Addendum section connects the 2 tooth flanks. Standard tooth profile starts with the lower end of dedendum, progresses through dedendum, primary flank, addendum arc, secondary flank. Secondary flank is not only mirrored from primary, also reversed to keep continuity.
-- Tooth counting procedes anti-clockwise (positive rotation) from tooth 0.
+## Standard gear frames and orientation
+### Coordinate frames
+- **unit frame**: Origin at the gear pitch point on tooth index 0, tooth index 0 is aligned in the XZ plane, gear teeth are drawn towards +Y. For flat 2D gear, tooth 0 lies on X axis. For bevel gears, spherical center is above or below the gear-center in Z direction, thus the h-direction tangent at the pitch point in the origin does not align with X axis, but it is in the XZ plane. The pitch curve's tangent at the origin aligns with Y axis. Unit-module lengths. Lowest level frame, used as common ground for racks, incomplete or complete gear-arcs, both outside and inside ring types.
+- **center frame**: Unit frame shifted to the pitch circle center (no shift for racks). Used for scaling and placing a finished GearSection. Spherical center of bevel gears lies on the Z axis.
+- **gear frame**: center frame of the base GearSection of a Gear, the one the width law modifies. The base itself is not placed or scaled. Sections along the width (w) may be moved and scaled relative to it. Used for stacking sections for spline conversion.
+- **world frame** User-level world frame with real lengths. Gears are scaled by module, then placed here.
+- **hpv coordinates** Natural coordinates of a gear, in which every gear looks like a rack. Based on unit module and appropriate polar coordinate transform. 'h' represents height, as in tooth-height. Zero on the pitch curve. 'p' represents pitch, arc-length on the pitch circle, at any h. Standard tooth repetition length in p is pi. 'v' represents vertical, or normal. The direction perpendicular to the local surface of the GearSection. For spur gears, 'v' is aligned with Z axis, for conventional bevel gears, 'v' aligns with spherical center.
+
+### Convention for tooth curves and profiles
+Primary tooth side is below the X axis in unit frame, secondary side is above.
+Standard gear profile order: primary side (root to tip), addendum, secondary side (tip to root), dedendum to the next tooth.
+Teeth are counted towards +p: anti-clockwise for external gears, clockwise for inside rings, +Y for racks.
+
+### Convention for 3D gear construction
+Gears in 3D are described as GearSections (2-dimensional gear surfaces) lofted or extruded while their parameters (may) vary.
+The running variable 'w' is used for expressing functions of parameter-variation along the loft.
+'w' is derived from 'width' or 'width-law'. For example, helical gears modify yaw angle as a function of 'w'.
+However, 'w' is not the actual width of a gear, 'w' is in the range of [0,1].
+w=0 is the -Z end of the gear.
+
 
 ## Bevel gears, conics
 On user level, cone_angle parameter is used.
@@ -42,7 +55,7 @@ gamma is the half-cone angle, gamma = cone_angle/2.
 - gamma<0: similar to normal bevel, but points down, spherical center is in -Z
 
 Standard bevel position:
-- spherical center in +Z direcion, on Z axis
+- spherical center in +Z direcion, on Z axis (for positive gamma)
 - Pitch circle of bottom segment in XY plane
 - Tooth 0 center-plane in XZ plane
 

@@ -570,7 +570,7 @@ Every milestone has a definition of done that includes documentation (section 6.
   - Carried into M3: lazy length lookup and non-mutating `trimmed()`. Their call
     sites are in `core.py` / `gearteeth.py` trimming, which M3 rewrites anyway.
   - Left open: star imports inside `curves/` (`from defs import *`,
-    `function_generators import *`), the curve items in TODO.md "Curve engine",
+    `functions import *`), the curve items in TODO.md "Curve engine",
     the curve library docs page (TODO.md "Docs").
 - **M3. Vertical slice: spur gear on the new structure, built to the three
   generalization targets** (section 0: circular + linear pattern, partial gear,
@@ -702,7 +702,7 @@ names are wrong.
 | `GearToNurbs`, `generate_nurbs` | `GearToSplines`, `generate_splines` |
 | `gearprofile_to_nurb`, `convert_curve_nurbezier` | `gearprofile_to_spline`, `convert_curve_ratbezier` |
 | `fit_nurb_points`, `fit_nurb_optim` | `fit_ratbezier_points`, `fit_ratbezier_curve` |
-| `nurbezier*`, `calc_nurbezier_arc` (`function_generators.py`) | `ratbezier*`, `calc_ratbezier_arc` |
+| `nurbezier*`, `calc_nurbezier_arc` (`functions.py`) | `ratbezier*`, `calc_ratbezier_arc` |
 
 The word NURBS is kept only for things that really are NURBS: OCCT B-splines in the
 backend.

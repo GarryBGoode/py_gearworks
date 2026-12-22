@@ -14,9 +14,8 @@
 import copy
 
 import numpy as np
-from scipy.spatial.transform import Rotation as scp_Rotation
 
-import py_gearworks.function_generators as fg
+import py_gearworks.functions as fg
 from py_gearworks.curves.curve_base import (
     AffineTransform,
     AnalyticCurve,
@@ -146,10 +145,14 @@ class ArcCurve(Curve):
         super().__init__(self.arcfunc, active=active, enable_vectorize=False)
 
     def gen_rotmat(self):
-        """Generate the rotation matrix from yaw, pitch, and roll."""
-        return scp_Rotation.from_euler(
-            "zyx", [self._yaw, self._pitch, self._roll]
-        ).as_matrix()
+        """Generate the rotation matrix from yaw, pitch, and roll.
+
+        Extrinsic convention, R = Rx(roll) @ Ry(pitch) @ Rz(yaw), see
+        fg.rotation_matrix_from_euler(). Yaw turns the arc within its own plane.
+        """
+        return fg.rotation_matrix_from_euler(
+            self._yaw, self._pitch, self._roll, extrinsic=True
+        )
 
     def _circle_vector(self, phase):
         """Radius vector at angle(s) phase in the arc's own frame, rotated to world."""
@@ -259,7 +262,7 @@ class ArcCurve(Curve):
     @rotmat.setter
     def rotmat(self, R):
         """Set the rotation matrix of the arc and update the corresponding Euler angles."""  # noqa: E501
-        yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
+        yaw, pitch, roll = fg.euler_from_rotation_matrix(R, extrinsic=True)
         self._rotmat = R
         self._yaw = yaw
         self._pitch = pitch
@@ -267,23 +270,19 @@ class ArcCurve(Curve):
 
     def gen_rotation_angles(self):
         """Generate the Euler angles (yaw, pitch, roll) from rot-matrix of the arc."""
-        return scp_Rotation.from_matrix(self._rotmat).as_euler("zyx")
+        return np.array(fg.euler_from_rotation_matrix(self._rotmat, extrinsic=True))
 
     @classmethod
-    def from_2_point_center(
-        cls, p0=RIGHT, p1=UP, center=ORIGIN, revolutions=0, active=True
-    ):
-        """Create an arc from two points and the center."""
-        r = np.linalg.norm(p0 - center)
-        x = fg.normalize_vector(p0 - center)
-        z = fg.normalize_vector(np.cross(p0 - center, p1 - center))
-        y = np.cross(z, x)
-        R = np.transpose(np.array([x, y, z]))
-        yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
+    def from_frame(cls, frame, radius=1.0, angle=PI / 2, center=ORIGIN, active=True):
+        """Create an arc from its frame, a rotation matrix.
+
+        The frame's columns are the directions x (center to the start point), y and
+        z (the rotation axis), see fg.orthonormal_frame().
+        """
+        yaw, pitch, roll = fg.euler_from_rotation_matrix(frame, extrinsic=True)
         return cls(
-            radius=r,
-            angle=fg.angle_between_vectors(p0 - center, p1 - center)
-            + revolutions * PI * 2,
+            radius=radius,
+            angle=angle,
             center=center,
             yaw=yaw,
             pitch=pitch,
@@ -292,25 +291,28 @@ class ArcCurve(Curve):
         )
 
     @classmethod
+    def from_2_point_center(
+        cls, p0=RIGHT, p1=UP, center=ORIGIN, revolutions=0, active=True
+    ):
+        """Create an arc from two points and the center."""
+        return cls.from_frame(
+            fg.orthonormal_frame(p0 - center, np.cross(p0 - center, p1 - center)),
+            radius=np.linalg.norm(p0 - center),
+            angle=fg.angle_between_vectors(p0 - center, p1 - center)
+            + revolutions * PI * 2,
+            center=center,
+            active=active,
+        )
+
+    @classmethod
     def from_2_point_curvature(
         cls, p0=RIGHT, p1=UP, curvature=1, axis=OUT, revolutions=0, active=True
     ):
-        """Create an arc from two points and the curvature."""
-        r = 1 / curvature
-        if any((p1 - p0) != 0):
-            dp = fg.normalize_vector(p1 - p0)
-        else:
-            # this is baaad but can't deal with it rn
-            dp = UP
+        """Create an arc from two points and the curvature.
 
-        axis = fg.normalize_vector(axis - np.dot(axis, dp) * dp)
-
-        if abs(r) < np.linalg.norm(p1 - p0) / 2:
-            r = np.linalg.norm(p1 - p0) / 2 * np.sign(r)
-
-        h = np.sqrt(r**2 - (np.linalg.norm(p1 - p0) / 2) ** 2) * np.sign(r)
-
-        center = (p0 + p1) / 2 - np.cross(dp, axis) * h
+        See fg.arc_center_from_2_point_curvature() for the center.
+        """
+        center = fg.arc_center_from_2_point_curvature(p0, p1, curvature, axis)
         return cls.from_2_point_center(
             p0=p0, p1=p1, center=center, revolutions=revolutions, active=active
         )
@@ -320,19 +322,11 @@ class ArcCurve(Curve):
         cls, p0=RIGHT, center=ORIGIN, angle=PI / 2, axis=OUT, active=True
     ):
         """Create an arc from a point, the center, and the angle."""
-        r = np.linalg.norm(p0 - center)
-        x = fg.normalize_vector(p0 - center)
-        y = fg.normalize_vector(np.cross(axis, x))
-        z = np.cross(x, y)
-        R = np.transpose(np.array([x, y, z]))
-        yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
-        return cls(
-            radius=r,
+        return cls.from_frame(
+            fg.orthonormal_frame(p0 - center, axis),
+            radius=np.linalg.norm(p0 - center),
             angle=angle,
             center=center,
-            yaw=yaw,
-            pitch=pitch,
-            roll=roll,
             active=active,
         )
 
@@ -347,16 +341,13 @@ class ArcCurve(Curve):
         active=True,
     ):
         """Create an arc from the radius, center, and start/end angles."""
-        z = axis
-        x = np.cross(UP, z)
+        x = np.cross(UP, axis)
         if np.linalg.norm(x) == 0:
             x = OUT
-        else:
-            x = fg.normalize_vector(x)
-        y = np.cross(z, x)
-        R = np.transpose(np.array([x, y, z]))
         # in theory this should not return any yaw value
-        yaw, pitch, roll = scp_Rotation.from_matrix(R).as_euler("zyx")
+        _, pitch, roll = fg.euler_from_rotation_matrix(
+            fg.orthonormal_frame(x, axis), extrinsic=True
+        )
         return cls(
             radius=radius,
             angle=angle_end - angle_start,
@@ -545,7 +536,7 @@ class SphericalInvoluteCurve(AnalyticCurve):
         )
 
     def speed(self, t):
-        """Return the exact speed |dp/dt| at natural parameter(s) t."""
+        """Return the exact speed ``|dp/dt|`` at natural parameter(s) t."""
         return fg.involute_sphere_speed(
             t, r=self.r, C=self.c_sphere, v_offs=self.v_offs
         )
@@ -778,6 +769,12 @@ class RationalBezier(Curve):
             t=1 - self.len_map.t[::-1], s=1 - self.len_map.s[::-1]
         )
 
+    def reversed(self) -> "RationalBezier":
+        """Return a new curve that is the reverse of this one."""
+        new_curve = copy.deepcopy(self)
+        new_curve.reverse()
+        return new_curve
+
     @property
     def n_points(self):
         """Number of control points, degree + 1."""
@@ -817,9 +814,7 @@ class RationalBezierChain(CurveChain):
     weights.
     """
 
-    def __init__(
-        self, *curves: "RationalBezier", active=True, periodic=False, **kwargs
-    ):
+    def __init__(self, *curves: "RationalBezier", active=True, periodic=False):
         super().__init__(*curves, active=active, periodic=periodic)
         self.curves: list[RationalBezier]
 
@@ -935,7 +930,7 @@ class RationalBezierChain(CurveChain):
     def transform(self, transform):
         """Transform every segment in place.
 
-        See RationalBezier.apply_transform().
+        See RationalBezier.transform().
         """
         for curve in self.curves:
             curve.transform(transform)
@@ -1018,7 +1013,7 @@ class CycloidCurve(AnalyticCurve):
         )
 
     def speed(self, t):
-        """Return the exact speed |dp/dt| at rolling angle(s) t."""
+        """Return the exact speed ``|dp/dt|`` at rolling angle(s) t."""
         return fg.cycloid_circle_speed(t, rb=self.rb, rc=self.rc, v_offs=self.v_offs)
 
     def arc_length_at(self, t):
@@ -1098,7 +1093,7 @@ class CycloidConicCurve(AnalyticCurve):
         )
 
     def speed(self, t):
-        """Return the exact speed |dp/dt| at rolling angle(s) t."""
+        """Return the exact speed ``|dp/dt|`` at rolling angle(s) t."""
         return fg.cycloid_cone_speed(
             t, rb=self.rb, rc=self.rc, C=self.C, v_offs=self.v_offs
         )
