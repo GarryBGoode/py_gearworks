@@ -6,20 +6,21 @@ import numpy as np
 
 import py_gearworks.curves as crv
 from py_gearworks.defs import DELTA
-from py_gearworks.engine.domain import GearDomain, Placement
+from py_gearworks.engine.domain import Bend, GearDomain, Placement
 from py_gearworks.engine.profile import (
     GearProfile,
     MirrorToothSideGen,
     ModContext,
     ProfileHeights,
     ProfileMods,
+    ProfileSlot,
     ToothSideGen,
     profile_heights,
     trim_sides,
 )
 
 
-@dataclass
+@dataclass(frozen=True)
 class GearSection:
     """A 2D gear on its carrier surface.
 
@@ -89,14 +90,32 @@ class GearSection:
         outside circle at h_o. Material is on the left of every loop, seen from +z.
         """
         to_center = self.domain.bend.transform_to_center().to_affine_transform()
-        loops = [self.toothed_loop_unit()]
-        if self.domain.bend.kappa < 0 and self.domain.is_complete():
-            circle = self.domain.h_circle_unit(self.domain.outside_h())
-            loops.append(crv.CurveChain(circle.reversed()))
+        loops = [self.toothed_loop_unit(), *self.rim_loops_unit()]
         return [loop.transformed(self.transform() @ to_center) for loop in loops]
+
+    def rim_loops_unit(self) -> list[crv.CurveChain]:
+        """Loops of the outline without teeth, unit frame.
+
+        A complete inside ring has one: the outside circle at h_o, running in -p
+        direction (material on its left). Everything else has none.
+        """
+        if self.domain.bend.kappa < 0 and self.domain.is_complete():
+            circle = self.domain.h_circle_unit(self.domain.h_limits.h_o)
+            return [crv.CurveChain(circle.reversed())]
+        return []
 
     def toothed_loop_unit(self) -> crv.CurveChain:
         """Teeth of the ToothRange joined by the closure into a loop, unit frame.
+
+        See `toothed_loop_parts_unit()` for the pieces.
+        """
+        bend = self.domain.bend
+        return crv.CurveChain(
+            *[part.placed(bend) for part in self.toothed_loop_parts_unit()]
+        )
+
+    def toothed_loop_parts_unit(self) -> list["LoopPart"]:
+        """Pieces of the toothed loop, in loop order, unit frame.
 
         The teeth run in +p direction. The range can start and end at the middle of a
         tooth (integer phase) or of a gap (half-integer phase). The middle is that of
@@ -108,22 +127,22 @@ class GearSection:
         - Otherwise (sector, rack): lines of constant p down to h_o, and the h_o line
           back to the start.
 
-        Pieces at the same height are built as one curve, so there are no extra seams.
+        Tooth pieces are profile slots of the reference tooth with the tooth phase
+        that moves them into place, so a consumer can process each slot once. The
+        closure pieces are free curves. Pieces at the same height are built as one
+        curve, so there are no extra seams.
         """
         domain = self.domain
-        motion = domain.bend.motion
+        bend = domain.bend
         closure = domain.resolved_closure()
         complete = domain.is_complete()
         profile = self.profile_unit()
 
         # n counts half phases: tooth middles are even, gap middles are odd
-        limits = np.array([domain.range.start, domain.range.end]) * 2
-        n_start, n_end = (int(n) for n in np.round(limits))
-        if np.any(np.abs(limits - (n_start, n_end)) > DELTA) or n_end <= n_start:
-            raise NotImplementedError(
-                "A ToothRange can only start and end at whole or half phases for now, "
-                f"got {domain.range}."
-            )
+        n_start, n_end = domain.range.half_phases()
+
+        def slot_part(slot: ProfileSlot, k: int) -> LoopPart:
+            return LoopPart(profile[slot], slot, float(k))
 
         def side(n):
             """Tooth side with its corners, between half phases n and n + 1."""
@@ -131,44 +150,74 @@ class GearSection:
             if n % 2:
                 # gap middle to tooth k's middle; primary_root belongs to tooth k - 1
                 return [
-                    profile.primary_root.transformed(motion(k - 1)),
-                    profile.primary.transformed(motion(k)),
-                    profile.primary_tip.transformed(motion(k)),
+                    slot_part(ProfileSlot.PRIMARY_ROOT, k - 1),
+                    slot_part(ProfileSlot.PRIMARY, k),
+                    slot_part(ProfileSlot.PRIMARY_TIP, k),
                 ]
-            slots = (profile.secondary_tip, profile.secondary, profile.secondary_root)
-            return [curve.transformed(motion(k)) for curve in slots]
+            slots = (
+                ProfileSlot.SECONDARY_TIP,
+                ProfileSlot.SECONDARY,
+                ProfileSlot.SECONDARY_ROOT,
+            )
+            return [slot_part(slot, k) for slot in slots]
 
         def land(n):
             """Addendum or dedendum around half phase n."""
-            curve = profile.dedendum if n % 2 else profile.addendum
-            return curve.transformed(motion(n // 2))
+            slot = ProfileSlot.DEDENDUM if n % 2 else ProfileSlot.ADDENDUM
+            return slot_part(slot, n // 2)
 
-        curves = side(n_start)
+        parts = side(n_start)
         for n in range(n_start + 1, n_end):
-            curves += [land(n), *side(n)]
-        first, last = curves[0](0), curves[-1](1)
+            parts += [land(n), *side(n)]
+        first, last = parts[0].placed(bend)(0), parts[-1].placed(bend)(1)
 
         # far ends of the closure
-        start = motion(-closure.before)(land(n_start)(0.5))
-        end = motion(closure.after)(land(n_end)(0.5))
+        start = bend.motion(-closure.before)(land(n_start).placed(bend)(0.5))
+        end = bend.motion(closure.after)(land(n_end).placed(bend)(0.5))
 
         if complete and np.linalg.norm(end - start) < DELTA:
-            return crv.CurveChain(*curves, domain.h_curve_unit(last, first))
+            return [*parts, LoopPart(domain.h_curve_unit(last, first))]
 
-        curves = [
-            domain.h_curve_unit(start, first),
-            *curves,
-            domain.h_curve_unit(last, end),
-        ]
+        curves_before = [domain.h_curve_unit(start, first)]
+        curves_after = [domain.h_curve_unit(last, end)]
         if complete:
-            curves.append(domain.p_curve_unit(end, start))
+            curves_after.append(domain.p_curve_unit(end, start))
         else:
-            h_o = domain.outside_h()
+            h_o = domain.h_limits.h_o
             start_o = domain.move_to_h_unit(start, h_o)
             end_o = domain.move_to_h_unit(end, h_o)
-            curves += [
+            curves_after += [
                 domain.p_curve_unit(end, end_o),
                 domain.h_curve_unit(start_o, end_o).reversed(),
                 domain.p_curve_unit(start_o, start),
             ]
-        return crv.CurveChain(*curves)
+        return [
+            *[LoopPart(curve) for curve in curves_before],
+            *parts,
+            *[LoopPart(curve) for curve in curves_after],
+        ]
+
+
+@dataclass(frozen=True)
+class LoopPart:
+    """One piece of a section outline, unit frame.
+
+    Attributes
+    ----------
+    curve : crv.Curve
+        A slot of the reference tooth profile (slot set), or a free curve already in
+        place (slot None).
+    slot : ProfileSlot or None
+    phase : float
+        Tooth motion that moves a slot curve into place, see `Bend.motion()`.
+    """
+
+    curve: crv.Curve
+    slot: ProfileSlot | None = None
+    phase: float = 0.0
+
+    def placed(self, bend: Bend) -> crv.Curve:
+        """Return the curve moved into place in the loop."""
+        if self.slot is None:
+            return self.curve
+        return self.curve.transformed(bend.motion(self.phase))

@@ -5,7 +5,7 @@ Modules, in dependency order:
 - domain: Placement, ToothRange, Closure, HLimits, Bend, GearDomain.
 - profile: tooth side protocols, ProfileSlot, GearProfile, trim, heights, the mod
   mechanism (ModContext, ProfileMod, ProfileMods).
-- flanks: tooth side generators.
+- flanks: tooth side generators (base, involute, cycloid).
 - profile_mods: profile mods (tip reduction, fillet, chamfer).
 - section: GearSection.
 - gear: width functions and laws, Gear.
@@ -19,7 +19,14 @@ from py_gearworks.engine.domain import (
     Placement,
     ToothRange,
 )
-from py_gearworks.engine.flanks import InvoluteToothSide, LinearToothSide
+from py_gearworks.engine.flanks import (
+    CycloidToothSide,
+    InvoluteToothSide,
+    InvoluteUndercutToothSide,
+    LinearToothSide,
+    OctoidToothSide,
+    OctoidUndercutToothSide,
+)
 from py_gearworks.engine.gear import (
     Gain_WF,
     Gear,
@@ -28,6 +35,7 @@ from py_gearworks.engine.gear import (
     Override_WF,
     WidthFunc,
     WidthLaw,
+    straight_extrusion,
 )
 from py_gearworks.engine.profile import (
     CORNER_NEIGHBOURS,
@@ -53,6 +61,7 @@ __all__ = [
     "CORNER_SLOTS",
     "Chamfer",
     "Closure",
+    "CycloidToothSide",
     "DomainToothSideGen",
     "Fillet",
     "Gain_WF",
@@ -62,9 +71,12 @@ __all__ = [
     "GearSection",
     "HLimits",
     "InvoluteToothSide",
+    "InvoluteUndercutToothSide",
     "LAND_SLOTS",
     "LinearToothSide",
     "MirrorToothSideGen",
+    "OctoidToothSide",
+    "OctoidUndercutToothSide",
     "ModContext",
     "Offset_WF",
     "OverlayLaw",
@@ -80,4 +92,5 @@ __all__ = [
     "ToothSideGen",
     "WidthFunc",
     "WidthLaw",
+    "straight_extrusion",
 ]

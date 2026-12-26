@@ -1159,6 +1159,7 @@ class TransformedCurve(Curve):
 
     def __init__(self, transform: PointTransform, curve: Curve, active=True):
         affine = AffineTransform.coerce(transform)
+        label = curve.label  # the wrapper's own label, not its target's
         # nested wrappers with affine transforms collapse into one
         if (
             affine is not None
@@ -1171,7 +1172,7 @@ class TransformedCurve(Curve):
         self.target_curve: Curve = copy.deepcopy(curve)
         self.transform: PointTransform = affine if affine is not None else transform
         self._active = active
-        self.label: str = curve.label
+        self.label: str = label
         self.len_approx_N = getattr(curve, "len_approx_N", 21)
         self._len_map: CurveLenMap | None = None
         self._generic_length = 0.0
@@ -1274,6 +1275,7 @@ class TransformedCurve(Curve):
             result = self.target_curve.transformed(affine @ self.transform)
             if not self._active:
                 result.active = False
+            result.label = self.label
             return result
         return TransformedCurve(transform, self)
 

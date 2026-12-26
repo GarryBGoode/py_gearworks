@@ -1,7 +1,9 @@
 """Gear: a base GearSection swept along the face width by a WidthLaw."""
 
+import types
+import typing
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from typing import Protocol
 
 import numpy as np
@@ -63,6 +65,48 @@ class WidthLaw(Protocol):
         """Return the section at w, derived from the base section."""
         ...
 
+    def validate(self, section: GearSection) -> None:
+        """Raise if the law can't be applied to this base section. Called by Gear."""
+        return None
+
+
+def _is_float_type(hint) -> bool:
+    """Return True for float, or a union (X | Y, Optional) that includes float."""
+    if hint is float:
+        return True
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        return float in typing.get_args(hint)
+    return False
+
+
+def check_path(obj, path: str) -> None:
+    """Raise if a dotted path doesn't lead through dataclasses to a float field.
+
+    ValueError if the path doesn't resolve, NotImplementedError if the leaf is not
+    declared as float (integer, boolean or object parameters can't vary).
+    """
+    *parents, leaf = path.split(".")
+    for i, name in enumerate([*parents, leaf]):
+        where = ".".join(path.split(".")[:i]) or "the section"
+        if not is_dataclass(obj) or name not in {f.name for f in fields(obj)}:
+            raise ValueError(
+                f"'{path}': {where} ({type(obj).__name__}) has no field '{name}'."
+            )
+        if name == leaf:
+            break
+        obj = getattr(obj, name)
+    try:
+        hint = typing.get_type_hints(type(obj))[leaf]
+    except (NameError, TypeError, KeyError):
+        # unresolvable annotation: go by the value
+        value = getattr(obj, leaf)
+        hint = float if isinstance(value, float) else type(value)
+    if not _is_float_type(hint):
+        raise NotImplementedError(
+            f"'{path}' is not a float parameter ({hint}), it can't vary along the "
+            "width for now."
+        )
+
 
 def update_path(obj, path: str, func: Callable):
     """Copy of nested dataclass obj, with func applied to the field at a dotted path."""
@@ -72,16 +116,64 @@ def update_path(obj, path: str, func: Callable):
     return replace(obj, **{name: new_value})
 
 
+def as_stack(funcs: WidthFunc | tuple[WidthFunc, ...]) -> tuple[WidthFunc, ...]:
+    """Return a WidthFunc, or a tuple or list of them, as a tuple."""
+    stack = tuple(funcs) if isinstance(funcs, (tuple, list)) else (funcs,)
+    for func in stack:
+        if not callable(func):
+            raise TypeError(f"A width function has to be callable, got {func!r}.")
+    return stack
+
+
+def apply_stack(stack: tuple[WidthFunc, ...], w: float, base: float) -> float:
+    """Apply the width functions of one path in order: f2(w, f1(w, base))."""
+    for func in stack:
+        base = func(w, base)
+    return base
+
+
 @dataclass
 class OverlayLaw(WidthLaw):
     """Varies section parameters by path, e.g. "placement.z": Offset_WF(func).
 
-    Each function receives the value found in the section passed to section_at().
+    Each path holds a stack of width functions, applied in order: the first receives
+    the value found in the section passed to section_at(), each next one the result
+    of the one before. A single function or a tuple of them can be given; `vary`
+    holds tuples after construction.
+
+    Laws are composed with `+`, which joins the stacks of shared paths (the left
+    operand's functions first) instead of overwriting them. Offsets commute, so the
+    order only matters once gains or overrides are mixed in. Neither operand is
+    changed.
+
+    Paths fixed for the whole gear are rejected when the law is built; that the rest
+    resolve to float fields is checked against the base section (`validate()`), when
+    the Gear is built, since generator and mod fields depend on the actual objects.
+
+    Examples
+    --------
+    >>> extrusion = OverlayLaw({"placement.z": Offset_WF(lambda w: 2 * w)})
+    >>> anchor = OverlayLaw({"placement.z": Offset_WF(lambda w: -1.0)})
+    >>> law = extrusion + anchor
+    >>> len(law.vary["placement.z"])
+    2
     """
 
-    vary: dict[str, WidthFunc]
+    vary: dict[str, WidthFunc | tuple[WidthFunc, ...]]
 
     def __post_init__(self):
+        self.vary = {path: as_stack(funcs) for path, funcs in self.vary.items()}
+        self.check_forbidden()
+
+    def __add__(self, other: "OverlayLaw") -> "OverlayLaw":
+        if not isinstance(other, OverlayLaw):
+            return NotImplemented
+        vary = dict(self.vary)
+        for path, stack in other.vary.items():
+            vary[path] = as_stack(vary.get(path, ())) + as_stack(stack)
+        return OverlayLaw(vary)
+
+    def check_forbidden(self) -> None:
         for path in self.vary:
             if (path + ".").startswith(
                 ("domain.bend.", "domain.range.", "domain.closure.")
@@ -95,10 +187,28 @@ class OverlayLaw(WidthLaw):
                     f"'{path}' can't vary along the width, only placement.yaw and .z."
                 )
 
+    def validate(self, section: GearSection) -> None:
+        """Raise if a path doesn't lead to a float field of the section."""
+        for path in self.vary:
+            check_path(section, path)
+
     def section_at(self, section: GearSection, w: float) -> GearSection:
-        for path, func in self.vary.items():
-            section = update_path(section, path, lambda base, f=func: f(w, base))
+        for path, funcs in self.vary.items():
+            stack = as_stack(funcs)
+            section = update_path(
+                section, path, lambda base, s=stack: apply_stack(s, w, base)
+            )
         return section
+
+    def add_widthfunc(self, path: str, func: WidthFunc | tuple[WidthFunc, ...]) -> None:
+        """Append width functions to the stack of a path, in place."""
+        self.vary[path] = as_stack(self.vary.get(path, ())) + as_stack(func)
+        self.check_forbidden()
+
+
+def straight_extrusion(width: float) -> OverlayLaw:
+    """Width law of a plain extrusion: placement.z from 0 to width (unit module)."""
+    return OverlayLaw({"placement.z": Offset_WF(lambda w: w * width)})
 
 
 @dataclass
@@ -114,7 +224,8 @@ class Gear:
         Base section, the one the width law modifies. Its center frame is the gear
         frame, so its placement has to be identity and its scale 1.
     width_law : WidthLaw
-        Includes the face width, at unit module (b / scale).
+        Includes the face width, at unit module (b / scale). A plain extrusion is
+        `straight_extrusion(b / scale)`.
     scale : float
         Size of the gear, i.e. the module.
     placement : Placement
@@ -128,6 +239,7 @@ class Gear:
 
     def __post_init__(self):
         self.check_base_section()
+        self.width_law.validate(self.section)
 
     def check_base_section(self) -> None:
         """Raise ValueError if the base section is placed or scaled."""

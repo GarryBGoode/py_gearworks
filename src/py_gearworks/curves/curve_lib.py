@@ -38,6 +38,7 @@ __all__ = [
     "RationalBezierChain",
     "CycloidCurve",
     "CycloidConicCurve",
+    "CycloidLineCurve",
 ]
 
 
@@ -1101,3 +1102,55 @@ class CycloidConicCurve(AnalyticCurve):
     def arc_length_at(self, t):
         """Return the exact arc length antiderivative F(t), without v_offs."""
         return fg.cycloid_cone_arc_length(t, rb=self.rb, rc=self.rc, C=self.C)
+
+
+class CycloidLineCurve(AnalyticCurve):
+    """Cycloid of a circle rolling on a straight line, the Y axis.
+
+    The limit of CycloidCurve for an infinite base circle, but the parameter is the
+    rolling circle's own angle. rc > 0 rolls on the +X side, rc < 0 on the -X side.
+    With v_offs, the curve is the trochoid of a point attached to the rolling circle.
+    Exact arc length and derivatives.
+    """
+
+    def __init__(
+        self,
+        rc: float = 1,
+        y_offs: float = 0,
+        v_offs=ORIGIN,
+        z_offs: float = 0,
+        t0=0,
+        t1=1,
+        active=True,
+        enable_vectorize=False,
+    ):
+        self.rc = rc
+        self.y_offs = y_offs
+        self.v_offs = v_offs
+        self.z_offs = z_offs
+
+        super().__init__(
+            self.cycloid_func,
+            active=active,
+            t0=t0,
+            t1=t1,
+            enable_vectorize=enable_vectorize,
+        )
+
+    def cycloid_func(self, t):
+        """Evaluate the cycloid at rolling angle(s) t."""
+        return fg.cycloid_line(
+            t, rc=self.rc, y_offs=self.y_offs, v_offs=self.v_offs, z_offs=self.z_offs
+        )
+
+    def natural_derivative(self, t, n=1):
+        """Return the exact n-th derivative in rolling angle t."""
+        return fg.cycloid_line_derivative(t, rc=self.rc, v_offs=self.v_offs, n=n)
+
+    def speed(self, t):
+        """Return the exact speed ``|dp/dt|`` at rolling angle(s) t."""
+        return fg.cycloid_line_speed(t, rc=self.rc, v_offs=self.v_offs)
+
+    def arc_length_at(self, t):
+        """Return the exact arc length antiderivative F(t)."""
+        return fg.cycloid_line_arc_length(t, rc=self.rc, v_offs=self.v_offs)

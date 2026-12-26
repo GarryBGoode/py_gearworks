@@ -46,6 +46,9 @@ __all__ = [
     "cycloid_circle_speed",
     "cycloid_circle_arc_length",
     "cycloid_line",
+    "cycloid_line_derivative",
+    "cycloid_line_speed",
+    "cycloid_line_arc_length",
     "cycloid_cone",
     "involute_sphere_derivative",
     "involute_sphere_speed",
@@ -653,6 +656,54 @@ def involute_circle_arc_length_inverse(
     return t[()] if t.ndim == 0 else t
 
 
+def involute_function(alpha: float | np.ndarray) -> float | np.ndarray:
+    """inv(alpha) = tan(alpha) - alpha, the involute function of gear geometry.
+
+    The polar angle of an involute point, measured from the start of the involute on
+    the base circle, where the pressure angle is alpha.
+    """
+    return np.tan(alpha) - alpha
+
+
+def involute_circle_roll_at_radius(
+    rho: float | np.ndarray,
+    r: float = 1,
+    v_offs: np.ndarray = ORIGIN,
+    branch: int = 1,
+) -> float | np.ndarray:
+    """Roll angle t where involute_circle(t, r, v_offs=v_offs) is at radius rho.
+
+    |p(t)|^2 = (r + v_offs[0])^2 + u^2 with u = v_offs[1] - r t, so u = -+sqrt(rho^2
+    - (r + v_offs[0])^2). The radius is smallest, r + v_offs[0], at u = 0, and grows
+    towards both sides of it.
+
+    For a trochoid, r is the pitch radius and v_offs the rack point that traces it,
+    (h, p) relative to the pitch point (see involute_circle()).
+
+    Parameters
+    ----------
+    rho : float or np.ndarray
+        Radius (distance from the circle center). Below the smallest radius the
+        lowest point is returned.
+    r : float
+        Base circle radius.
+    v_offs : np.ndarray
+        (3,) offset vector, see involute_circle().
+    branch : int
+        +1: the branch t >= v_offs[1] / r (the plain involute's own branch, t >= 0
+        for v_offs = 0). -1: the branch t <= v_offs[1] / r.
+
+    Returns
+    -------
+    float or np.ndarray
+        Roll angle(s), the shape of rho.
+    """
+    a = r + v_offs[0]
+    u = np.sqrt(np.maximum(np.asarray(rho, dtype=float) ** 2 - a**2, 0.0))
+    t = (v_offs[1] + branch * u) / r
+    return t[()] if t.ndim == 0 else t
+
+
 def cycloid_circle_derivative(
     t: float | np.ndarray,
     rb: float = 1,
@@ -761,11 +812,93 @@ def cycloid_circle_arc_length(
 def cycloid_line(
     t: float | np.ndarray,
     rc: float = 1,
-    angle: float = 0,
+    y_offs: float = 0,
     v_offs: np.ndarray = ORIGIN,
     z_offs: float = 0,
-):
-    pass
+) -> np.ndarray:
+    """Point(s) of the cycloid of a circle rc rolling on the Y axis, vectorized.
+
+    p(t) = rc RIGHT + rc t UP + Rz(t) (rc LEFT + v_offs) + y_offs UP + z_offs OUT,
+    without offsets rc (1 - cos(t), t - sin(t)). It is the limit of cycloid_circle()
+    for rb -> infinity, moved by -rb RIGHT, with t the angle of the rolling circle
+    (t rb / rc there).
+
+    Parameters
+    ----------
+    t : float or np.ndarray
+        Rolling circle angle(s), scalar or (N,).
+    rc : float
+        Rolling circle radius. rc > 0 rolls on the +X side of the line, towards +Y for
+        growing t; rc < 0 on the -X side, towards -Y.
+    y_offs : float
+        Position of the starting point on the line.
+    v_offs : np.ndarray
+        (3,) offset vector for the trochoid, rotates with the rolling circle.
+    z_offs : float
+        Offset in the z direction.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) for scalar t, (N, 3) for (N,) t.
+    """
+    t = np.asarray(t, dtype=float)
+    center = rc * RIGHT + (rc * t + y_offs)[..., np.newaxis] * UP
+    v1 = rc * LEFT + np.asarray(v_offs, dtype=float)
+    return center + rotate_xy(v1, t) + z_offs * OUT
+
+
+def cycloid_line_derivative(
+    t: float | np.ndarray,
+    rc: float = 1,
+    v_offs: np.ndarray = ORIGIN,
+    n: int = 1,
+) -> np.ndarray:
+    """n-th derivative (n >= 1) of cycloid_line() with respect to t.
+
+    Rz(t + n pi/2) d with d = rc LEFT + v_offs, plus rc UP for n = 1.
+    """
+    d = (rc * LEFT + np.asarray(v_offs, dtype=float)) * np.array([1.0, 1.0, 0.0])
+    turned = rotate_xy(d, np.asarray(t, dtype=float) + n * PI / 2)
+    return turned + rc * UP if n == 1 else turned
+
+
+def _cycloid_line_speed_coeffs(
+    rc: float, v_offs: np.ndarray
+) -> tuple[float, float, float]:
+    """(A, B, phi) of the speed |p'(t)| = sqrt(A + B cos(t + phi)), B >= 0."""
+    d_x, d_y = v_offs[0] - rc, v_offs[1]
+    d_len = np.hypot(d_x, d_y)
+    phi = np.arctan2(d_y, d_x)
+    if rc < 0:
+        phi += PI
+    return rc**2 + d_len**2, 2 * abs(rc) * d_len, phi
+
+
+def cycloid_line_speed(
+    t: float | np.ndarray, rc: float = 1, v_offs: np.ndarray = ORIGIN
+) -> float | np.ndarray:
+    """|d/dt cycloid_line()|, 2 |rc sin(t / 2)| for the plain cycloid."""
+    a_coeff, b_coeff, phi = _cycloid_line_speed_coeffs(rc, v_offs)
+    t = np.asarray(t, dtype=float)
+    return np.sqrt(np.maximum(a_coeff + b_coeff * np.cos(t + phi), 0))
+
+
+def cycloid_line_arc_length(
+    t: float | np.ndarray, rc: float = 1, v_offs: np.ndarray = ORIGIN
+) -> float | np.ndarray:
+    """Arc length antiderivative F(t) of cycloid_line().
+
+    F(t) = 2 sqrt(A + B) E((t + phi) / 2 | m), m = 2B / (A + B), as in
+    cycloid_circle_arc_length() with k = 1. The plain cycloid has m = 1.
+    """
+    a_coeff, b_coeff, phi = _cycloid_line_speed_coeffs(rc, v_offs)
+    t = np.asarray(t, dtype=float)
+    total = a_coeff + b_coeff
+    if total == 0:
+        return np.zeros_like(t)[()]
+    m = min(2 * b_coeff / total, 1.0)
+    return 2 * np.sqrt(total) * ellipeinc((t + phi) / 2, m)
 
 
 def cycloid_cone(
@@ -880,6 +1013,53 @@ def _involute_sphere_frame(
     v1 = _rotation_y(-PI / 2 * c_sig) @ np.asarray(v_offs, dtype=float) + R * RIGHT
     G = _rotation_y((PI / 2 - beta) * c_sig)
     return G, r / R, v1, np.cos(beta)
+
+
+def involute_sphere_offset(
+    point: np.ndarray, r: float = 1, C: float = 0.5, z_offs: float = 0
+) -> np.ndarray:
+    """Offset that puts involute_sphere() at `point` for t = 0 and angle = 0.
+
+    The inverse of v_offs -> involute_sphere(0, r, C, 0, v_offs, z_offs). For a
+    spherical trochoid, r is the pitch circle radius and `point` the point of the
+    rolling crown gear that traces it, given where it is at t = 0.
+
+    Parameters
+    ----------
+    point : np.ndarray
+        (3,) point on the sphere.
+    r, C, z_offs : float
+        As in involute_sphere(), C != 0.
+
+    Returns
+    -------
+    np.ndarray
+        (3,) v_offs.
+    """
+    G, _, _, _ = _involute_sphere_frame(r, C, ORIGIN)
+    R = 1 / np.abs(C)
+    z_center = np.sqrt(R**2 - r**2) * np.sign(C) + z_offs
+    v1 = G.T @ (np.asarray(point, dtype=float) - z_center * OUT)
+    return _rotation_y(PI / 2 * np.sign(C)) @ (v1 - R * RIGHT)
+
+
+def involute_sphere_turning_roll(r: float, C: float, v_offs: np.ndarray) -> float:
+    """Roll angle where the point of a spherical trochoid is closest to the axis.
+
+    That is where the point passes the meridian plane of the contact point: its
+    azimuth in the rolling body's frame (v1 of _involute_sphere_frame()) is rolled
+    back to zero. The trochoid's turning point in height; for the plain spherical
+    involute (v_offs = 0) it is t = 0.
+
+    Parameters
+    ----------
+    r, C : float
+        As in involute_sphere(), C != 0.
+    v_offs : np.ndarray
+        (3,) offset vector, see involute_sphere().
+    """
+    _, k, v1, _ = _involute_sphere_frame(r, C, v_offs)
+    return float(np.arctan2(v1[1], v1[0]) / k)
 
 
 def involute_sphere_derivative(
@@ -1021,7 +1201,11 @@ def _cycloid_cone_frame(
     """
     R = 1 / np.abs(C)
     c_sig = np.sign(C)
-    gamma1 = np.arcsin(rb / R)
+    ratio = rb / R
+    if abs(ratio - 1) < 1e-14:
+        # flat base cone (crown gear): R = 1 / |C| is rounded, arcsin(1 + eps) is nan
+        ratio = 1.0
+    gamma1 = np.arcsin(ratio)
     gamma2 = np.arcsin(rc / R)
     G = _rotation_y(-c_sig * (gamma1 + gamma2))
     c0 = rb * RIGHT + G @ (RIGHT * rc)

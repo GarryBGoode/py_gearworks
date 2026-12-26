@@ -55,4 +55,6 @@ del _const
 
 # Labels
 LABEL_INVOLUTE_FLANK = "involute_flank"
+LABEL_OCTOID_FLANK = "octoid_flank"
+LABEL_CYCLOID_FLANK = "cycloid_flank"
 LABEL_UNDERCUT = "undercut"

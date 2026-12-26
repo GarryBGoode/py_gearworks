@@ -181,12 +181,19 @@ def mesh_offsets():
 def helical_gears():
     # a test of helical gears meshing with different helix angles
     # z_anchor=0.5 places the gear symmetrically on the XY plane, makes meshing easier
+    helix_angle = 30 * PI / 180
     start = time.time()
     gear0 = HelicalGear(number_of_teeth=12, helix_angle=0, height=15, z_anchor=0.5)
-    gear1 = HelicalGear(number_of_teeth=12, helix_angle=PI / 4, height=15, z_anchor=0.5)
+    gear1 = HelicalGear(
+        number_of_teeth=12, helix_angle=helix_angle, height=15, z_anchor=0.5
+    )
     gear2 = HelicalGear(number_of_teeth=24, helix_angle=0, height=15, z_anchor=0.5)
-    gear3 = HelicalGear(number_of_teeth=12, helix_angle=PI / 4, height=15, z_anchor=0.5)
-    gear4 = HelicalGear(number_of_teeth=24, helix_angle=PI / 4, height=15, z_anchor=0.5)
+    gear3 = HelicalGear(
+        number_of_teeth=12, helix_angle=helix_angle, height=15, z_anchor=0.5
+    )
+    gear4 = HelicalGear(
+        number_of_teeth=24, helix_angle=helix_angle, height=15, z_anchor=0.5
+    )
     gear1.mesh_to(gear2, target_dir=LEFT)
     gear0.mesh_to(gear1, target_dir=LEFT)
     gear3.mesh_to(gear2, target_dir=RIGHT)
@@ -569,4 +576,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(bevel_gear(), deviation=0.1, angular_tolerance=0.2)
+    show(helical_gears(), deviation=0.1, angular_tolerance=0.2)

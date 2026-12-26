@@ -1,6 +1,6 @@
 """Tooth profile mechanism: tooth side generators, profile slots, trim, mods.
 
-The generators are in flanks.py, the mods in profile_mods.py (CODING_CONVENTIONS 2.4).
+The generators are in flanks/, the mods in profile_mods.py (CODING_CONVENTIONS 2.4).
 """
 
 from collections.abc import Callable
@@ -34,8 +34,9 @@ class ToothSideGen(Protocol):
 class DomainToothSideGen(ToothSideGen, Protocol):
     """Tooth side generator that is defined on a GearDomain, and can't do without it.
 
-    Implementations handle every kind of domain: external gear, rack and inside ring
-    (sign of kappa), on a plane or a sphere (gamma).
+    Implementations aim to handle every kind of domain: external gear, rack and inside
+    ring (sign of kappa), on a plane or a sphere (gamma). A kind not covered yet
+    raises NotImplementedError, and the implementation's docstring says which.
     """
 
     def gen_tooth_curve(

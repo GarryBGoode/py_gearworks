@@ -355,6 +355,10 @@ def recommend_n_points(curve, tol: float = FIT_TOLERANCE) -> int:
             return spherical_undercut_n_points(dt, tol)
         # spherical involute flanks: no data yet, octoid rule assumed
         return octoid_n_points(dt, tol)
+    if isinstance(curve, crv.CycloidLineCurve):
+        # t is the rolling angle itself; planar rule, never straight
+        _, _, dt = _roll_range(curve)
+        return cycloid_n_points(abs(dt), tol=tol)
     if isinstance(curve, (crv.CycloidCurve, crv.CycloidConicCurve)):
         # conic cycloids: no data yet, planar rule assumed
         _, _, dt = _roll_range(curve)
@@ -501,12 +505,39 @@ def recommend_n_points_vert(gear, tol: float = FIT_TOLERANCE, options=None) -> i
     -------
     int
     """
-    target = VERTICAL_RULE_MARGIN * VERTICAL_BUDGET * tol
     n_vert = 2
     for k in range(len(gear.z_vals) - 1):
         paths = flank_reference_trajectories(gear, gear.z_vals[k], gear.z_vals[k + 1])
-        for n in range(n_vert, MAX_N_POINTS_VERT + 1):
-            if trajectory_fit_error(paths, n, options) <= target:
-                break
-        n_vert = max(n_vert, n)
+        n_vert = n_points_vert_for_trajectories(paths, tol, options, n_min=n_vert)
     return n_vert
+
+
+def n_points_vert_for_trajectories(
+    trajectories, tol: float = FIT_TOLERANCE, options=None, n_min: int = 2
+) -> int:
+    """Smallest n_points_vert whose emulated surface fit follows the trajectories.
+
+    The vertical part of the error budget, with the rule margin:
+    ``VERTICAL_RULE_MARGIN * VERTICAL_BUDGET * tol``. ``MAX_N_POINTS_VERT`` if none
+    is good enough.
+
+    Parameters
+    ----------
+    trajectories : Callable[[np.ndarray], np.ndarray]
+        u, shape (k,), -> points, shape (k, 3 * n_paths), see
+        ``trajectory_fit_error``.
+    tol : float
+        Deviation target, module units.
+    options : SurfaceFitOptions, optional
+    n_min : int
+        Start of the search.
+
+    Returns
+    -------
+    int
+    """
+    target = VERTICAL_RULE_MARGIN * VERTICAL_BUDGET * tol
+    for n in range(n_min, MAX_N_POINTS_VERT + 1):
+        if trajectory_fit_error(trajectories, n, options) <= target:
+            return n
+    return MAX_N_POINTS_VERT

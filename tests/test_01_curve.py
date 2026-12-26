@@ -86,6 +86,11 @@ def _analytic_curves():
         "trochoid": crv.CycloidCurve(
             rb=3, rc=0.5, v_offs=np.array([0.1, 0.05, 0]), t0=-0.3, t1=0.9
         ),
+        "line_cycloid": crv.CycloidLineCurve(rc=0.5, y_offs=0.3, t0=0, t1=2.5),
+        "line_cycloid_neg": crv.CycloidLineCurve(rc=-0.5, t0=0, t1=2.5),
+        "line_trochoid": crv.CycloidLineCurve(
+            rc=-0.5, v_offs=np.array([0.1, 0.05, 0]), t0=-0.3, t1=2
+        ),
         "arc": crv.ArcCurve(radius=1.5, angle=2.0, center=np.array([1.0, 2, 0])),
         "line": crv.LineCurve(np.array([0.0, 0, 0]), np.array([1.0, 2, 3])),
         "sph_involute": crv.SphericalInvoluteCurve(
@@ -416,3 +421,43 @@ def test_arc_trimmed_length():
 
 if __name__ == "__main__":
     test_curve_chain()
+
+
+@pytest.mark.parametrize("branch", [1, -1])
+@pytest.mark.parametrize(
+    "r, v_offs",
+    [(3.0, ORIGIN), (4.0, np.array([-1.25, -1.24, 0.0])), (10.0, np.array([0.3, 0.5, 0]))],
+)
+def test_involute_circle_roll_at_radius(r, v_offs, branch):
+    import py_gearworks.functions as fn
+
+    rho_min = r + v_offs[0]
+    rho = rho_min + np.array([0.0, 0.1, 1.0, 3.0])
+    t = fn.involute_circle_roll_at_radius(rho, r, v_offs, branch=branch)
+    points = fn.involute_circle(t, r, v_offs=v_offs)
+    np.testing.assert_allclose(np.linalg.norm(points, axis=1), rho, rtol=1e-12)
+    # the branch: on which side of the lowest point (u = 0) the roll angle is
+    assert np.all(branch * (t - v_offs[1] / r) >= 0)
+    assert fn.involute_circle_roll_at_radius(rho_min - 0.5, r, v_offs) == pytest.approx(
+        v_offs[1] / r
+    )
+
+
+def test_involute_function():
+    import py_gearworks.functions as fn
+
+    alpha = np.deg2rad(20)
+    assert fn.involute_function(alpha) == pytest.approx(0.014904383867336446)
+    # polar angle of the involute point at radius r_b / cos(alpha)
+    t = np.tan(alpha)
+    point = fn.involute_circle(t, r=2.0)
+    assert np.arctan2(point[1], point[0]) == pytest.approx(fn.involute_function(alpha))
+
+
+def test_transformed_curve_keeps_label():
+    """A label set on a TransformedCurve survives further transforms."""
+    shift = crv.AffineTransform(linear=np.eye(3), offset=np.array([1.0, 0, 0]))
+    curve = crv.InvoluteCurve(r=4, t0=0, t1=0.5).transformed(shift)
+    curve.label = "outer"
+    assert curve.transformed(shift).label == "outer"
+    assert crv.TransformedCurve(shift, curve).label == "outer"

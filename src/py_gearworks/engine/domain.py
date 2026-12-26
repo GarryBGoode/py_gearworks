@@ -14,7 +14,7 @@ import py_gearworks.functions as fn
 from py_gearworks.defs import DELTA, ORIGIN, OUT, PI
 
 
-@dataclass
+@dataclass(frozen=True)
 class Placement:
     """Rotation, then translation. Float fields, so a WidthLaw can vary them by path.
 
@@ -102,9 +102,23 @@ class ToothRange:
     start: float
     span: float | int
 
+    def __post_init__(self):
+        if self.span <= 0:
+            raise ValueError(f"A ToothRange needs a positive span, got {self}.")
+        halves = 2 * np.array([self.start, self.end])
+        if np.any(np.abs(halves - np.round(halves)) > DELTA):
+            raise NotImplementedError(
+                "A ToothRange can only start and end at whole or half phases for now, "
+                f"got {self}."
+            )
+
     @property
     def end(self) -> float:
         return self.start + self.span
+
+    def half_phases(self) -> tuple[int, int]:
+        """Start and end, counted in half phases: tooth middles even, gaps odd."""
+        return int(round(2 * self.start)), int(round(2 * self.end))
 
 
 @dataclass(frozen=True)
@@ -123,11 +137,21 @@ class Closure:
             raise ValueError(f"Closure lengths can't be negative: {self}.")
 
 
-@dataclass
+@dataclass(frozen=True)
 class HLimits:
+    """Signed heights of the addendum, dedendum and outside lines, h_o < h_d < h_a.
+
+    A standard tooth has h_d < 0. The GearDomain checks that they stay on the near
+    side of the gear axis.
+    """
+
     h_a: float
     h_d: float
     h_o: float
+
+    def __post_init__(self):
+        if not self.h_o < self.h_d < self.h_a:
+            raise ValueError(f"HLimits need h_o < h_d < h_a, got {self}.")
 
 
 @dataclass(frozen=True)
@@ -194,8 +218,14 @@ class Bend:
         return Placement(yaw=angle)
 
 
-@dataclass
+@dataclass(frozen=True)
 class GearDomain:
+    """Bend, tooth range, limits and gamma of one section, at unit module.
+
+    Checked on construction: every limit stays on the near side of the gear axis
+    (1 + kappa h > 0 on a plane), and teeth and closure fit on the gear.
+    """
+
     range: ToothRange
     bend: Bend
     gamma: float
@@ -203,18 +233,16 @@ class GearDomain:
     closure: Closure | None = None
     """None: fill up the circle, half before and half after. Nothing for a rack."""
 
-    def resolved_closure(self) -> Closure:
-        """Return the closure, with the default worked out."""
-        if self.closure is not None:
-            return self.closure
-        if self.bend.kappa == 0:
-            return Closure(0.0, 0.0)
-        # overlapping teeth are reported by is_complete()
-        rest = max(abs(self.bend.z_equiv) - self.range.span, 0.0)
-        return Closure(rest / 2, rest / 2)
-
-    def is_complete(self) -> bool:
-        """Return True if teeth and closure together go around the full circle."""
+    def __post_init__(self):
+        if self.bend.kappa != 0:
+            limits = self.h_limits
+            for name in ("h_a", "h_d", "h_o"):
+                h = getattr(limits, name)
+                if self.axis_distance(h) <= DELTA:
+                    raise ValueError(
+                        f"{name}={h} reaches or passes the gear axis "
+                        f"(pitch radius {self.r}, gamma {self.gamma})."
+                    )
         closure = self.resolved_closure()
         total = closure.before + self.range.span + closure.after
         z = abs(self.bend.z_equiv)
@@ -223,7 +251,58 @@ class GearDomain:
                 f"Teeth and closure take up {total} tooth pitches, but only {z} fit "
                 "on the gear."
             )
-        return bool(total > z - DELTA)
+
+    def inside_out(self) -> "GearDomain":
+        """Return the complement: the domain whose teeth are this one's gaps.
+
+        An external gear becomes an inside ring and vice versa: kappa and gamma
+        change sign (same pitch circle, the cone mirrored in z), and so does h, so
+        the addendum and dedendum swap, h_a' = -h_d and h_d' = -h_a. The outside line
+        has no counterpart (it would land above the new addendum); h_o' keeps its
+        distance below the dedendum, h_d' - h_o' = h_d - h_o.
+
+        Tooth range and closure are copied unchanged. The complement's tooth k is at
+        this domain's gap, half a turn and half a pitch away, see the inside ring
+        sides in flanks/involute.py.
+        """
+        limits = self.h_limits
+        h_d = -limits.h_a
+        return GearDomain(
+            range=self.range,
+            bend=Bend(-self.bend.kappa),
+            gamma=-self.gamma,
+            h_limits=HLimits(
+                h_a=-limits.h_d, h_d=h_d, h_o=h_d - (limits.h_d - limits.h_o)
+            ),
+            closure=self.closure,
+        )
+
+    def axis_distance(self, h: float) -> float:
+        """Distance of the point (h, 0, 0) from the gear axis, measured towards +h.
+
+        Positive on the near side of the axis, where the hpv map is valid: on a plane
+        that is 1 + kappa h > 0. Infinite for a rack.
+        """
+        if self.bend.kappa == 0:
+            return float("inf")
+        x = self.hpv_to_xyz_unit(np.array([h, 0.0, 0.0]))[0]
+        return float(np.sign(self.r) * (x + self.r))
+
+    def resolved_closure(self) -> Closure:
+        """Return the closure, with the default worked out."""
+        if self.closure is not None:
+            return self.closure
+        if self.bend.kappa == 0:
+            return Closure(0.0, 0.0)
+        # overlapping teeth are rejected in __post_init__
+        rest = max(abs(self.bend.z_equiv) - self.range.span, 0.0)
+        return Closure(rest / 2, rest / 2)
+
+    def is_complete(self) -> bool:
+        """Return True if teeth and closure together go around the full circle."""
+        closure = self.resolved_closure()
+        total = closure.before + self.range.span + closure.after
+        return bool(total > abs(self.bend.z_equiv) - DELTA)
 
     @property
     def radius_sphere(self) -> float:
@@ -300,12 +379,9 @@ class GearDomain:
     def phase_center(self, points: np.ndarray) -> float | np.ndarray:
         """Compute the phase of a points defined in center frame.
 
-        The phase is the pitch coordinate in tooth units, p / PI (p is arc length).
-        Returned modulo one tooth, in [0, 1).
+        See `phase_unit()`.
         """
-        t = self.xyz_to_hpv_unit(self.bend.c2u(points))[..., 1] / PI
-        ph = t - np.floor(t)
-        return ph
+        return self.phase_unit(self.bend.c2u(points))
 
     def h_of_s(self, curve: crv.Curve, s: float) -> float:
         """Height h of a unit-frame curve at parameter s (may be outside [0, 1])."""
@@ -321,13 +397,22 @@ class GearDomain:
         The curve is assumed monotone in h. If h is beyond the curve's ends, the
         bracket grows past [0, 1] and the result is an extension (s < 0 or s > 1),
         using the curve's own extrapolation.
+
+        An end within `end_tol` of h counts as reaching it. A curve that ends at an h
+        extremum (a trochoid at its lowest point) can't be extrapolated beyond it,
+        it turns back.
         """
+        end_tol = 1e-12
 
         def f(s):
             return self.h_of_s(curve, s) - h
 
         a, b = 0.0, 1.0
         fa, fb = f(a), f(b)
+        if abs(fa) <= end_tol:
+            return a
+        if abs(fb) <= end_tol:
+            return b
         width = 1.0
         for _ in range(max_expand):
             if fa * fb <= 0:
@@ -341,15 +426,6 @@ class GearDomain:
                 fb = f(b)
             width *= 2
         raise ValueError(f"Tooth side does not reach h={h} within its extrapolation.")
-
-    def outside_h(self) -> float:
-        """Return h_o, checked to be usable as the outside line."""
-        limits = self.h_limits
-        if limits.h_o >= limits.h_d:
-            raise ValueError(f"h_o has to be below h_d, got {limits}.")
-        if self.gamma == 0 and 1 + self.bend.kappa * limits.h_o <= 0:
-            raise ValueError(f"h_o={limits.h_o} reaches the gear center.")
-        return limits.h_o
 
     def move_to_h_unit(self, point: np.ndarray, h: float) -> np.ndarray:
         """Return the unit-frame point moved to height h, keeping p and v."""

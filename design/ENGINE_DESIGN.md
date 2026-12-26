@@ -1,10 +1,9 @@
 # Engine design
 
 Foundation of the new geometry engine: what a gear is, in construction terms, and
-how the pieces relate. Worked out in discussion before M3a; to be synced into
-[REWORK_PLAN.md](REWORK_PLAN.md) (mainly 2.2, 2.3, 2.5) and
-[GEOM_CONVENTIONS.md](GEOM_CONVENTIONS.md) once settled. Where they disagree, this
-file is newer.
+how the pieces relate. Worked out in discussion in place of M3a. Summarized in
+[REWORK_PLAN.md](REWORK_PLAN.md) section 2 (synced 2026-12-23) and
+[GEOM_CONVENTIONS.md](GEOM_CONVENTIONS.md). Where they disagree, this file is newer.
 
 Status legend as in the plan: **[open]** under discussion, **[proposed]**
 recommendation awaiting decision or trial, **[decided]** agreed.
@@ -28,7 +27,7 @@ placement.
 | `h` | height coordinate | hpv coordinate from dedendum to addendum (section 2.5). | [decided] |
 | `p` | pitch coordinate | hpv coordinate from one tooth to the next, as arc length along the pitch circle: one tooth is `π` (section 2.5). | [decided] |
 | phase | phase | Pitch position in tooth units, `p / π`: one tooth is 1 (section 2.5). | [decided] |
-| `v` | normal coordinate | Distance off the carrier surface (section 2.5). Not `w`: `v` is a length, `w` is normalized to [0, 1]. | [decided] |
+| `v` | normal coordinate | Distance off the carrier surface (section 2.5). Not `w`: `v` is a length, `w` is normalized to [0, 1]. Two references: in section-local hpv, off the section's own carrier (`v ≈ 0` on the surface); along the width, off the base section's carrier, in the gear frame (`PitchSurface.v_at_w`, 4.5). | [decided] |
 
 
 ### 1.2 Objects and concepts
@@ -37,18 +36,20 @@ placement.
 |---|---|---|
 | `Bend` | Signed curvature of the gear: gear, rack or inside ring (2.2). Same for the whole gear. | [decided] |
 | `ToothRange` | Which teeth exist, as a continuous range in phase (2.3). Same for the whole gear. | [decided] |
-| `Domain` | Bend + limits + γ: answers geometric questions in the unit frame, independent of the flank shape (2.5). | [decided] |
+| `GearDomain` | Bend + tooth range + limits + γ + closure: answers geometric questions in the unit frame, independent of the flank shape (2.5). "Domain" for short. | [decided] |
 | `GearSection` | A valid 2D gear on a carrier surface (section 2). | [decided] |
 | `Gear` | A 3D gear: a `GearSection` swept by a `WidthLaw`, with body, scale and placement (section 3). | [decided] |
 | `WidthLaw` | How the section changes along the face width (section 4). Default: straight extrusion. | [decided] |
 | `WidthFunc` | How one section parameter varies: `(w, base) -> value` (4.2). | [decided] |
+| paramap | Parameter map: an adapter from user-level parameters to width-law entries, usually several paths at once (4.5). Library, not engine. | [decided] |
+| `PitchSurface` | The backbone paramap: the pitch cylinder or pitch cone between the gear's ends. Places the sections along the width, and is the shared context (`v_at_w`, `scale_at_w`, `radius_at_w`) the other paramaps are built from (4.5). Not `Sweep`: that is the whole gear, and a build123d / OCCT operation. | [decided] |
 | modifier | A named building block of a `WidthLaw`: `Helix`, `Herringbone`, `Crowning`, ... | [rejected] |
 
 We'll make families of WidthFuncs for common tasks, such as helical stuff, but I wouldn't name them here.
 
 | Term | Meaning | Status |
 |---|---|---|
-| `Placement` | Rotation + translation, stored as yaw, pitch, roll, x, y, z. On `Gear` (world, mutable) and on `GearSection` (gear frame, varied by the `WidthLaw`) (3.4). | [decided] |
+| `Placement` | Rotation + translation, stored as yaw, pitch, roll, x, y, z. On `Gear` (world, reassigned to move the gear) and on `GearSection` (gear frame, varied by the `WidthLaw`) (3.4). | [decided] |
 | carrier surface | The surface a `GearSection` lies on: plane, sphere (cone of angle γ). | [decided] |
 | `HLimits` | `h_a`, `h_d`, `h_o` contained in `HLimits` dataclass. These are parameters for lines of constant `h`. Signed h-coordinates, checked `h_o < h_d < h_a` (2.5). | [decided] |
 | `ToothSide` | One flank as a generator produces it: role-labelled, monotone in `h` (2.7). Primary and secondary. | [proposed] |
@@ -140,8 +141,13 @@ pair types the mating section's unit frame is the first one rotated by π.
 **Material side.** The tooth points to +X in the unit frame for gears, racks and
 inside rings alike, so material is always on the −h side of the dedendum. This
 replaces the `inside` flag and most of the inside-ring branching in today's code.
-*To verify in M3a: whether tooth side generators (involute first) are smooth in κ,
-so inside ring and rack flanks come out of the same formula.*
+
+Smoothness in κ, checked on `InvoluteToothSide` (TODO.md): the geometry is
+continuous through κ = 0 (the side's distance from the rack line is ~4.3 κ, linear
+down to κ = 1e-8), but the code still branches for the rack, and below ~1e-9 float
+cancellation takes over. Inside rings come out of the same formula; the undercut and
+octoid sides build an inside ring from its complement external gear
+(`GearDomain.inside_out()`): the same shape, as a cutout.
 
 **Rotation sign.** Tooth index grows towards +p, i.e. +Y in the unit frame. For an
 external gear that is positive rotation, for an inside ring it is a negative angle
@@ -149,8 +155,9 @@ external gear that is positive rotation, for an inside ring it is a negative ang
 proceeds anti-clockwise" is replaced by "tooth counting proceeds towards +p".
 
 Complete gear: `before + ToothRange.span + after == |z_equiv|` (within `DELTA`), with
-the `Closure` lengths (2.8). More than `|z_equiv|` overlaps and raises. It's a `Domain`
-check, as it needs all three. `z_equiv` doesn't have to be an integer: 13 teeth and
+the `Closure` lengths (2.8). More than `|z_equiv|` overlaps and raises when the
+`GearDomain` is built, as the check needs all three; `is_complete()` is then a plain
+predicate. `z_equiv` doesn't have to be an integer: 13 teeth and
 half a tooth of closure complete a `z_equiv = 13.5` gear.
 
 ### 2.3 ToothRange  [decided]
@@ -162,7 +169,7 @@ property.
 - Default `[-0.5, 0.5]`: one tooth with half a root land on each side.
 - The limits are whole or half phases: the range starts and ends at the middle of a
   tooth (integer) or of a gap (half-integer). Anything else raises
-  `NotImplementedError`.
+  `NotImplementedError` when the `ToothRange` is built; the span has to be positive.
 - "Middle" goes by role: the middle of the addendum or dedendum arc, or the sharp tip
   or root. For symmetric teeth that is exactly the phase. An asymmetric sharp tip
   can be slightly off.
@@ -219,16 +226,19 @@ re-centering. Asymmetric teeth usually come in matched pairs anyway.
 
 ### 2.5 Domain  [decided]
 
-Answers questions about the gear's geometry at unit module that don't depend
-on the flank shape. Contains `Bend`, `ToothRange`, `HLimits` and γ.
+`GearDomain` answers questions about the gear's geometry at unit module that don't
+depend on the flank shape. Contains `Bend`, `ToothRange`, `HLimits`, γ and the
+`Closure` (2.8).
 
 `HLimits` holds `h_a`, `h_d`, `h_o` as signed h-coordinates (a standard tooth has
-`h_d < 0`), validated `h_o < h_d < h_a`. Nominal specs keep positive depths as users
-expect them; presets flip the sign.
+`h_d < 0`), validated `h_o < h_d < h_a` on construction. Nominal specs keep positive
+depths as users expect them; presets flip the sign.
 
-The `Domain` adds the checks that need κ: every limit must satisfy `1 + κ h > 0`,
-i.e. stay on the near side of the gear center, where the h-map is valid. For an
-external gear that bounds `h_o` (today silently clamped in
+The `GearDomain` adds the checks that need κ and γ, on construction: every limit
+must stay on the near side of the gear axis, where the h-map is valid
+(`axis_distance(h) > 0`). On a plane that is `1 + κ h > 0`; on a sphere the meridian
+must not reach the pole on the axis (`h > −|R| |γ|` for an external bevel). For an
+external gear that bounds `h_o` (silently clamped in the old
 `generate_reference_circles`), for an inside ring it bounds `h_a`.
 
 hpv coordinates on the carrier surface:
@@ -251,19 +261,27 @@ In these coordinates every gear looks like a rack: the limits are lines of const
 `h`, and the tooth repeat is `p → p + π`
 (phase + 1).
 
-Protocol (draft):
+Protocol, as implemented (`_unit` / `_center` for the frame):
 
-- `xyz_to_hpv()`, `hpv_to_xyz()`; phase query (`p / π mod 1`).
-- Limit curves: pitch, addendum, dedendum, `h_o` line; over the full range and
-  over one tooth.
-- Constant-`p` lines (end caps of a rack or partial gear).
+- `xyz_to_hpv_unit()`, `hpv_to_xyz_unit()` and the `_center` variants (math in
+  `functions.xyz_to_hpv` / `hpv_to_xyz`); `phase_unit()`, `phase_center()`
+  (`p / π mod 1`).
+- Curve queries: `h_of_s()`, `p_of_s()`, `s_at_h()` (extrapolates a side past its
+  ends to reach a height).
+- Lines of constant `h`: `h_curve_unit(p0, p1)` (always towards +p, the long way
+  around if needed), `h_circle_unit(h)`. Pitch, addendum, dedendum and `h_o` lines
+  are these at the respective `h`.
+- Lines of constant `p`: `p_curve_unit(p0, p1)` (end caps of a rack or partial gear).
+- `move_to_h_unit()`, `axis_distance()`, `resolved_closure()`, `is_complete()`.
+- `inside_out()`: the complement domain, whose teeth are this one's gaps (κ, γ and h
+  change sign, `h_a` and `h_d` swap, `h_o` keeps its distance below `h_d`).
 - Pattern transform: one tooth over, `Bend.motion(1)` in the unit frame.
 
 **Bookkeeping, not metric.** hpv coordinates locate things: limits, tooth
 positions, material side, pattern, phase. Metric operations are done on the
 carrier surface itself: flank definition, fillets (a fillet circle is not a circle
 in `(h, p)`), offsets, normals, distances. On a sphere that means great and small
-circles. *To check before M3b: how fillets on the sphere are done today.*
+circles: a fillet is a small circle with a 3D radius, a chamfer a great circle (2.7).
 
 ### 2.6 γ per section  [decided]
 
@@ -271,7 +289,7 @@ circles. *To check before M3b: how fillets on the sphere are done today.*
 globoid worms. `Bend` stays fixed for the whole gear: with the axis along Z and the
 pitch circle radius `1/κ` at unit module, changing γ only changes the cone (sphere
 radius `r / sin γ`), not the tooth step. The tension is in how sections are
-stacked along `w` (the `WidthLaw` bundle, 4.3), not in `Bend`.
+stacked along `w` (the pitch surface, 4.3, 4.5), not in `Bend`.
 
 ### 2.7 Tooth sides, trim, profile modifications  [proposed]
 
@@ -297,15 +315,18 @@ the spec family or the preset.
   generator, so a `WidthLaw` that varies γ can't leave a stale copy behind.
 - The argument is optional, so a simple generator can ignore the `Domain` and be used
   without one. Generators that can't do without it derive from `DomainToothSideGen`:
-  they implement `gen_on_domain(domain)` and are expected to handle every kind of
-  `Domain` (external, rack, inside ring; plane and sphere).
+  they implement `gen_on_domain(domain)` and aim to handle every kind of `Domain`
+  (external, rack, inside ring; plane and sphere). A kind not covered yet raises
+  `NotImplementedError`, and the generator's docstring says which (the involute
+  sides stop at |γ| ≤ π/2).
 - Other generators may cover only some kinds. Such a generator states what it supports (plane only, `κ > 0` only, ...) and raises
   `NotImplementedError` outside it. A sprocket never reads γ and refuses a sphere.
 - Output: a primary-oriented side in the unit frame (below the X axis, dedendum
   towards addendum, near the origin), with role labels (`FLANK`, `UNDERCUT`, ...).
   The secondary side is the same contract, mirrored about X and reversed.
   Symmetric teeth: one generator used twice. Asymmetric: two generators.
-- **Side conventions** (not enforced; trim checks and warns):
+- **Side conventions** (not enforced; trim is to check and warn, *not in the code
+  yet*):
   - A side should be monotone in `h` along `s`, where possible. A generator that
     knows enough to build an undercut removes its own non-monotone parts: the
     swallowtail where the trochoid crosses the involute, and the branch of the
@@ -342,9 +363,15 @@ crossing is a 1D root find of `p_secondary(h) − p_primary(h)` over `h`. Bracke
 sampling, then a scalar solver. The neighbour tooth's primary side is the primary
 side moved by `motion(1)`, i.e. `p + π`.
 
+Implemented as `trim_sides()` (`engine/profile.py`): 16 samples over `[h_d, h_a]`
+(`first_crossing_h`), then `brentq`. Sides that don't reach a limit are extended by
+their own curve's extrapolation (`GearDomain.s_at_h`).
+
 **Tangential meetings** (full-round hob roots, cycloid and Roots tips, sprocket
 roller seats): the sides touch at an `h` extremum, where `dh/ds = 0` and the root
-find in `h` is badly conditioned. Best effort:
+find in `h` is badly conditioned. `CycloidToothSide` avoids it: past the end of the
+cycloid it continues with a 45 deg line, so the sides cross there. For other generators,
+best effort (*not in the code yet*):
 
 - Symmetric teeth: the meeting point is known to lie on the symmetry line (`p = 0`
   at the tip, `p = π/2` at the root). Solve for where the side reaches that `p`,
@@ -432,7 +459,7 @@ ProfileMods(
 - Fixed order: land slots first (tip reduction re-trims), then corners.
 - Symmetric teeth need the same mod in both corners of a pair. A helper builds that
   (`ProfileMods.symmetric(tip=..., root=...)`). Varying both along `w` takes two
-  paths, or a bundle (4.2).
+  paths, or a paramap (4.5).
 - Side slots (`primary`, `secondary`) are reserved, unused for now.
 
 The mods [decided 2026-12-21]:
@@ -534,19 +561,26 @@ The core `Gear` holds:
 
 - the base **`GearSection`**, the one the `WidthLaw` modifies. `Gear` is its only
   owner; the law receives it as an argument (4.2);
-- a **`WidthLaw`**. Default: straight extrusion, `placement.z` linear in `w` up to
-  the unit face width `b / m`. A plain extrusion of the base section is a valid
-  gear;
+- a **`WidthLaw`**, required: the face width has no sensible default.
+  `straight_extrusion(b / m)` is the plain extrusion, `placement.z` linear in `w`
+  up to the unit face width. A plain extrusion of the base section is a valid gear;
 - a **body**: end surface spec (3.3) and `w` stations. Stations here are not for
   fitting in-betweens, but for places of topology change or sharp change in the
-  geometry (herringbone apex);
+  geometry (herringbone apex). *Not in the code yet.*
 - **scale** and **`Placement`**, for the whole gear, independent of the section.
 
+**Mutability.** The value objects are frozen dataclasses: `Placement`, `Bend`,
+`ToothRange`, `Closure`, `HLimits`, `GearDomain`, `GearSection`, the tooth side
+generators, the mods and `ProfileMods`. Changes go through
+`dataclasses.replace`, which is also how the `WidthLaw` works, and which reruns the
+construction checks. `Gear` stays mutable: moving a gear means assigning a new
+`Gear.placement` (or `scale`, `section`, `width_law`).
+
 Caching of unscaled, unplaced sections is a later optimization, not part of M3. It
-needs hashable sections; generators with curve or array parameters (cut
-simulation, custom flank curves) are not hashable and would be left out. Scale and
-placement on `Gear` are kept outside the unit geometry so that a cache never needs
-invalidating when the gear moves.
+needs hashable sections; frozen dataclasses hash by their fields, so generators with
+curve or array parameters (cut simulation, custom flank curves) are not hashable and
+would be left out. Scale and placement on `Gear` are kept outside the unit geometry
+so that a cache never needs invalidating when the gear moves.
 
 `Bend` and `ToothRange` are part of the default section and the `WidthLaw` can't
 vary them (4.2).
@@ -585,15 +619,19 @@ surface. A back cone does not: it cuts tip and root at different `w`.
 - Using the result, to decide in M5: (a) OCCT trim against an exactly placed
   surface, (b) hand OCCT the computed trim curve, (c) make the outermost rows lie
   on the end surface, so no trim is needed.
-- M3: the concept in the body, planes only.
+- M3: the concept in the body, planes only. *Not in the code yet: a gear's ends are
+  its first and last sections.* For these, (c) holds by itself: the end profile lies on
+  the section's carrier surface, plane or sphere, and bounds the end face without
+  trimming (`output/cad.py`). (a) to (c) are still open for any other end surface.
 
 Later idea, not proposed: the meridian is a gear **blank**, which could also own
 the tip cone and bore.
 
 ### 3.4 Placement, scale and frames  [decided]
 
-**`Placement`**: rotation + translation, stored as float fields yaw, pitch, roll,
-x, y, z, so the `WidthLaw` can vary them by path (`"placement.yaw"`). The rotation
+**`Placement`**: rotation + translation, a frozen dataclass of float fields
+`x, y, z, roll, pitch, yaw` (in that positional order), so the `WidthLaw` can vary
+them by path (`"placement.yaw"`). The rotation
 matrix is a derived property. Kernel-neutral (not build123d `Location`), built on
 the `curves` transforms (`crv.AffineTransform`, in `engine/domain.py`).
 
@@ -615,7 +653,8 @@ The same `Placement` type is used at two levels:
 
 - **on `GearSection`**: the section's position in the gear frame. Varied along `w` by
   the `WidthLaw`, restricted to `yaw` and `z` (with the section `scale`);
-- **on `Gear`**: the whole gear in the world. Mutable, all six fields free.
+- **on `Gear`**: the whole gear in the world. All six fields free; the gear is moved
+  by assigning a new `Placement`.
 
 Frames:
 
@@ -623,7 +662,7 @@ Frames:
 2. **Gear frame**: the gear at unit module. Each section is placed by its own
    `scale` (about the gear center), `placement.yaw` and `placement.z`.
    A cone keeps its sections on spheres around one apex by scaling and shifting in
-   z together: that is a bevel bundle of the `WidthLaw` (4.3), not a special
+   z together: that is the pitch cone of the `WidthLaw` (4.3, 4.5), not a special
    transform. γ itself is not used by the transform, like the unit frame that
    doesn't follow the sphere's tangent plane.
 3. **World frame**: × gear scale, then gear `Placement`.
@@ -686,33 +725,24 @@ law.section_at(base_section, w=0.4)   # plain values, variations applied
   frozen dataclasses of values.
 - Tooth side parameters: `primary_side.` in the path, for both sides of a symmetric
   tooth. Asymmetric teeth also have `secondary_side.`.
-- Paths are validated when the law is built (path resolves, leaf is a float field).
-  Non-float leaves raise `NotImplementedError`. Rejected paths:
-  `domain.bend.*`, `domain.range.*` and `domain.closure.*` (fixed for the gear), and placement
-  fields other than `yaw` and `z`.
+- Paths are validated in two steps. When the law is built, paths that may never
+  vary are rejected: `domain.bend.*`, `domain.range.*` and `domain.closure.*`
+  (fixed for the gear), and placement fields other than `yaw` and `z`. When the
+  `Gear` is built, `WidthLaw.validate(section)` checks the rest against the base
+  section: each step is a dataclass field (`ValueError` otherwise, e.g. an empty mod
+  slot), and the leaf is annotated `float` (`NotImplementedError` otherwise). The
+  second step needs the section, since generator and mod fields depend on the actual
+  objects.
 - Placement and scale don't change the section's unit geometry, so the profile
   computation can ignore them. A spur gear computes one profile.
 
-**Translating laws.** One user-level parameter often maps to several section-level
-values: a progressive profile shift moves `h_a`, `h_d` and the flank offset; lead
-crowning bundles two or three generator parameters. Two ways, both allowed:
-
-- **(b) preferred**: a preset (or a spec family) provides its own `WidthLaw` that
-  holds its user-level parameters as functions of `w` and translates them into a
-  section at every `w`. Works for translations that aren't linear. The core still
-  never sees user-level parameters.
-- **(a)** bundles: a helper that turns one user-level function of `w` into several path
-  entries of an overlay. Enough for simple, linear cases.
-
-A translating law can wrap an overlay, so user overrides of single paths still
-work on top.
-
-**Later: specific laws** [proposed]. Common cases get a law of their own, of kind
-(b), e.g. a helical law that computes the twist from β, face width and pitch radius.
-Bevels need several coupled variations (`scale`, `placement.z`, twist for spirals). A
-small dataclass could hold the cone parameters once and provide the matching laws
-and functions as properties, so they share one source of truth (4.3). To be
-designed with the first bevel and helical gears.
+**Paramaps.** One user-level parameter often maps to several section-level values:
+a profile shift moves `h_a`, `h_d` and the tooth thickness; β sets the twist and,
+in a normal system, the module. These translations are **paramaps** (4.5): plain
+functions that return a small overlay, composed with `+`. They replace the earlier
+"translating laws", "bundles" and "specific laws" of this section. A paramap that
+has to see the whole section (progressive profile shift) can still be a `WidthLaw`
+of its own; the core never sees user-level parameters either way.
 
 **WidthFunc** [decided]: `(w, base) -> value`. It receives the base value of its
 parameter and decides what to do with it: offset, gain, something nonlinear, or
@@ -721,16 +751,15 @@ ignore it.
 - `Offset_WF(f)`, `Gain_WF(f)` and `Override_WF(f)` turn a plain function of `w` into
   a `WidthFunc`. Nonlinear cases implement `(w, base)` directly.
 - No predefined function shapes (linear, parabola, ...) for now. The complexity is in
-  coordinating several variations, which is the job of specific laws. If shapes are
-  needed later, they belong in the math library.
+  coordinating several variations, which is the job of paramaps (4.5). If shapes
+  are needed later, they belong in the math library.
 - `Gain_WF` has no effect on a base value of 0 (`placement.z`, `placement.yaw`). Use
   `Offset_WF` there.
 - A `WidthFunc` sees only its own parameter, never the section. Variations that
-  couple several parameters belong to a translating law, which sees the whole
-  section.
-- The base is the value in the section the law receives. When laws are stacked, that
-  is the result of the law below, so an `Offset_WF` adds to a preset's variation. Order
-  matters once offsets and gains are mixed.
+  couple several parameters belong to a paramap, which writes all of them (4.5).
+- The base is the value in the section the law receives. When entries are stacked
+  on one path (`+`, 4.5), that is the result of the entry below, so an `Offset_WF`
+  adds to a preset's variation. Order matters once offsets and gains are mixed.
 - Reporting breakpoints (herringbone apex), value equality and hashing are left for
   later. Lambdas provide none of these.
 
@@ -741,16 +770,17 @@ Types correctly, but doubles every parameter dataclass in every family.
 
 Placement is part of the section and goes through the same mechanism: `placement.z`
 (axial position, `b / m` lives here), `placement.yaw` (twist), `scale`.
-Common traces (helix, herringbone) come as specific laws (4.2).
+Common traces (helix, herringbone, spiral) come as paramaps (4.5).
 
-**Bevel bundle.** Sections of a cone stay on spheres around one apex. With the
+**Cone stacking.** Sections of a cone stay on spheres around one apex. With the
 scale about the gear center (3.4) and the apex at height `z_A` on the axis, a
 section scaled by `s(w)` is shifted by `z(w) = z_A (1 − s(w))`, which keeps the
-apex fixed. `s(w) = R(w) / R_base`, with `R_base` of the base section. So a cone is a bundle of two coupled
-entries (`scale`, `placement.z`), not a special transform. With varying γ (worms)
-there is no common apex, and a different bundle decides the stacking.
+apex fixed. `s(w) = R(w) / R_base`, with `R_base` of the base section. So a cone is
+two coupled entries (`scale`, `placement.z`), not a special transform: the conic
+`PitchSurface` writes them (4.5). With varying γ (worms) there is no common apex,
+and a different pitch surface (globoid) decides the stacking.
 
-The mechanism stays small: overlay + translating laws + bundles.
+The mechanism stays small: overlay with stacked entries + paramaps.
 
 ### 4.4 Safety net  [proposed]
 
@@ -758,6 +788,150 @@ General mechanisms push errors deep (broadcast errors, invalid OCCT solids).
 Per-station check in gear terms: same roles in the same order as the neighbouring
 stations, limits ordered, flank spans dedendum to addendum. Restricting a failing
 case means adding a check, not special handling.
+
+### 4.5 Paramaps  [decided 2026-12-25: name, form, `+`, location; the rest proposed]
+
+A **paramap** (parameter map) translates user-level parameters into width-law
+entries. It is an adapter, written for the convenience of presets and developers:
+it doesn't have to be a user-facing layer, nor follow one standard. Scope is every
+family (involute, cycloid, cycloid drive, ...), not only involutes and ISO.
+
+**Form** [decided]. A paramap is a plain function that returns a small
+`OverlayLaw`. Paramaps are composed with `+`:
+
+```python
+pitch = PitchSurface.cone(kappa=2 / z, gamma=gamma, unit_width=b / m)
+law = (
+    pitch.law()
+    + helix(pitch, beta)
+    + profile_shift(x, alpha, undercut=True)
+)
+```
+
+The first exploration (`paramaps.py`, 2026-12-25) returns plain dicts, composed
+with `|` (`PitchSurface.vary()`, for now); to be moved to this form.
+
+**Composition with `+`** [decided, implemented 2026-12-25 in `engine/gear.py`].
+Each path of an `OverlayLaw` holds a stack of `WidthFunc`s, applied in order:
+`f2(w, f1(w, base))`. `+` joins the stacks of shared paths, the left operand's
+functions first, and never overwrites, since several paramaps writing one path is
+the normal case. `+` because most entries are offsets and their combination is a
+sum. Offsets commute, so order doesn't matter until gains or overrides are mixed
+in. An `Override_WF` discards everything below it on its path: use it only where
+the base value has no meaning, and say so in the docstring.
+
+- A path takes a single `WidthFunc` or a tuple of them; `vary` holds tuples after
+  construction.
+- `+` returns a new law and changes neither operand. Both operands are
+  `OverlayLaw`s: paramaps return overlays, not dicts.
+- `add_widthfunc(path, func)` appends to a stack in place.
+- The forbidden-path check runs on every result.
+
+Paths with several writers, as expected so far:
+
+- `primary_side.half_thickness`: profile shift (x tan α), backlash and thinning,
+  crowning(w), progressive shift x(w).
+- `domain.h_limits.h_a`, `.h_d`: depth coefficients, shift, tip shortening, cone
+  taper(w); scaled by the normal system, sign-flipped for a ring.
+- `placement.yaw`: helix, herringbone fold, spiral bevel trace.
+- `scale`, `placement.z`: the pitch surface (cylinder or cone), an anchor offset.
+- generator pressure angle: normal α, β (transverse), asymmetry per side.
+- coupled values that have to follow another, e.g. `cutter_tip_h` of the undercut
+  side follows `h_d`: the paramap writes both.
+
+**Structure vs values** [proposed]. Paramaps write values along `w`, constant ones
+included. What can't vary is set up once in the base section by the preset, with
+helper functions: `Bend`, `ToothRange`, `Closure`, the generator type, which mod
+slots are filled, integers and booleans. A helper may set up both: corners fill a
+mod slot (structure) whose size a paramap can vary.
+
+The base section is then a **reference** that is convenient per family (e.g.
+unshifted, without backlash). It need not be valid or meaningful geometry by itself;
+analyses and output read `section_at(w)`.
+
+**PitchSurface** [decided 2026-12-25, first implementation in `paramaps.py`]. The
+backbone paramap and the shared context of the others: the pitch cylinder or pitch
+cone between the gear's ends.
+
+```python
+@dataclass(frozen=True)
+class PitchSurface:
+    kappa: float          # base pitch curvature
+    unit_width: float     # b / m, along the pitch surface
+    gamma: float = 0.0
+
+    cylinder(kappa, unit_width), cone(kappa, gamma, unit_width)   # classmethods
+    apex_height, cone_distance          # inf for a cylinder
+    v_at_w(w), w_at_v(v)                # v = w * unit_width
+    scale_at_w(w)                       # 1 - v sin(gamma) kappa   (1 on a cylinder)
+    z_at_w(w)                           # v cos(gamma)
+    radius_at_w(w)                      # pitch radius in the gear frame, signed
+    vary()                              # placement.z, and scale on a cone
+```
+
+- Conic: `s(w) = 1 − v(w) sin γ κ`, `z(w) = v(w) cos γ`, which keeps the apex fixed
+  (4.3). A face width that reaches past the apex raises `ValueError`.
+- `v` along the width is the distance off the base section's carrier surface, in
+  the gear frame (base section's unit module): `v_at_w(w) = w · b / m`. Sections on
+  parallel planes or concentric spheres are the same `v` apart at every `h`.
+- The pitch surface records design intent. Engine code (meshing, end surfaces,
+  output) reads the actual sections, since a user overlay can change them. If the
+  engine needs `v`, `Gear` gets a query computed from the sections, tested against
+  `PitchSurface.v_at_w` for gears built with one.
+- Not on `Gear`: `Gear` stays section + width law + scale + placement. A pitch
+  surface field on `Gear` would change that structure; not planned.
+- Later shapes: globoid (worms, varying γ), hyperboloid (hypoids, surface path).
+
+**Conic correctors.** Both come from sections being scaled by `s(w)` in the gear
+frame.
+
+1. Gear-frame length → section units: `÷ s(w)`. Constant tooth height on a bevel:
+   `h_section = h / s(w)`. Standard tapered depth needs nothing, the scaling gives
+   it. Crowning given as a length goes through the same division.
+2. Arc along the pitch circle → yaw: `÷ r(w)`. A tooth trace given as `p(v)`, arc
+   length on the pitch surface, gives `yaw(w) = p(v(w)) / r(w)`. Helix: `p = v tan β`,
+   `r` constant. Cone, in the crown-gear plane (cone distance `R`, developed angle
+   `θ`): `p = R θ`, `r = R sin γ`, so `yaw = θ / sin γ`. Spiral bevel families differ
+   only in the trace curve: circular arc (Gleason), epicycloid (cyclo-palloid),
+   involute (palloid), logarithmic spiral (constant spiral angle), straight offset
+   line (skew bevel).
+
+**Building blocks to expect** [proposed]. Paramaps combine about ten functions:
+
+1. to unit module: literal length ÷ m;
+2. ring sign: flip depths, backlash, helix hand for κ < 0;
+3. normal → transverse: m, α, x, depth coefficients projected by β (optional per
+   family: a helical cycloid may twist the transverse profile);
+4. thickness offset: an amount on the pitch line → Δ`half_thickness`, by family;
+5. depth offset: Δ`h_a`, Δ`h_d`;
+6. follower: a coupled value kept in step (`cutter_tip_h` with `h_d`);
+7. trace: yaw from `p(v)`: linear (helix), folded (herringbone, double helix with
+   a gap), spiral bevel curves;
+8. pitch surface: cylinder or cone, optionally with constant tooth height;
+9. lead shape: thickness offset along `w`: parabola (crowning), linear ends (end
+   relief);
+10. placement helpers: anchor or centering as a `z` offset, center and angle into
+    `Gear.placement`.
+
+Multiplicative steps (normal system, ring sign) are plain conversions inside a
+paramap, before anything becomes an entry, not stacked gains.
+
+**Pair paramaps** [proposed]. Some parameters depend on the mate: cycloid rolling
+circles, everything of a cycloid drive (the eccentricity is the center distance),
+splitting a center distance into `x1`, `x2`. They write into two gears and belong
+to the pair (REWORK_PLAN 2.5), replacing `adapt_cycloid_radii`.
+
+**Location** [decided]. `src/py_gearworks/paramaps.py`, one module, a library in the
+sense of CODING_CONVENTIONS 2.4; split only when it grows. The mechanism (stacks,
+`+`) is in `engine/gear.py`. The cone relations are one-liners and stay on
+`PitchSurface`; they move to the math module if they grow (CODING_CONVENTIONS 2.1).
+
+Rejected names: translator (too generic), aspect, characteristic, definition,
+mapping (taken by `typing.Mapping`), spec, recipe, feature, facet, adapter (taken by
+the CAD output). For the pitch surface: `Sweep` (the whole gear is the sweep;
+build123d / OCCT operation; fit parameter sweeps), `Spine`, `Rail` (CAD sweep terms),
+`Stacking` (clashes with stacked entries), `FaceWidth` (the scalar b), `Blank`
+(reserved, 3.3), `ReferenceSurface` ("reference" is the base section). Rejected: `|` for composition, it reads as "overwrite".
 
 ---
 
@@ -784,24 +958,25 @@ With `GearSection`s:
 
 ## 6. Open questions
 
-- Tooth side generators smooth in κ, so inside ring and rack need no branch (2.2).
-- Carrier surface for crown gears: sphere at γ = 90°, or a cylinder?
-- Varying γ (worms): which bundle stacks sections of different cones (2.6, 4.3).
-- Specific laws: helical law, a bevel dataclass that coordinates its laws (4.2, 4.3).
-- Translating laws: protocol details. Stacked laws pass the value on as `base`; how a
-  preset exposes that to the user is open (4.2).
-- Trim robustness: sampling density for bracketing crossings; tangential meetings
-  of asymmetric sides (2.7).
-- How fillets on the sphere are done today; to check before M3b (2.5).
-- Caching: later, hashable sections only (3.2).
+- Carrier surface for crown gears: sphere at γ = 90°, or a cylinder? The engine uses
+  the sphere: `InvoluteToothSide` and `OctoidToothSide` build crown gears at γ = π/2.
+- Varying γ (worms): which pitch surface stacks sections of different cones (2.6, 4.3).
+- Paramaps (4.5): function names and signatures; whether every paramap takes the
+  `PitchSurface`; reporting breakpoints (herringbone apex) and constant entries for
+  station selection and profile reuse, likely on `OverlayLaw`; `+` with paramaps
+  that are full `WidthLaw`s (`OverlayLaw.__add__` takes only overlays); how a preset exposes stacking to the user.
+- Helix on a cone: a constant twist rate is not a constant spiral angle, the spiral
+  bevel trace needs `p(v) / r(w)` (4.5).
+- Trim robustness: sampling density for bracketing crossings (16 samples now);
+  tangential meetings, symmetric and asymmetric (2.7).
+- Caching: later, hashable sections only (3.2). The sections are frozen now.
 - Wider use of shapely in source code: see IDEAS.md. Until then, trim is a custom
   monotone algorithm.
 - Slice and end-face intersection: free functions in `engine/`, called by `Gear`?
 
 ## 7. To sync elsewhere
 
-- GEOM_CONVENTIONS "Standard gear orientation": replace with the unit frame (2.4),
-  signed curvature (2.2), tooth counting towards +p.
-- REWORK_PLAN 2.2 item 4 (Pattern: `CircularPattern(n_teeth, inside, n_cutout)`,
-  `LinearPattern`): replaced by `Bend` + `ToothRange` + `Closure`.
-- REWORK_PLAN 2.3 (`GearSpec` holds module, `Gear` holds nominal): replaced by 3.2.
+- ~~REWORK_PLAN 2.2 item 4 (Pattern) and 2.3 (`GearSpec`)~~: synced 2026-12-23, the
+  plan's section 2 now uses the engine terms and points here.
+- GEOM_CONVENTIONS already has the frames and the +p tooth counting. Possibly
+  missing: signed `HLimits` (engine) vs. positive depths (nominal, presets), 2.5.
