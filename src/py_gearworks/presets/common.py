@@ -1,7 +1,10 @@
-"""Shared parts of the involute presets: tooth parameters, base section, building."""
+"""Shared parts of the presets: tooth parameters, base section, building."""
 
 from dataclasses import dataclass
 
+import numpy as np
+
+import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI
 from py_gearworks.engine.domain import GearDomain, Placement, default_h_o
 from py_gearworks.engine.gear import Gear, WidthLaw
@@ -23,7 +26,7 @@ tolerances the slices stop at slightly different weights, which breaks the loft.
 
 @dataclass(frozen=True)
 class ToothNominal:
-    """Nominal parameters that all involute presets share.
+    """Nominal parameters that all presets share, for any tooth form.
 
     Lengths are module coefficients, except the width.
 
@@ -33,20 +36,12 @@ class ToothNominal:
     module : float
     width : float
         Face width, a literal length (not a module coefficient).
-    pressure_angle : float
-        Radians.
-    profile_shift : float
-        Profile shift coefficient x.
     addendum_coefficient, dedendum_coefficient : float
-        Tooth depths above and below the pitch circle, before the profile shift.
+        Tooth depths above and below the pitch circle, before any profile shift.
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for
         backlash: the half thickness is pi / 4 - thinning. Negative makes the teeth
         thicker.
-    root_fillet : float or None
-        None: the root a rack cutter generates, with undercut on small gears.
-        A radius: a plain flank down to the root with a fillet, 0 leaves the corner
-        sharp. No undercut then, small gears may interfere with their mate.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none.
     tip_chamfer : float
@@ -61,12 +56,9 @@ class ToothNominal:
     number_of_teeth: int
     module: float = 1.0
     width: float = 1.0
-    pressure_angle: float = 20 * PI / 180
-    profile_shift: float = 0.0
     addendum_coefficient: float = 1.0
     dedendum_coefficient: float = 1.2
     thinning: float = 0.0
-    root_fillet: float | None = None
     tip_fillet: float = 0.0
     tip_chamfer: float = 0.0
     tip_reduction: float = 0.1
@@ -83,15 +75,8 @@ class ToothNominal:
             raise ValueError(
                 f"module and width have to be positive: {self.module}, {self.width}."
             )
-        if not 0 < self.pressure_angle < PI / 2:
-            raise ValueError(
-                f"pressure_angle has to be between 0 and 90 deg (in radians): "
-                f"{self.pressure_angle}."
-            )
-        for name in ("root_fillet", "tip_fillet", "tip_chamfer", "tip_reduction"):
-            value = getattr(self, name)
-            if value is not None and value < 0:
-                raise ValueError(f"{name} can't be negative: {value}.")
+        for name in ("tip_fillet", "tip_chamfer", "tip_reduction"):
+            _check_not_negative(self, name)
         if self.tip_fillet and self.tip_chamfer:
             raise ValueError(
                 "The tip can have a tip_fillet or a tip_chamfer, not both."
@@ -103,14 +88,100 @@ class ToothNominal:
             )
 
     @property
+    def varies_profile(self) -> bool:
+        """True if the profile shape changes along the width."""
+        return bool(self.crowning)
+
+
+@dataclass(frozen=True)
+class InvoluteNominal(ToothNominal):
+    """Nominal parameters of teeth with a pressure angle: involute and octoid.
+
+    Attributes
+    ----------
+    pressure_angle : float
+        Radians.
+    profile_shift : float
+        Profile shift coefficient x.
+    root_fillet : float or None
+        None: the root a rack cutter generates, with undercut on small gears.
+        A radius: a plain flank down to the root with a fillet, 0 leaves the corner
+        sharp. No undercut then, small gears may interfere with their mate.
+
+    See Also
+    --------
+    ToothNominal : The other attributes.
+    """
+
+    pressure_angle: float = 20 * PI / 180
+    profile_shift: float = 0.0
+    root_fillet: float | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not 0 < self.pressure_angle < PI / 2:
+            raise ValueError(
+                f"pressure_angle has to be between 0 and 90 deg (in radians): "
+                f"{self.pressure_angle}."
+            )
+        _check_not_negative(self, "root_fillet")
+
+    @property
     def generated_root(self) -> bool:
         """True if the tooth sides are undercut generators."""
         return self.root_fillet is None
 
+
+@dataclass(frozen=True)
+class HelixNominal(ToothNominal):
+    """Nominal parameters of teeth on a cylinder, for any tooth form.
+
+    Attributes
+    ----------
+    helix_angle : float
+        Helix angle at the pitch circle, radians. The sign is the hand: mating
+        external gears have opposite signs. 0 is a spur gear.
+    herringbone : bool
+        The helix turns back at the middle of the width.
+    anchor : float
+        Where the reference section is along the width: 0 is the bottom face, 0.5 the
+        middle, 1 the top face. The reference section lies in the XY plane of the gear,
+        with a tooth centered on the X axis. It is meant to be the one to mesh with.
+
+    See Also
+    --------
+    ToothNominal : The other attributes.
+    """
+
+    helix_angle: float = 0.0
+    herringbone: bool = False
+    anchor: float = 0.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not abs(self.helix_angle) < PI / 2:
+            raise ValueError(
+                f"helix_angle has to be within +-90 deg (in radians): "
+                f"{self.helix_angle}."
+            )
+        if not 0 <= self.anchor <= 1:
+            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
+
     @property
-    def varies_profile(self) -> bool:
-        """True if the profile shape changes along the width."""
-        return bool(self.crowning)
+    def transverse_module(self) -> float:
+        """Module of the section perpendicular to the axis."""
+        return bgm.transverse_module(self.module, self.helix_angle)
+
+    @property
+    def domain(self) -> GearDomain:
+        """Domain of the transverse section, before the profile shift."""
+        return gear_domain(self, unit=np.cos(self.helix_angle))
+
+
+def _check_not_negative(nominal: ToothNominal, name: str) -> None:
+    value = getattr(nominal, name)
+    if value is not None and value < 0:
+        raise ValueError(f"{name} can't be negative: {value}.")
 
 
 def gear_domain(
@@ -128,7 +199,8 @@ def gear_domain(
     """
     h_d = -nominal.dedendum_coefficient * unit
     # the shift moves the dedendum later, h_o has to stay below it
-    h_d_lowest = h_d + min(nominal.profile_shift * unit, 0.0)
+    shift = getattr(nominal, "profile_shift", 0.0)
+    h_d_lowest = h_d + min(shift * unit, 0.0)
     return GearDomain.create_external(
         nominal.number_of_teeth,
         gamma,
@@ -138,8 +210,29 @@ def gear_domain(
     )
 
 
+def tooth_mods(nominal: ToothNominal, unit: float = 1.0) -> ProfileMods:
+    """Return the fillets, chamfers and tip reduction of a preset.
+
+    Parameters
+    ----------
+    nominal : ToothNominal
+    unit : float
+        Nominal module over the module of the section, see `tooth_section`.
+    """
+    tip = root = reduction = None
+    if nominal.tip_fillet:
+        tip = Fillet(nominal.tip_fillet * unit, ProfileSlot.PRIMARY_TIP)
+    elif nominal.tip_chamfer:
+        tip = Chamfer(nominal.tip_chamfer * unit, ProfileSlot.PRIMARY_TIP)
+    if nominal.root_fillet:
+        root = Fillet(nominal.root_fillet * unit, ProfileSlot.PRIMARY_ROOT)
+    if nominal.tip_reduction:
+        reduction = TipReduction(nominal.tip_reduction * unit)
+    return ProfileMods.symmetric(tip=tip, root=root, addendum=reduction)
+
+
 def tooth_section(
-    nominal: ToothNominal,
+    nominal: InvoluteNominal,
     domain: GearDomain,
     plain_side: type[ToothSideGen],
     generated_side: type[ToothSideGen],
@@ -150,7 +243,7 @@ def tooth_section(
 
     Parameters
     ----------
-    nominal : ToothNominal
+    nominal : InvoluteNominal
     domain : GearDomain
     plain_side, generated_side : type
         Tooth side generator without and with a generated root.
@@ -170,17 +263,7 @@ def tooth_section(
         )
     else:
         side = plain_side(pressure_angle=alpha, half_thickness=half_thickness)
-
-    tip = root = reduction = None
-    if nominal.tip_fillet:
-        tip = Fillet(nominal.tip_fillet * unit, ProfileSlot.PRIMARY_TIP)
-    elif nominal.tip_chamfer:
-        tip = Chamfer(nominal.tip_chamfer * unit, ProfileSlot.PRIMARY_TIP)
-    if nominal.root_fillet:
-        root = Fillet(nominal.root_fillet * unit, ProfileSlot.PRIMARY_ROOT)
-    if nominal.tip_reduction:
-        reduction = TipReduction(nominal.tip_reduction * unit)
-    mods = ProfileMods.symmetric(tip=tip, root=root, addendum=reduction)
+    mods = tooth_mods(nominal, unit)
     return GearSection(domain=domain, primary_side=side, mods=mods)
 
 

@@ -1,21 +1,21 @@
-"""CylindricalPair and RackPinion: external gears on parallel axes, gear and rack."""
+"""CylindricalMesh and RackMesh: external gears on parallel axes, gear and rack."""
 
 import numpy as np
 
 from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
-from py_gearworks.pairs.base import (
-    GearPair,
+from py_gearworks.mesh.base import (
+    GearMesh,
     aligned_traces,
     check_bias,
     direction_angle,
     mesh_yaw,
 )
-from py_gearworks.pairs.tooth_form import cylindrical_backlash
+from py_gearworks.mesh.tooth_form import cylindrical_backlash
 
 
-class CylindricalPair(GearPair):
+class CylindricalMesh(GearMesh):
     """Two external spur or helical gears on parallel axes, involute or cycloid.
 
     The gears mesh at their reference sections, see `anchor` of the presets.
@@ -34,9 +34,9 @@ class CylindricalPair(GearPair):
     >>> from py_gearworks.defs import UP
     >>> from py_gearworks.presets import SpurGear
     >>> gear1, gear2 = SpurGear(20, module=2), SpurGear(40, module=2)
-    >>> pair = CylindricalPair(gear1, gear2)
-    >>> pair.backlash.normal = 0.05
-    >>> pair.place(direction=UP)
+    >>> mesh = CylindricalMesh(gear1, gear2)
+    >>> mesh.backlash.normal = 0.05
+    >>> gear2.placement = mesh.mating_placement(direction=UP)
     >>> round(float(gear2.placement.y), 4)
     60.0728
     """
@@ -44,7 +44,7 @@ class CylindricalPair(GearPair):
     def __init__(self, gear1: Gear, gear2: Gear):
         for gear in (gear1, gear2):
             if gear.section.domain.bend.kappa == 0:
-                raise ValueError("A CylindricalPair can't have a rack, use RackPinion.")
+                raise ValueError("A CylindricalMesh can't have a rack, use RackMesh.")
         _check_cylindrical(gear1, gear2)
         backlash = cylindrical_backlash(gear1, gear2)
         super().__init__(gear1, gear2, backlash)
@@ -85,23 +85,14 @@ class CylindricalPair(GearPair):
         relative = Placement(x=float(x), y=float(y), z=axial_offset, yaw=float(yaw))
         return self.gear1.placement * relative
 
-    def place(
-        self,
-        direction: np.ndarray = RIGHT,
-        bias: float = 0.0,
-        axial_offset: float = 0.0,
-    ) -> None:
-        """Move gear 2 into mesh with gear 1, see `mating_placement`."""
-        self.gear2.placement = self.mating_placement(direction, bias, axial_offset)
 
-
-class RackPinion(GearPair):
+class RackMesh(GearMesh):
     """An external spur or helical gear and a rack, involute or cycloid.
 
     Either of them can be placed in mesh with the other. They mesh at their reference
     sections, see `anchor` of the presets.
 
-    The backlash starts as what the thinning gives, as in a CylindricalPair. The center
+    The backlash starts as what the thinning gives, as in a CylindricalMesh. The center
     distance is the one from the axis of the pinion to the pitch line of the rack. The
     length of the rack is not checked.
 
@@ -115,15 +106,15 @@ class RackPinion(GearPair):
     --------
     >>> from py_gearworks.presets import SpurGear, SpurRack
     >>> pinion, rack = SpurGear(20, module=2), SpurRack(10, module=2)
-    >>> pair = RackPinion(pinion, rack)
-    >>> pair.place_pinion(travel=10)
+    >>> mesh = RackMesh(pinion, rack)
+    >>> pinion.placement = mesh.mating_pinion_placement(travel=10)
     >>> round(float(pinion.placement.x), 6), round(float(pinion.placement.y), 6)
     (20.0, 10.0)
     """
 
     def __init__(self, pinion: Gear, rack: Gear):
         if pinion.section.domain.bend.kappa == 0 or rack.section.domain.bend.kappa != 0:
-            raise ValueError("A RackPinion needs a gear first, and a rack second.")
+            raise ValueError("A RackMesh needs a gear first, and a rack second.")
         _check_cylindrical(pinion, rack)
         super().__init__(pinion, rack, cylindrical_backlash(pinion, rack))
 
@@ -220,24 +211,6 @@ class RackPinion(GearPair):
             x=backlash.center_distance, y=travel, z=axial_offset, yaw=float(yaw)
         )
         return self.rack.placement * relative
-
-    def place_rack(
-        self,
-        direction: np.ndarray = RIGHT,
-        bias: float = 0.0,
-        axial_offset: float = 0.0,
-        teeth: int = 0,
-    ) -> None:
-        """Move the rack into mesh with the pinion, see `mating_rack_placement`."""
-        self.rack.placement = self.mating_rack_placement(
-            direction, bias, axial_offset, teeth
-        )
-
-    def place_pinion(
-        self, travel: float = 0.0, bias: float = 0.0, axial_offset: float = 0.0
-    ) -> None:
-        """Move the pinion into mesh with the rack, see `mating_pinion_placement`."""
-        self.pinion.placement = self.mating_pinion_placement(travel, bias, axial_offset)
 
 
 def _check_cylindrical(gear1: Gear, gear2: Gear) -> None:

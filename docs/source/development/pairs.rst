@@ -1,83 +1,154 @@
 Gear pairs
 ==========
 
-:py:mod:`py_gearworks.pairs` puts two gears of the new engine in mesh. A pair does two
-things: it calculates the backlash, and it places one gear on the other. It never changes
-the teeth.
+A pair in :py:mod:`py_gearworks.pairs` holds the *parameters* of two mating gears, and
+generates both gears from them::
 
-::
+    parameters ──► pair ──► gears, backlash, CAD parts
 
-    GearPair                       gear1, gear2, backlash, ratio
-     ├─ CylindricalPair            place()
-     ├─ RackPinion                 place_rack(), place_pinion()
-     └─ BevelPair                  place()
-
-    Backlash                       any tooth form, read-only
-     └─ InvoluteBacklash           adjustable with the center distance
-
-There is one pair class per arrangement of the axes. The tooth form (involute, octoid,
-cycloid) is not a reason for another class: ``pairs/tooth_form.py`` reads it from the
-tooth sides, checks that the gears fit, and picks the backlash class.
+    GearPair                       mesh(), gears(), build_parts(), from_gears()
+     ├─ SpurGearPair, HelicalGearPair
+     ├─ SpurRackPair, HelicalRackPair
+     ├─ CycloidGearPair
+     └─ BevelGearPair
 
 Using a pair
 ------------
 
+The parameters are the ones of the gear presets. Those that can differ between the gears
+take one value for both, or two values:
+
 >>> import numpy as np
->>> from py_gearworks.defs import UP
->>> from py_gearworks.pairs import CylindricalPair
+>>> from py_gearworks.pairs import SpurGearPair
+>>> pair = SpurGearPair((20, 40), module=2, width=10)
+>>> pair.width
+[10, 10]
+>>> parts = pair.build_parts()  # doctest: +SKIP
+
+Parameters can be changed at any time, for both gears or for one of them. Everything is
+generated again when it is asked for:
+
+>>> pair.module = 2.5
+>>> pair.profile_shift[0] = 0.3
+>>> pair.crowning = 0.01
+>>> gear1, gear2 = pair.gears()
+>>> gear1.nominal.profile_shift, gear2.nominal.profile_shift
+(0.3, 0.0)
+
+The generated gears are results. Changing them doesn't change the pair, so take both from
+the same call of ``gears()`` to modify them further, e.g. with a paramap. For a variant
+next to the original, use ``dataclasses.replace(pair, module=3)`` or ``copy.copy(pair)``.
+
+Parameters are checked when the pair is made, and again whenever the gears are generated.
+They are not checked when they are set, because the others may have to change too.
+
+Backlash and center distance
+----------------------------
+
+``backlash`` is the arc gap on the operating pitch circles in modules, 0.1 by default.
+The same number works for every kind of pair and every module.
+
+Involute gears can be moved apart, so either value can be left open with ``None``:
+
+=============  =================  ====================================================
+``backlash``   center_distance    result
+=============  =================  ====================================================
+None           None               the backlash that ``thinning`` gives
+given          None               the center distance follows
+None           given              the backlash follows
+given          given              the teeth get thinner, the same on both gears
+=============  =================  ====================================================
+
+``mesh()`` returns the gears together with the calculated values. Backlash is one quantity
+with many views. All of them can be read:
+
+>>> pair = SpurGearPair((20, 40), module=2, width=10)
+>>> backlash = pair.mesh().backlash
+>>> round(backlash.coefficient, 6), round(backlash.circumferential, 6)
+(0.1, 0.2)
+>>> round(float(np.degrees(backlash.angle1)), 4), round(backlash.line_of_action, 4)
+(0.5704, 0.1871)
+
+``backlash_type`` selects the one that ``backlash`` prescribes, e.g. 1 degree of play on
+gear 1:
+
+>>> pair.backlash, pair.backlash_type = np.radians(1), "angle1"
+>>> round(pair.mesh().backlash.coefficient, 4)
+0.1759
+
+With a fixed center distance the teeth get thinner for it:
+
+>>> pair.center_distance = 60
+>>> mesh = pair.mesh()
+>>> round(float(np.degrees(mesh.backlash.angle1)), 6)
+1.0
+>>> round(float(mesh.gear1.nominal.thinning), 6)
+0.043633
+
+Cycloid and bevel gears have only one correct position. Their pairs have no
+``center_distance``, and reach the backlash with thinner teeth.
+
+From existing gears
+-------------------
+
+``from_gears`` reads the nominal parameters of two presets. The gears are not changed or
+kept, and the teeth stay as they are unless a ``backlash`` is given:
+
 >>> from py_gearworks.presets import SpurGear
 >>> gear1, gear2 = SpurGear(20, module=2, width=10), SpurGear(40, module=2, width=10)
->>> pair = CylindricalPair(gear1, gear2)
+>>> pair = SpurGearPair.from_gears(gear1, gear2, backlash=0.1)
 
-Backlash is one quantity with many views. Setting one of them solves for the center
-distance, and the others follow. No gear moves until ``place()`` is called:
+To place just one gear on another, the presets have a shortcut. It moves the gear it is
+called on. Its ``backlash`` is a real length along the line of action, not the coefficient
+of the pairs:
 
->>> pair.backlash.line_of_action = 0.1
->>> round(pair.backlash.center_distance, 4)
-60.1449
->>> round(float(np.degrees(pair.backlash.angle2)), 4)
-0.1524
->>> pair.place(direction=UP)
->>> round(float(gear2.placement.y), 4)
-60.1449
+>>> gear2.mesh_to(gear1, backlash=0.1)
 
-If the center distance is given, the teeth have to be thinner instead. The pair
-calculates by how much, and new gears are made with it:
+How it works: ``mesh/``
+-----------------------
 
->>> pair.backlash.center_distance = 60.0
->>> thinning = pair.backlash.thinning_for(circumferential=0.1)
->>> round(thinning, 6)
-0.025
->>> thinner = SpurGear(40, module=2, width=10, thinning=thinning)
->>> round(CylindricalPair(gear1, thinner).backlash.circumferential, 6)
-0.1
+:py:mod:`py_gearworks.mesh` does the calculations on two finished gears, of any origin. It
+never changes or moves them. The pairs and ``mesh_to`` are built on it, and it can be used
+directly for gears made from engine parts::
 
-The presets have a shortcut, which makes a pair and places the gear it is called on:
+    GearMesh                       gear1, gear2, backlash
+     ├─ CylindricalMesh            mating_placement()
+     ├─ RackMesh                   mating_rack_placement(), mating_pinion_placement()
+     └─ BevelMesh                  mating_placement()
 
->>> gear2.mesh_to(gear1, direction=UP, backlash=0.1)
+    Backlash                       any tooth form, read-only
+     └─ InvoluteBacklash           adjustable with the center distance
 
-General and involute backlash
------------------------------
+There is one mesh class per arrangement of the axes. The tooth form (involute, octoid,
+cycloid) is not a reason for another one: ``mesh/tooth_form.py`` reads it from the tooth
+sides, checks that the gears fit, and picks the backlash class.
 
 What holds for every tooth form is the arc gap on the *operating pitch circles*, the ones
 that roll on each other. ``Backlash`` calculates it from the tooth thickness, and the play
-angles from that.
+angles from that. The rest needs a straight line of action, which only involutes have:
+``InvoluteBacklash`` adds the gap along the line of action, the normal gap, and setters
+that solve for the center distance.
 
-The rest needs a straight line of action, which only involutes have. ``InvoluteBacklash``
-adds the gap along the line of action, the normal gap, and the setters. Cycloid and bevel
-gears have only one correct position, so their backlash is set by thinning alone.
+Adding a pair
+-------------
 
-Adding a pair or a tooth form
------------------------------
+A pair is a mutable dataclass, a subclass of ``GearPair``:
 
-A new arrangement is a new subclass of ``GearPair``. Its constructor raises an error in
-gear terms if the gears can't mesh, and its placement methods build on ``pairs/base.py``:
+- ``GEARS`` and ``MESH`` are the preset classes it generates and the mesh class.
+- Fields declared as ``PerGear`` have a value for each gear. ``SHARED`` and ``OPPOSITE``
+  list the fields with the same value, or with opposite signs on gear 2. These all go to
+  the preset parameters with the same name.
+- Parameters that only exist on the pair (shaft angle, rolling circles) are translated in
+  ``_gear_parameters``, and back in ``_read_nominals`` for ``from_gears``.
+
+A new arrangement of axes needs a new ``GearMesh`` first, with an error in gear terms if
+the gears can't mesh. Its placement builds on ``mesh/base.py``:
 
 - ``mesh_yaw`` lines up a tooth with a gap,
 - ``aligned_traces`` finds how far helical or spiral teeth have turned where the gears
   meet, and warns if they don't follow each other along the width.
 
-A new tooth form is a branch in ``pairs/tooth_form.py``, with its own mate check.
+A new tooth form is a branch in ``mesh/tooth_form.py``, with its own mate check.
 
-Test new pairs by contact, like ``tests/test_17_pairs.py``: the actual profiles have to
+Test new meshes by contact, like ``tests/test_17_mesh.py``: the actual profiles have to
 touch at a ``bias`` of 1 and -1, and be apart between.

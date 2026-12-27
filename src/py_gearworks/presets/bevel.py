@@ -9,7 +9,7 @@ from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.flanks import OctoidToothSide, OctoidUndercutToothSide
 from py_gearworks.engine.gear import Gear
-from py_gearworks.pairs import BevelPair
+from py_gearworks.mesh import BevelMesh
 from py_gearworks.paramaps import (
     PitchSurface,
     crowning_paramap,
@@ -17,16 +17,16 @@ from py_gearworks.paramaps import (
     spiral_bevel_paramap,
 )
 from py_gearworks.presets.common import (
+    InvoluteNominal,
     PresetGear,
-    ToothNominal,
     gear_domain,
     tooth_section,
 )
 
 
 @dataclass(frozen=True)
-class BevelNominal(ToothNominal):
-    """Nominal parameters of a BevelGear, see also ToothNominal.
+class BevelNominal(InvoluteNominal):
+    """Nominal parameters of a BevelGear, see also InvoluteNominal.
 
     The module is the transverse one at the large end, which is at the bottom (w = 0).
     All coefficients are relative to it. The width is measured along the pitch cone.
@@ -75,7 +75,7 @@ class BevelNominal(ToothNominal):
 class BevelGear(PresetGear):
     """Bevel gear with straight, skew or circular spiral teeth, octoid flanks.
 
-    The parameters are described in ToothNominal and BevelNominal, they are kept in
+    The parameters are described in InvoluteNominal and BevelNominal, they are kept in
     ``nominal``. Lengths are module coefficients, except the width. The teeth taper
     towards the apex, and the end faces are spherical.
 
@@ -151,7 +151,7 @@ class BevelGear(PresetGear):
     ) -> None:
         """Move this gear into mesh with another bevel gear, which stays in place.
 
-        A shortcut for a `BevelPair`, see there for what the gears need. The backlash
+        A shortcut for a `BevelMesh`, see there for what the gears need. The backlash
         comes from the thinning of the gears only.
 
         Parameters
@@ -162,4 +162,4 @@ class BevelGear(PresetGear):
         bias : float
             Where this gear is turned within the backlash, -1 to 1.
         """
-        BevelPair(other, self).place(direction, bias)
+        self.placement = BevelMesh(other, self).mating_placement(direction, bias)

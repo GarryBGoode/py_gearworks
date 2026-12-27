@@ -6,6 +6,7 @@ line of action.
 """
 
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 import numpy as np
 
@@ -49,6 +50,14 @@ class Backlash:
     radius2: float
     half_thickness1: float
     half_thickness2: float
+
+    TYPES: ClassVar[tuple[str, ...]] = (
+        "circumferential",
+        "coefficient",
+        "angle1",
+        "angle2",
+    )
+    """The ways to define a backlash, names of properties."""
 
     def __post_init__(self):
         if self.module <= 0:
@@ -111,6 +120,40 @@ class Backlash:
         """Angle gear 2 can turn while gear 1 is held. 0 for a rack."""
         return self.circumferential / self._operating_radius(self.radius2)
 
+    def to_circumferential(self, backlash_type: str, value: float) -> float:
+        """Circumferential backlash for a backlash that is given in another way.
+
+        At the current center distance. All the ways are proportional there.
+
+        Parameters
+        ----------
+        backlash_type : str
+            One of `TYPES`.
+        value : float
+        """
+        return value / self._per_circumferential(backlash_type)
+
+    def check_type(self, backlash_type: str) -> None:
+        """Raise if a backlash can't be defined this way."""
+        if backlash_type not in self.TYPES:
+            raise ValueError(
+                f"The backlash of these gears can't be given as '{backlash_type}', "
+                f"only as one of {', '.join(self.TYPES)}."
+            )
+        radii = {"angle1": self.radius1, "angle2": self.radius2}
+        if np.isinf(radii.get(backlash_type, 0.0)):
+            raise ValueError("A rack doesn't turn, use circumferential instead.")
+
+    def _per_circumferential(self, backlash_type: str) -> float:
+        """Value of a backlash type for a circumferential backlash of 1."""
+        self.check_type(backlash_type)
+        return {
+            "circumferential": 1.0,
+            "coefficient": 1 / self.module,
+            "angle1": 1 / self._operating_radius(self.radius1),
+            "angle2": 1 / self._operating_radius(self.radius2),
+        }[backlash_type]
+
     def thinning_for(self, circumferential: float) -> float:
         """Extra thinning for a circumferential backlash at this center distance.
 
@@ -160,6 +203,8 @@ class InvoluteBacklash(Backlash):
     pressure_angle: float = field(kw_only=True)
     helix_angle: float = field(default=0.0, kw_only=True)
     _center_distance: float = field(init=False, repr=False)
+
+    TYPES: ClassVar[tuple[str, ...]] = (*Backlash.TYPES, "line_of_action", "normal")
 
     def __post_init__(self):
         super().__post_init__()
@@ -314,6 +359,14 @@ class InvoluteBacklash(Backlash):
         """How much closer the gears can move until the backlash is gone."""
         return self.center_distance - self._distance_for(0.0)
 
+    def _per_circumferential(self, backlash_type: str) -> float:
+        cos_alpha = float(np.cos(self.working_pressure_angle))
+        if backlash_type == "line_of_action":
+            return cos_alpha
+        if backlash_type == "normal":
+            return cos_alpha * self._cos_base_helix
+        return super()._per_circumferential(backlash_type)
+
     def _set_angle(self, value: float, radius: float):
         if np.isinf(radius):
             raise ValueError("A rack doesn't turn, set circumferential instead.")
@@ -389,9 +442,9 @@ def _pair_data(gear1: Gear, gear2: Gear) -> dict[str, float]:
             f"{gear1.scale} and {gear2.scale}."
         )
     return {
-        "module": gear1.scale,
-        "radius1": gear1.scale * gear1.section.domain.bend.radius,
-        "radius2": gear2.scale * gear2.section.domain.bend.radius,
+        "module": float(gear1.scale),
+        "radius1": float(gear1.scale * gear1.section.domain.bend.radius),
+        "radius2": float(gear2.scale * gear2.section.domain.bend.radius),
         "half_thickness1": reference_half_thickness(gear1),
         "half_thickness2": reference_half_thickness(gear2),
     }

@@ -45,8 +45,8 @@ disagree, ENGINE_DESIGN is newer.
 - **Strength first among the new analyses.** It completes the first real design loop:
   profile-shift optimization trading contact ratio against root and flank strength
   (section 3, milestone M4).
-- **`GearPair` and `GearTrain` are separate classes.** A pair is exactly two gears in
-  mesh. A train is a many-gear system: planetary first, others later (section 2.5).
+- **`GearPair` and `GearTrain` are separate classes.** A pair is the parameters of
+  exactly two gears in mesh, and generates them. A train is a many-gear system: planetary first, others later (section 2.5).
 - **No new hard dependency.** shapely as an optional extra for cut-sim checking.
 - **Three generalization targets drive the engine design** (decided 2026-12-02):
   circular *and* linear tooth pattern (gear and rack), incomplete gears (a 20-tooth
@@ -131,7 +131,7 @@ Four questions, kept apart:
  Gear = section + width_law + scale + Placement
      │  section_at(w) at stations ──► spline fit ──► BRep description ──► OCP ──► build123d
      │
- GearPair (subclass per arrangement, backlash, phase) ──► positioning
+ GearPair (parameters) ──► two gears, placed with GearMesh (backlash, phase)
  GearTrain (gears, pairs, shafts, constraints) ──► ratios, assembly checks
      │
  analyses (registry with requirements): contact ratio, backlash, TCA, strength, efficiency
@@ -375,38 +375,75 @@ recomputing everything. The answer has four parts.
 
 ### 2.5 Pairs, trains and positioning
 
-**`GearPair(gear1, gear2, ...)`**: exactly two gears in mesh.
+**A pair holds parameters and generates its gears** [decided 2026-12-27, implemented].
+Before, a pair was made from two finished gears, and iterating meant making new gears and
+new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
 
-- **One small subclass per arrangement** [decided 2026-12-27, replaces `PairKind`]:
-  `CylindricalPair` (external; inside rings once a ring preset exists), `RackPinion`,
-  `BevelPair`. They differ in their placement options. Crossed (crossed helical, worm)
-  and offset (hypoid) pairs come later. Unsupported combinations raise
-  `NotImplementedError` in gear terms when the pair is created (CODING_CONVENTIONS 6),
-  not deep inside a solver.
-- **The tooth form is not a second set of pair classes.** The pair reads it from the
-  tooth sides of the sections (not from the preset class, 2.3) and picks the mate check
-  and the backlash class by it. Both gears need the same form.
-- **Placement** belongs to the pair: direction, `bias` within the backlash, axial offset.
-  Details below. The reference width position is the `anchor` of each gear
-  [decided 2026-12-27, replaces a pair setting `w_ref`; ENGINE_DESIGN 3.4].
-- **Mate-dependent geometry**: some gears are defined by their mate. Examples are
-  cycloid rolling circles, a pinion-cutter-generated internal gear, and profile shift
-  split for a given center distance. These become pair-level *design* functions that
-  return new sections or gears. They don't mutate both gears (today's `adapt_cycloid_radii`).
-- `gear.mesh_to(other, ...)` stays on presets as a convenience: create a pair, place
-  it.
+- **`GearPair` is a mutable dataclass**, the "mutable shell" of 2.4. The gears are made
+  again on every call of `gears()`, `mesh()` or `build_parts()` (about 30 ms, without
+  geometry), so they can't be out of date. They are methods and not attributes on
+  purpose: `pair.gear1.width_law += ...` would look like it changes the pair.
+- **One class per kind of gears, with the signature of the presets**: `SpurGearPair`,
+  `HelicalGearPair`, `SpurRackPair`, `HelicalRackPair`, `CycloidGearPair`,
+  `BevelGearPair`. Parameters that can differ take one value or two:
+  `profile_shift=(0.3, 0)`, and later `pair.profile_shift[0] = 0.4` (`PerGear`).
+- **Mate-dependent geometry** is solved by this: the parameter is on the pair. The rolling
+  circles of cycloids (`rolling_radius`: per gear, the circle inside its pitch circle),
+  cone angles from the shaft angle, opposite helix and spiral angles. Later: pinion-cutter
+  generated internal gears, profile shift split for a center distance.
+- **`backlash` is a coefficient by default** [decided 2026-12-27]: circumferential, in
+  modules, so one default value (0.1 for now) suits every pair and module.
+  `backlash_type` selects another view, e.g. the play angle of a gear.
+- **Backlash and center distance** can be left open with None. If both are given (or for
+  cycloids and bevels, whose distance is fixed), the pair thins the teeth.
+- **`from_gears(gear1, gear2)`** reads the nominal parameters of two presets. The gears
+  are not changed. An error if they don't mesh, a warning if they were modified.
+- **No object moves another one**: a pair only places the gears it has just made.
+- `gear.mesh_to(other, ...)` stays on presets as a convenience, it moves the gear itself.
+- Validation: when the pair is made, and whenever gears are generated. Not when a
+  parameter is set, since several may have to change together. Unknown names raise.
 
-#### Implementation plan for `pairs/`  [proposed 2026-12-27]
+**`mesh/` does the calculations on two finished gears** of any origin (it is the former
+`pairs/`), for the pairs, `mesh_to`, and gears made from engine parts.
+
+- **One small class per arrangement** [replaces `PairKind`]: `CylindricalMesh` (external;
+  inside rings once a ring preset exists), `RackMesh`, `BevelMesh`. Crossed (crossed
+  helical, worm) and offset (hypoid) ones come later. Unsupported combinations raise
+  `NotImplementedError` in gear terms (CODING_CONVENTIONS 6).
+- **The tooth form is not a second set of mesh classes.** It is read from the tooth sides
+  of the sections (not from the preset class, 2.3), and selects the mate check and the
+  backlash class. Both gears need the same form.
+- The reference width position is the `anchor` of each gear [replaces a pair setting
+  `w_ref`; ENGINE_DESIGN 3.4].
+
+**More than two gears** [proposed].
+
+- *Planetary set*: works like a pair with three gears. One object with the shared
+  parameters, per-gear values for sun, planet and ring, plus the planet options (count,
+  distribution). It generates the sun, the ring and all planets in their places, with a
+  `mesh()` for sun-planet and planet-ring. Needs first: a ring preset, and inside rings in
+  `mesh/` (backlash, placement). `PerGear` has to allow three values.
+- *Multi-stage drives*: pairs stacked on each other, by coupling a gear of one to a gear of
+  the next. Left open. `placement` and `direction` are what a stack would set.
+
+#### Implementation of `mesh/` and `pairs/`
 
 ```
 gearmath/backlash.py     pure formulas: general ones, and involute_... ones
-pairs/
-  base.py                GearPair: gear1, gear2, ratio, shared checks, phase formula
+mesh/                    two finished gears
+  base.py                GearMesh: gear1, gear2, ratio, shared checks, phase formula
   backlash.py            Backlash (any tooth form), InvoluteBacklash(Backlash)
   tooth_form.py          mate checks per tooth form, choice of the backlash class
-  cylindrical.py         CylindricalPair, RackPinion
-  bevel.py               BevelPair
+  cylindrical.py         CylindricalMesh, RackMesh
+  bevel.py               BevelMesh
+pairs/                   parameters that generate gears
+  base.py                GearPair, PerGear
+  involute.py            SpurGearPair, HelicalGearPair, SpurRackPair, HelicalRackPair
+  cycloid.py             CycloidGearPair
+  bevel.py               BevelGearPair
 ```
+
+Imports go one way: `mesh/` <- `presets/` <- `pairs/`.
 
 **Backlash, general and involute.** Real lengths; the module coefficient is a view.
 `sigma` is the half thickness on the reference pitch circle over the module, profile
@@ -459,23 +496,22 @@ that solve for the center distance, so the values can't contradict each other.
 - Thickness comes from the base section plus the nominal profile shift, not from the
   section at the anchor: crowning and end chamfers don't count, so the backlash is the
   one at the crown.
-- Thinning needs new gears. The pair calculates it, it doesn't edit teeth.
+- Thinning needs new gears. The mesh calculates it, the pair generates gears with it.
 
-**Placement.** `pair.place(...)` assigns the placement; changing the backlash alone moves
-nothing.
+**Placement.** The mesh returns placements, it assigns none.
 
-- `CylindricalPair.place(direction, bias=0, axial_offset=0)` moves gear 2.
-  `mating_placement` returns the same placement without moving it.
-- A new pair starts with the backlash its thinning gives, for involutes at the center
+- `CylindricalMesh.mating_placement(direction, bias=0, axial_offset=0)`, for gear 2.
+- A new mesh starts with the backlash its thinning gives, for involutes at the center
   distance that follows from the profile shifts.
 - The tooth traces of both gears are compared along the common width, with a warning if
   they don't match (e.g. herringbone apexes at different heights).
-- `RackPinion(pinion, rack)`: `place_rack(direction, bias=0, axial_offset=0, teeth=0)`,
-  or `place_pinion(travel, bias=0, axial_offset=0)`, which also rolls the pinion.
+- `RackMesh(pinion, rack)`: `mating_rack_placement(direction, bias, axial_offset, teeth)`,
+  or `mating_pinion_placement(travel, bias, axial_offset)`, which also rolls the pinion.
   `axial_offset` is the height of the moved part above the other. The length of the rack
-  is not checked.
-- `BevelPair.place(direction, bias=0)`: common apex, shaft angle `gamma_1 + gamma_2`.
-  Backlash is reported but never set by moving a gear. Warns if `x_1 + x_2 != 0`.
+  is not checked. The rack pairs select with `fixed="pinion"` or `"rack"`; their
+  `axial_offset` is always the height of the rack above the pinion.
+- `BevelMesh.mating_placement(direction, bias=0)`: common apex, shaft angle
+  `gamma_1 + gamma_2`. Warns if `x_1 + x_2 != 0`.
 - Phase, with tooth pitch angles `tau` and the contact direction `phi` in the frame of
   gear 1: `yaw_2 = phi + pi - tau_2 (1/2 - phi / tau_1) + bias * angle2 / 2`.
 
@@ -483,19 +519,20 @@ nothing.
 
 1. [done 2026-12-27] Formulas, `Backlash`, `InvoluteBacklash`; round trip of every
    setter. Tests in test_16.
-2. [done 2026-12-27] `CylindricalPair` with involutes: contact at `bias = +-1`,
-   comparison with the old `mesh_to`. Cycloids too, on plain engine gears until there is
-   a cycloid preset. Tests in test_17. Asymmetric teeth raise `NotImplementedError`,
-   except cycloids with different rolling radii on the two sides.
-3. [done 2026-12-27] `RackPinion`, both tooth forms and both ways to place it, the same
+2. [done 2026-12-27] `CylindricalMesh`: contact at `bias = +-1`, comparison with the old
+   `mesh_to`. Asymmetric teeth raise `NotImplementedError`, except cycloids with different
+   rolling radii on the two sides. Tests in test_17.
+3. [done 2026-12-27] `RackMesh`, both tooth forms and both ways to place it, the same
    contact test, comparison with the old racks.
-4. [done 2026-12-27] `BevelPair`: contact at `bias = +-1` on the common sphere at three
+4. [done 2026-12-27] `BevelMesh`: contact at `bias = +-1` on the common sphere at three
    widths (octoid, spherical involute, cycloid, crown gear), interference check on
    solids, comparison with the old `mesh_to`. Tests in test_18.
-5. [done 2026-12-27] `mesh_to` on the presets, `examples/gear_pairs_demo.py`, developer
-   docs (`development/pairs.rst`). User docs follow when the presets are exported from the
-   top level (M5). Mating rolling radii as a pair design function come with the cycloid
-   preset.
+5. [done 2026-12-27] `mesh_to` on the presets.
+6. [done 2026-12-27] Pairs as parameter sets, `CycloidGear` preset, `from_gears`. Tests in
+   test_19, `examples/gear_pairs_demo.py`, developer docs (`development/pairs.rst`). User
+   docs follow when the presets are exported from the top level (M5).
+7. [open] Inside rings: preset, `mesh/`, pair. Then the planetary set. Cycloid racks and
+   bevels work in `mesh/`, but have no preset or pair.
 
 **`GearTrain`**: a many-gear system. Planetary first (today's `planetary_gearset.py`),
 later compound trains, differentials, split-ring planetaries.
@@ -618,7 +655,8 @@ py_gearworks/
   paramaps.py          (library) paramaps: PitchSurface, helix, profile shift, crowning, ...
                        (ENGINE_DESIGN 4.5); one module until it grows
   flanks/              (library) split out of engine/ once it grows: more tooth sides
-  pairs/               GearPair and a subclass per arrangement, backlash, placement, pair design
+  pairs/               GearPair: parameters of two gears, which generate them
+  mesh/                two finished gears: mate checks, backlash, placement
   trains/              GearTrain graph, ratios, assembly constraints, planetary
   analysis/            registry, contact ratio, backlash, ISO 21771, ISO 6336, TCA, efficiency
   materials.py         GearMaterial, material table, pymat adapter
@@ -669,8 +707,8 @@ docs can refer to them.
 
 General rules:
 
-- No object mutates another object. Pair- and train-level design returns new
-  sections or gears.
+- No object mutates another object. Pairs and trains own their parameters and generate
+  new gears from them.
 - Keep the existing naming split: `...Param` for user input, `...Data` for computed
   values (comment in `base_classes.py`).
 - Presets hold no geometry logic, only translation.
@@ -767,7 +805,8 @@ Every milestone has a definition of done that includes documentation (section 6.
     `Override_WF`), `straight_extrusion`, path validation. A helix by
     `placement.yaw` and fillet radii varying along `w` work as sections
     (examples/engine_demo.py, plots only).
-  - **M3e. Output: engine `Gear` to solid.** [open, next]
+  - **M3e. Output: engine `Gear` to solid.** [done, `output/`; open: the last check
+    below, the new path is only compared with the old wrapper in the tests]
     - Adapter from `Gear` to today's `GearToSplines`, which reads `z_vals`,
       `curve_gen_at_z` and `shape_recipe(z).cone`: stations in `w`, sections from
       `section_at(w)` in the gear frame, scale and placement at the end.
@@ -783,7 +822,7 @@ Every milestone has a definition of done that includes documentation (section 6.
     - Check: the symmetric spur cases of `tests/gear_cases.py` built on the new path
       against the snapshots and fit metrics (section 7).
   - **M3f. `SpurGear` preset.** [done 2026-12-27, with `HelicalGear` and `BevelGear`
-    from M5, and `SpurRack` and `HelicalRack`; ring and cycloid presets are open] In `py_gearworks.presets` (not exported from
+    from M5, and `SpurRack` and `HelicalRack`; `CycloidGear` too; ring presets are open] In `py_gearworks.presets` (not exported from
     the top level until M5), thin subclass (2.3): `InvoluteNominal` → domain,
     involute or undercut side (undercut when needed, as today), mods,
     `straight_extrusion(b / m)`, scale. `build_part()` through M3e.
@@ -800,7 +839,8 @@ Every milestone has a definition of done that includes documentation (section 6.
     - Developer docs: architecture page for the engine (6.3), replacing
       `docs/source/development/architecture.rst`.
   - **Architecture review** after M3f and the cleanup, before widening.
-  - **M3g. Pair and analysis.** [open] `GearPair` with `CylindricalPair`,
+  - **M3g. Pair and analysis.** [pairs done 2026-12-27, contact ratio open, see
+    M3.5] `GearPair` and `mesh/` (2.5),
     positioning by meshing two `GearSection`s at their anchors (2.5, ENGINE_DESIGN 5),
     `mesh_to` on the preset, `contact_ratio` in the registry reading
     `GearSection.heights()` label ranges. Positioning is compared with the old
@@ -811,7 +851,24 @@ Every milestone has a definition of done that includes documentation (section 6.
     symmetric; partial equals full with teeth removed; rack flank is a straight line
     at the pressure angle; 3D against snapshots (M3e); no interference with the mate
     (M3g).
-- **M4. Strength and the first design loop.** `InvoluteNominal`, ISO 21771 geometry
+- **M3.5. Finish the new API before strength.** [2026-12-27: the content is decided, the
+  order is proposed] Includes what is left of M3 and M5. The old code is needed as the
+  reference for speed and geometry, so it is retired after those are checked.
+  1. *M3 cleanup and architecture review*, as listed in M3. Also the package list in
+     `pyproject.toml` (TODO.md "Subpackages probably missing").
+  2. *Parity.* What the old API can do and the new one can't yet: inside rings (preset,
+     `mesh/`, pair), contact ratio, planetary sets. Go through `wrapper.py` for a
+     complete list, and decide what is dropped on purpose.
+  3. *Performance.* A repeatable benchmark script, old against new. First measurement in
+     TODO.md "Speed of the new path". Agree on a target, then optimize.
+  4. *Tests.* Review and extend. Many tests compare with the old wrapper: freeze those
+     values as reference data. Run the snapshots, fit metrics and the slow matrices
+     (test_03, test_04) on the new API.
+  5. *Switch.* Export the new classes from the top level, delete the old ones. All tests
+     run and pass on the new API.
+  6. *Examples and docs.* Clean up and port every example, the README and the user docs.
+     Examples that need a missing feature show up in step 2 already.
+- **M4. Strength and the first design loop.** After M3.5. `InvoluteNominal`, ISO 21771 geometry
   formulas, ISO 6336-2 pitting and ISO 6336-3 root bending (method level to be decided),
   `GearMaterial` with ISO 6336-5 values, `LoadCase`, units at the boundary. Design
   helper: optimize the profile shifts `x1, x2` for a pair. The objective is contact
@@ -848,7 +905,7 @@ Every milestone has a definition of done that includes documentation (section 6.
   curvature-based wiggle detection to the fit metrics (5.2) here.
 - **M9. New gear types** from the table in 2.11.
 
-M0–M5 are the backbone. M6–M9 can be reordered by interest.
+M0–M5 are the backbone; M3.5 takes over the rest of M5. M6–M9 can be reordered by interest.
 
 ---
 
@@ -1099,10 +1156,9 @@ Decided 2026-12-02:
 ### Later
 
 - **Material library**: is py-materials the one meant (2.7)?
-- **ISO 6336 sources**: the standard is paywalled. Do you have access to ISO 6336-1/2/3/5
-  and ISO 21771 (or DIN 3990 / a textbook like Niemann–Winter) for implementing and
-  validating M4? Which method level: B for root and flank with simplified factors, or
-  C-style shortcuts first?
+- **ISO 6336 sources**: no access to the standards (2026-12-27), so M4 works from
+  textbooks with worked examples, to be chosen. Which method level: B for root and flank
+  with simplified factors, or C-style shortcuts first?
 - **Design-loop objective**: maximize contact ratio subject to minimum safety factors,
   or balance root safety between pinion and wheel (a common shift-split criterion)?
   Probably both, as options.

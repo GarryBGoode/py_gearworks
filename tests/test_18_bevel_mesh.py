@@ -1,4 +1,4 @@
-"""BevelPair (pairs/bevel.py), checked by contact of the actual profiles on a sphere."""
+"""BevelMesh (mesh/bevel.py), checked by contact of the actual profiles on a sphere."""
 
 import warnings
 
@@ -11,7 +11,7 @@ from py_gearworks.defs import PI
 from py_gearworks.engine import Gear, GearDomain, GearSection, Placement
 from py_gearworks.engine.flanks import CycloidToothSide, InvoluteToothSide
 from py_gearworks.gearmath import cone_angle_from_teeth
-from py_gearworks.pairs import Backlash, BevelPair
+from py_gearworks.mesh import Backlash, BevelMesh
 from py_gearworks.paramaps import PitchSurface
 from py_gearworks.presets import BevelGear, SpurGear
 
@@ -95,10 +95,10 @@ class SphereMap:
     so that the point it can't show is between them on the far side.
     """
 
-    def __init__(self, pair, direction):
-        gammas = [g.section.domain.gamma for g in (pair.gear1, pair.gear2)]
-        rotation = pair.gear1.placement.rotation_matrix()
-        self.apex = pair.apex
+    def __init__(self, mesh, direction):
+        gammas = [g.section.domain.gamma for g in (mesh.gear1, mesh.gear2)]
+        rotation = mesh.gear1.placement.rotation_matrix()
+        self.apex = mesh.apex
         axis = rotation[:, 2]
         radial = direction - direction @ axis * axis
         radial /= np.linalg.norm(radial)
@@ -131,9 +131,9 @@ def test_contact_at_both_ends_of_the_backlash(name):
     gear1, gear2 = CASES[name]()
     gear1.placement = TILT
     direction = TILT.rotation_matrix() @ DIRECTION
-    pair = BevelPair(gear1, gear2)
-    assert pair.backlash.circumferential > 0.05
-    to_plane = SphereMap(pair, direction)
+    mesh = BevelMesh(gear1, gear2)
+    assert mesh.backlash.circumferential > 0.05
+    to_plane = SphereMap(mesh, direction)
 
     for w in (0.0, 0.4, 1.0):
         points1, points2 = outline(gear1, w), outline(gear2, w)
@@ -143,13 +143,13 @@ def test_contact_at_both_ends_of_the_backlash(name):
         def clearance(bias, a=a, points2=points2):
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", message="The teeth overlap")
-                pair.place(direction, bias)
+                gear2.placement = mesh.mating_placement(direction, bias)
             b = to_plane(gear2.placement(points2))
             assert b.is_valid
             return a.distance(b), a.intersection(b).area
 
         # smaller teeth towards the apex
-        gap = pair.backlash.circumferential * gear1.section_at(w).scale
+        gap = mesh.backlash.circumferential * gear1.section_at(w).scale
         assert clearance(0)[0] > 0.35 * gap
         for bias in (-1, 1):
             distance, overlap = clearance(bias)
@@ -160,20 +160,20 @@ def test_contact_at_both_ends_of_the_backlash(name):
 
 @pytest.mark.parametrize("shaft_angle", [PI / 2, np.radians(65), np.radians(110)])
 def test_position(shaft_angle):
-    """Common apex and shaft angle, also at the gimbal lock of a 90 deg pair."""
+    """Common apex and shaft angle, also at the gimbal lock of a 90 deg mesh."""
     gear1, gear2 = bevels(shaft_angle=shaft_angle)
-    pair = BevelPair(gear1, gear2)
-    assert pair.shaft_angle == pytest.approx(shaft_angle)
+    mesh = BevelMesh(gear1, gear2)
+    assert mesh.shaft_angle == pytest.approx(shaft_angle)
     for placement in (Placement(), TILT):
         gear1.placement = placement
         direction = placement.rotation_matrix() @ DIRECTION
-        pair.place(direction)
+        gear2.placement = mesh.mating_placement(direction)
         axis1, axis2 = (g.placement.rotation_matrix()[:, 2] for g in (gear1, gear2))
         assert axis1 @ axis2 == pytest.approx(np.cos(shaft_angle), abs=1e-9)
         apex2 = gear2.placement(
             np.array([0, 0, gear2.section.domain.apex_height * gear2.scale])
         )
-        np.testing.assert_allclose(apex2, pair.apex, atol=1e-7)
+        np.testing.assert_allclose(apex2, mesh.apex, atol=1e-7)
         # the pitch circles touch in the direction asked for
         point = placement(gear1.section.domain.r * gear1.scale * DIRECTION)
         radius = np.linalg.norm(gear2.placement.translation - point)
@@ -191,8 +191,8 @@ def test_matches_old_mesh_to(shaft_angle):
         for z, cone in zip((17, 31), cones, strict=True)
     )
     old2.mesh_to(old1, DIRECTION)
-    pair = BevelPair(*bevels(shaft_angle=shaft_angle))
-    placement = pair.mating_placement(DIRECTION)
+    mesh = BevelMesh(*bevels(shaft_angle=shaft_angle))
+    placement = mesh.mating_placement(DIRECTION)
 
     np.testing.assert_allclose(placement.translation, old2.center, atol=1e-6)
     turn = old2.gearcore.transform.orientation.T @ placement.rotation_matrix()
@@ -206,26 +206,26 @@ def test_matches_old_mesh_to(shaft_angle):
 @pytest.mark.parametrize("name", ["straight", "spiral"])
 def test_solids_dont_interfere(name):
     gear1, gear2 = CASES[name]()
-    pair = BevelPair(gear1, gear2)
+    mesh = BevelMesh(gear1, gear2)
     part1 = gear1.build_part()
-    pair.place()
+    gear2.placement = mesh.mating_placement()
     common = part1 & gear2.build_part()
     assert common is None or sum(s.volume for s in common.solids()) < 1e-3
 
 
 def test_backlash_is_reported_only():
-    pair = BevelPair(*bevels(**THIN))
-    assert type(pair.backlash) is Backlash
-    assert pair.backlash.circumferential == pytest.approx(2 * 2 * 0.05)
-    assert pair.ratio == pytest.approx(31 / 17)
+    mesh = BevelMesh(*bevels(**THIN))
+    assert type(mesh.backlash) is Backlash
+    assert mesh.backlash.circumferential == pytest.approx(2 * 2 * 0.05)
+    assert mesh.ratio == pytest.approx(31 / 17)
 
 
 def test_warnings():
     with pytest.warns(UserWarning, match="add up to 0"):
-        BevelPair(*bevels(profile_shift=(0.3, 0.0)))
-    pair = BevelPair(*bevels())
+        BevelMesh(*bevels(profile_shift=(0.3, 0.0)))
+    mesh = BevelMesh(*bevels())
     with pytest.warns(UserWarning, match="bias"):
-        pair.place(bias=2)
+        mesh.mating_placement(bias=2)
 
 
 def test_pairs_that_dont_mesh():
@@ -247,10 +247,10 @@ def test_pairs_that_dont_mesh():
         (crowns, ValueError, "crown"),
     ):
         with pytest.raises(error, match=match):
-            BevelPair(*gears)
+            BevelMesh(*gears)
     radii = engine_bevels(CycloidToothSide(2.0, 1.6), CycloidToothSide(2.0, 1.6))
     with pytest.raises(ValueError, match="rolling radius"):
-        BevelPair(*radii)
+        BevelMesh(*radii)
 
 
 def test_preset_mesh_to():
@@ -259,5 +259,5 @@ def test_preset_mesh_to():
     gear1.placement = TILT
     gear2.mesh_to(gear1, DIRECTION, bias=0.5)
     assert gear1.placement == TILT
-    expected = BevelPair(gear1, gear2).mating_placement(DIRECTION, 0.5)
+    expected = BevelMesh(gear1, gear2).mating_placement(DIRECTION, 0.5)
     assert gear2.placement == expected

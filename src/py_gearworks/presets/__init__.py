@@ -5,16 +5,26 @@ default. There is no preset for inside rings yet.
 """
 
 from py_gearworks.presets.bevel import BevelGear, BevelNominal
-from py_gearworks.presets.common import PresetGear, ToothNominal
+from py_gearworks.presets.common import (
+    HelixNominal,
+    InvoluteNominal,
+    PresetGear,
+    ToothNominal,
+)
+from py_gearworks.presets.cycloid import CycloidGear, CycloidNominal
 from py_gearworks.presets.cylindrical import CylindricalNominal, HelicalGear, SpurGear
 from py_gearworks.presets.rack import HelicalRack, RackNominal, SpurRack
 
 __all__ = [
     "BevelGear",
     "BevelNominal",
+    "CycloidGear",
+    "CycloidNominal",
     "CylindricalNominal",
     "HelicalGear",
     "HelicalRack",
+    "HelixNominal",
+    "InvoluteNominal",
     "PresetGear",
     "RackNominal",
     "SpurGear",

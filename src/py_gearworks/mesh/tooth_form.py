@@ -16,7 +16,7 @@ from py_gearworks.engine.flanks import (
 from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.profile import ToothSideGen
 from py_gearworks.gearmath.backlash import circumferential_backlash
-from py_gearworks.pairs.backlash import (
+from py_gearworks.mesh.backlash import (
     Backlash,
     InvoluteBacklash,
     section_half_thickness,

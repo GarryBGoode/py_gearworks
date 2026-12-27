@@ -1,4 +1,4 @@
-"""Backlash formulas (gearmath/backlash.py) and classes (pairs/backlash.py)."""
+"""Backlash formulas (gearmath/backlash.py) and classes (mesh/backlash.py)."""
 
 import numpy as np
 import pytest
@@ -9,7 +9,7 @@ from py_gearworks.engine import Gear, GearDomain, GearSection
 from py_gearworks.engine.flanks import CycloidToothSide
 from py_gearworks.engine.gear import straight_extrusion
 from py_gearworks.gearmath.meshing import calc_involute_mesh_distance
-from py_gearworks.pairs import Backlash, InvoluteBacklash
+from py_gearworks.mesh import Backlash, InvoluteBacklash
 from py_gearworks.presets import (
     BevelGear,
     HelicalGear,
@@ -171,6 +171,26 @@ def test_impossible_distance():
         with pytest.raises(ValueError, match="base circles"):
             setattr(backlash, name, value)
     assert backlash.center_distance == before
+
+
+@pytest.mark.parametrize("pair", PAIRS)
+@pytest.mark.parametrize("backlash_type", InvoluteBacklash.TYPES)
+def test_to_circumferential(pair, backlash_type):
+    backlash = InvoluteBacklash.from_gears(*pair())
+    backlash.center_distance += 0.3
+    value = getattr(backlash, backlash_type)
+    if value == 0:
+        with pytest.raises(ValueError, match="rack"):
+            backlash.to_circumferential(backlash_type, 0.1)
+        return
+    result = backlash.to_circumferential(backlash_type, value)
+    assert result == pytest.approx(backlash.circumferential)
+
+
+def test_unknown_type():
+    backlash = Backlash.from_gears(*spur_pair())
+    with pytest.raises(ValueError, match="only as one of circumferential"):
+        backlash.to_circumferential("line_of_action", 0.1)
 
 
 # --- thickness --------------------------------------------------------------------

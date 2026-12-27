@@ -6,11 +6,11 @@ import numpy as np
 
 import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI, RIGHT
-from py_gearworks.engine.domain import GearDomain, Placement
+from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.flanks import InvoluteToothSide, InvoluteUndercutToothSide
 from py_gearworks.engine.gear import Gear
+from py_gearworks.mesh import CylindricalMesh
 from py_gearworks.output.spline import WidthSampling
-from py_gearworks.pairs import CylindricalPair
 from py_gearworks.paramaps import (
     PitchSurface,
     crowning_paramap,
@@ -19,63 +19,35 @@ from py_gearworks.paramaps import (
     profile_shift_paramap,
 )
 from py_gearworks.presets.common import (
+    HelixNominal,
+    InvoluteNominal,
     PresetGear,
-    ToothNominal,
-    gear_domain,
     tooth_section,
 )
 
 
 @dataclass(frozen=True)
-class CylindricalNominal(ToothNominal):
-    """Nominal parameters of a SpurGear or HelicalGear, see also ToothNominal.
+class CylindricalNominal(InvoluteNominal, HelixNominal):
+    """Nominal parameters of a SpurGear or HelicalGear.
 
     Everything is in the normal system: module, pressure angle and all coefficients.
 
     Attributes
     ----------
-    helix_angle : float
-        Helix angle at the pitch circle, radians. The sign is the hand: mating
-        external gears have opposite signs. 0 is a spur gear.
-    herringbone : bool
-        The helix turns back at the middle of the width.
     end_chamfer : float
         Chamfer around the teeth at both end faces, 0 for none.
-    anchor : float
-        Where the reference section is along the width: 0 is the bottom face, 0.5 the
-        middle, 1 the top face. The reference section lies in the XY plane of the gear,
-        with a tooth centered on the X axis. It is meant to be the one to mesh with.
+
+    See Also
+    --------
+    ToothNominal, InvoluteNominal, HelixNominal : The other attributes.
     """
 
-    helix_angle: float = 0.0
-    herringbone: bool = False
     end_chamfer: float = 0.0
-    anchor: float = 0.0
-
-    def __post_init__(self):
-        super().__post_init__()
-        if not abs(self.helix_angle) < PI / 2:
-            raise ValueError(
-                f"helix_angle has to be within +-90 deg (in radians): "
-                f"{self.helix_angle}."
-            )
-        if not 0 <= self.anchor <= 1:
-            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
 
     @property
     def varies_profile(self) -> bool:
         """True if the profile shape changes along the width."""
         return bool(self.crowning or self.end_chamfer)
-
-    @property
-    def transverse_module(self) -> float:
-        """Module of the section perpendicular to the axis."""
-        return bgm.transverse_module(self.module, self.helix_angle)
-
-    @property
-    def domain(self) -> GearDomain:
-        """Domain of the transverse section, before the profile shift."""
-        return gear_domain(self, unit=np.cos(self.helix_angle))
 
 
 class CylindricalGear(PresetGear):
@@ -145,13 +117,13 @@ class CylindricalGear(PresetGear):
     ) -> None:
         """Move this gear into mesh with another gear, which stays in place.
 
-        A shortcut for a `CylindricalPair`, see there for what the gears need. Make the
-        pair yourself to set the backlash in another way, or to read it.
+        A shortcut for a `CylindricalMesh`, see there for what the gears need. To design
+        two gears together, use a `SpurGearPair` or `HelicalGearPair`.
 
         Parameters
         ----------
         other : Gear
-            Not a rack: use the `mesh_to` of the rack, or `RackPinion.place_pinion`.
+            Not a rack: use the `mesh_to` of the rack, or a `SpurRackPair`.
         direction : np.ndarray
             Shape (3,). From the other gear to this one, world coordinates.
         backlash : float or None
@@ -162,17 +134,17 @@ class CylindricalGear(PresetGear):
         axial_offset : float
             Height of the reference section of this gear above that of the other.
         """
-        pair = CylindricalPair(other, self)
+        mesh = CylindricalMesh(other, self)
         if backlash is not None:
-            pair.backlash.line_of_action = backlash
-        pair.place(direction, bias, axial_offset)
+            mesh.backlash.line_of_action = backlash
+        self.placement = mesh.mating_placement(direction, bias, axial_offset)
 
 
 class SpurGear(CylindricalGear):
     """External involute gear with straight teeth.
 
-    The parameters are described in ToothNominal and CylindricalNominal, they are kept
-    in ``nominal``. Lengths are module coefficients, except the width.
+    The parameters are described in CylindricalNominal and the classes it is based on,
+    they are kept in ``nominal``. Lengths are module coefficients, except the width.
 
     Examples
     --------
@@ -225,8 +197,9 @@ class SpurGear(CylindricalGear):
 class HelicalGear(CylindricalGear):
     """External involute gear with helical or herringbone teeth.
 
-    The parameters are described in ToothNominal and CylindricalNominal, they are kept
-    in ``nominal``. Lengths are coefficients of the normal module, except the width.
+    The parameters are described in CylindricalNominal and the classes it is based on,
+    they are kept in ``nominal``. Lengths are coefficients of the normal module, except
+    the width.
     ``scale`` is the transverse module, module / cos(helix_angle).
 
     Examples

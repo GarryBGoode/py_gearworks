@@ -14,7 +14,7 @@ from py_gearworks.engine.domain import (
     ToothRange,
 )
 from py_gearworks.engine.gear import Gear
-from py_gearworks.pairs import RackPinion
+from py_gearworks.mesh import RackMesh
 from py_gearworks.presets.cylindrical import CylindricalGear, CylindricalNominal
 
 
@@ -95,7 +95,7 @@ class InvoluteRack(CylindricalGear):
     ) -> None:
         """Move this rack into mesh with a gear, which stays in place.
 
-        A shortcut for a `RackPinion`, see there for what the gear and rack need, and
+        A shortcut for a `RackMesh`, see there for what the gear and rack need, and
         for moving the gear instead.
 
         Parameters
@@ -113,10 +113,12 @@ class InvoluteRack(CylindricalGear):
         teeth : int
             Moves the rack by this many teeth in its +Y direction.
         """
-        pair = RackPinion(other, self)
+        mesh = RackMesh(other, self)
         if backlash is not None:
-            pair.backlash.line_of_action = backlash
-        pair.place_rack(direction, bias, axial_offset, teeth)
+            mesh.backlash.line_of_action = backlash
+        self.placement = mesh.mating_rack_placement(
+            direction, bias, axial_offset, teeth
+        )
 
 
 class SpurRack(InvoluteRack):

@@ -930,7 +930,8 @@ frame.
 Multiplicative steps (normal system, ring sign) are plain conversions inside a
 paramap, before anything becomes an entry, not stacked gains.
 
-**Pair paramaps** [proposed]. Some parameters depend on the mate: cycloid rolling
+**Pair paramaps** [replaced 2026-12-27: the parameters are on the pair, which generates
+both gears, REWORK_PLAN 2.5]. Some parameters depend on the mate: cycloid rolling
 circles, everything of a cycloid drive (the eccentricity is the center distance),
 splitting a center distance into `x1`, `x2`. They write into two gears and belong
 to the pair (REWORK_PLAN 2.5), replacing `adapt_cycloid_radii`.
