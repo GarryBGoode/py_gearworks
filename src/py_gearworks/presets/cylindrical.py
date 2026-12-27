@@ -5,10 +5,12 @@ from dataclasses import dataclass
 import numpy as np
 
 import py_gearworks.gearmath.basic_gearmath as bgm
-from py_gearworks.defs import PI
+from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import GearDomain, Placement
 from py_gearworks.engine.flanks import InvoluteToothSide, InvoluteUndercutToothSide
+from py_gearworks.engine.gear import Gear
 from py_gearworks.output.spline import WidthSampling
+from py_gearworks.pairs import CylindricalPair
 from py_gearworks.paramaps import (
     PitchSurface,
     crowning_paramap,
@@ -132,6 +134,38 @@ class CylindricalGear(PresetGear):
             ]
             sampling = WidthSampling(sampling.stations, tuple(rows))
         return sampling
+
+    def mesh_to(
+        self,
+        other: Gear,
+        direction: np.ndarray = RIGHT,
+        backlash: float | None = None,
+        bias: float = 0.0,
+        axial_offset: float = 0.0,
+    ) -> None:
+        """Move this gear into mesh with another gear, which stays in place.
+
+        A shortcut for a `CylindricalPair`, see there for what the gears need. Make the
+        pair yourself to set the backlash in another way, or to read it.
+
+        Parameters
+        ----------
+        other : Gear
+            Not a rack: use the `mesh_to` of the rack, or `RackPinion.place_pinion`.
+        direction : np.ndarray
+            Shape (3,). From the other gear to this one, world coordinates.
+        backlash : float or None
+            Distance between the inactive flanks along the line of action, a real length
+            (not a module coefficient). None: what the thinning of the gears gives.
+        bias : float
+            Where this gear is turned within the backlash, -1 to 1.
+        axial_offset : float
+            Height of the reference section of this gear above that of the other.
+        """
+        pair = CylindricalPair(other, self)
+        if backlash is not None:
+            pair.backlash.line_of_action = backlash
+        pair.place(direction, bias, axial_offset)
 
 
 class SpurGear(CylindricalGear):

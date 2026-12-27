@@ -190,7 +190,7 @@ def test_law_add_checks():
         law + {"placement.yaw": Offset_WF(lambda w: w)}
     with pytest.raises(TypeError):
         law + 1.0
-    with pytest.raises(ValueError, match="only placement.yaw and .z"):
+    with pytest.raises(ValueError, match=r"only placement\.yaw, \.z, and \.y"):
         law + OverlayLaw({"placement.x": Offset_WF(lambda w: w)})
 
 

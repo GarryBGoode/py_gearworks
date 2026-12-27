@@ -10,7 +10,7 @@ import py_gearworks.gearmath.basic_gearmath as bgm
 import py_gearworks.wrapper as old
 from py_gearworks.conv_spline import fit_bezier_rows
 from py_gearworks.defs import PI
-from py_gearworks.engine import Chamfer, Fillet, Placement
+from py_gearworks.engine import Chamfer, Fillet, GearDomain, Placement
 from py_gearworks.fit_defs import SurfaceFitOptions
 from py_gearworks.output import cad
 from py_gearworks.output.spline import WidthSampling, fit_gear
@@ -40,8 +40,8 @@ def test_transverse_conversions():
 
 @pytest.mark.parametrize("z", [3, 6, 20])
 @pytest.mark.parametrize("h_d", [-1.2, -1.45])
-def test_default_domain_fits_small_gears(z, h_d):
-    limits = bgm.default_domain(z, h_d=h_d).h_limits
+def test_external_domain_fits_small_gears(z, h_d):
+    limits = GearDomain.create_external(z, h_d=h_d).h_limits
     assert -z / 2 < limits.h_o < h_d
 
 

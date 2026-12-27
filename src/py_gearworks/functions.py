@@ -665,6 +665,26 @@ def involute_function(alpha: float | np.ndarray) -> float | np.ndarray:
     return np.tan(alpha) - alpha
 
 
+def inverse_involute_function(inv: float | np.ndarray) -> float | np.ndarray:
+    """Angle alpha in [0, pi/2) where tan(alpha) - alpha = inv.
+
+    Inverse of `involute_function`. nan for negative values.
+    """
+    inv = np.asarray(inv, dtype=float)
+    inv = np.where(inv >= 0, inv, np.nan)
+    # Two upper bounds: tan(a) - a >= a^3 / 3, and a <= pi/2. The function is convex, so
+    # Newton steps from above go down to the solution without overshoot.
+    alpha = np.minimum(np.cbrt(3 * inv), np.arctan(inv + np.pi / 2))
+    for _ in range(50):
+        slope = np.tan(alpha) ** 2
+        error = involute_function(alpha) - inv
+        step = np.divide(error, slope, out=np.zeros_like(alpha), where=slope > 0)
+        alpha = alpha - step
+        if not np.any(np.abs(step) > 1e-15):
+            break
+    return alpha[()]
+
+
 def circular_trace_angle(
     R: float | np.ndarray, R_ref: float, beta: float, curvature: float = 0.0
 ) -> float | np.ndarray:

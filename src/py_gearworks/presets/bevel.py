@@ -5,9 +5,11 @@ from dataclasses import dataclass
 import numpy as np
 
 import py_gearworks.gearmath.basic_gearmath as bgm
-from py_gearworks.defs import PI
+from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.flanks import OctoidToothSide, OctoidUndercutToothSide
+from py_gearworks.engine.gear import Gear
+from py_gearworks.pairs import BevelPair
 from py_gearworks.paramaps import (
     PitchSurface,
     crowning_paramap,
@@ -143,3 +145,21 @@ class BevelGear(PresetGear):
             + crowning_paramap(crowning / np.cos(beta), pressure_angle, pitch)
         )
         super().__init__(nominal, pitch, section, law, module, placement)
+
+    def mesh_to(
+        self, other: Gear, direction: np.ndarray = RIGHT, bias: float = 0.0
+    ) -> None:
+        """Move this gear into mesh with another bevel gear, which stays in place.
+
+        A shortcut for a `BevelPair`, see there for what the gears need. The backlash
+        comes from the thinning of the gears only.
+
+        Parameters
+        ----------
+        other : Gear
+        direction : np.ndarray
+            Shape (3,). From the other gear to the pitch point, world coordinates.
+        bias : float
+            Where this gear is turned within the backlash, -1 to 1.
+        """
+        BevelPair(other, self).place(direction, bias)

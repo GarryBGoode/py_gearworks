@@ -3,11 +3,12 @@
 Modules:
 
 - basic_gearmath: simple conversions between ways to describe a gear (normal and
-  transverse values, cone angles), default limits and domains.
+  transverse values, cone angles).
 - meshing: gear pairs (mesh distance, backlash, placement).
+- backlash: backlash of gear pairs for the new engine.
 
 The names below are also exported from the top level of py_gearworks. The rest of
-basic_gearmath serves the new engine, and is imported from its module.
+basic_gearmath and backlash serve the new engine, and are imported from their modules.
 """
 
 from py_gearworks.gearmath.basic_gearmath import cone_angle_from_teeth

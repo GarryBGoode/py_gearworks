@@ -218,6 +218,20 @@ class Bend:
         return Placement(yaw=angle)
 
 
+def default_h_o(z: int, h_d: float) -> float:
+    """Default outside limit h_o of an external gear, below the dedendum h_d.
+
+    At h = -2, or 0.5 below a deeper dedendum. On small gears halfway between the
+    dedendum and the axis.
+    """
+    radius = z / 2
+    h_o = min(h_d - 0.5, -2.0)
+    if h_d <= -radius:
+        # no room above the axis: left to GearDomain, which raises
+        return h_o
+    return max(h_o, (h_d - radius) / 2)
+
+
 @dataclass(frozen=True)
 class GearDomain:
     """Bend, tooth range, limits and gamma of one section, at unit module.
@@ -251,6 +265,37 @@ class GearDomain:
                 f"Teeth and closure take up {total} tooth pitches, but only {z} fit "
                 "on the gear."
             )
+
+    @classmethod
+    def create_external(
+        cls,
+        z: int,
+        gamma: float = 0.0,
+        h_a: float = 1.0,
+        h_d: float = -1.2,
+        h_o: float | None = None,
+    ) -> "GearDomain":
+        """Create the domain of a complete external gear.
+
+        Parameters
+        ----------
+        z : int
+            Number of teeth.
+        gamma : float
+            Half-cone angle.
+        h_a, h_d : float
+            Addendum and dedendum limits, signed heights at unit module.
+        h_o : float or None
+            Outside limit, None: see `default_h_o`.
+        """
+        return cls(
+            range=ToothRange(-0.5, z),
+            bend=Bend(2 / z),
+            gamma=gamma,
+            h_limits=HLimits(
+                h_a=h_a, h_d=h_d, h_o=default_h_o(z, h_d) if h_o is None else h_o
+            ),
+        )
 
     def inside_out(self) -> "GearDomain":
         """Return the complement: the domain whose teeth are this one's gaps.

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from py_gearworks.defs import PI
+from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import (
     Bend,
     Closure,
@@ -13,6 +13,8 @@ from py_gearworks.engine.domain import (
     Placement,
     ToothRange,
 )
+from py_gearworks.engine.gear import Gear
+from py_gearworks.pairs import RackPinion
 from py_gearworks.presets.cylindrical import CylindricalGear, CylindricalNominal
 
 
@@ -79,7 +81,45 @@ class RackNominal(CylindricalNominal):
         )
 
 
-class SpurRack(CylindricalGear):
+class InvoluteRack(CylindricalGear):
+    """Shared by the racks: a CylindricalGear that meshes as a rack."""
+
+    def mesh_to(
+        self,
+        other: Gear,
+        direction: np.ndarray = RIGHT,
+        backlash: float | None = None,
+        bias: float = 0.0,
+        axial_offset: float = 0.0,
+        teeth: int = 0,
+    ) -> None:
+        """Move this rack into mesh with a gear, which stays in place.
+
+        A shortcut for a `RackPinion`, see there for what the gear and rack need, and
+        for moving the gear instead.
+
+        Parameters
+        ----------
+        other : Gear
+        direction : np.ndarray
+            Shape (3,). From the gear to this rack, world coordinates.
+        backlash : float or None
+            Distance between the inactive flanks along the line of action, a real length
+            (not a module coefficient). None: what the thinning gives.
+        bias : float
+            Where this rack is moved within the backlash, -1 to 1.
+        axial_offset : float
+            Height of the reference section of this rack above that of the gear.
+        teeth : int
+            Moves the rack by this many teeth in its +Y direction.
+        """
+        pair = RackPinion(other, self)
+        if backlash is not None:
+            pair.backlash.line_of_action = backlash
+        pair.place_rack(direction, bias, axial_offset, teeth)
+
+
+class SpurRack(InvoluteRack):
     """Rack with straight teeth, the mate of a SpurGear.
 
     The parameters are described in RackNominal and the classes it is based on, they
@@ -136,7 +176,7 @@ class SpurRack(CylindricalGear):
         super().__init__(nominal, placement)
 
 
-class HelicalRack(CylindricalGear):
+class HelicalRack(InvoluteRack):
     """Rack with slanted or herringbone teeth, the mate of a HelicalGear.
 
     The parameters are described in RackNominal and the classes it is based on, they

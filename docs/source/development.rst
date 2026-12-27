@@ -6,6 +6,7 @@ Development Docs
     :caption: Contents:
 
     development/architecture
+    development/pairs
     development/documentation
     development/testing
    

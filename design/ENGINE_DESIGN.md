@@ -273,6 +273,8 @@ Protocol, as implemented (`_unit` / `_center` for the frame):
   are these at the respective `h`.
 - Lines of constant `p`: `p_curve_unit(p0, p1)` (end caps of a rack or partial gear).
 - `move_to_h_unit()`, `axis_distance()`, `resolved_closure()`, `is_complete()`.
+- `create_external()`: creator method, a complete external gear from z and γ, with
+  default limits.
 - `inside_out()`: the complement domain, whose teeth are this one's gaps (κ, γ and h
   change sign, `h_a` and `h_d` swap, `h_o` keeps its distance below `h_d`).
 - Pattern transform: one tooth over, `Bend.motion(1)` in the unit frame.
@@ -965,10 +967,10 @@ With `GearSection`s:
   carrier surface (same plane for parallel axes, same sphere for bevels).
 - The section to mesh is the reference section of each gear, at its `anchor` (3.4)
   [decided 2026-12-27]. There is no separate pair setting for it.
-- Open, for the pair class: crowning and end chamfers thin the teeth at the ends, so
-  with an anchor there (the default) the actual reference section is thinner than the
-  middle of the gear. Center distance and backlash must not be computed from that
-  thickness.
+- Crowning and end chamfers thin the teeth at the ends, so with an anchor there (the
+  default) the actual reference section is thinner than the middle of the gear. The pair
+  takes the thickness from the base section plus the nominal profile shift instead
+  [proposed 2026-12-27, REWORK_PLAN 2.5].
 
 ---
 

@@ -1,15 +1,12 @@
 """Basic gear math: simple conversions between ways to describe a gear.
 
-Normal and transverse values of helical teeth, cone angles of bevel pairs, and default
-limits and domains.
+Normal and transverse values of helical teeth, and cone angles of bevel pairs.
 
 A helical gear is specified in its normal section (perpendicular to the teeth), but
 its section on the engine is the transverse one (perpendicular to the axis).
 """
 
 import numpy as np
-
-from py_gearworks.engine.domain import Bend, GearDomain, HLimits, ToothRange
 
 
 def transverse_module(module_n, beta):
@@ -53,6 +50,9 @@ def cone_angle_from_teeth(
 ):
     """Cone angles of two bevel gears, from their tooth numbers and axis angle.
 
+    The pitch cones roll on each other around a common apex: the half-cone angles add up
+    to the axis angle, and their sines have the ratio of the tooth numbers.
+
     Parameters
     ----------
     num_teeth_1 : int
@@ -65,52 +65,16 @@ def cone_angle_from_teeth(
     Returns
     -------
     np.ndarray
-        Array containing the cone angles (in radians) for gear 1 and gear 2.
+        Array containing the full cone angles (in radians) for gear 1 and gear 2.
 
     Examples
     --------
     >>> np.degrees(cone_angle_from_teeth(20, 40)).round(2)
     array([ 53.13, 126.87])
+    >>> np.degrees(cone_angle_from_teeth(20, 20, np.radians(60))).round(2)
+    array([60., 60.])
     """
-    cosfi = np.cos(axis_angle)
-    a = float(num_teeth_1)
-    b = float(num_teeth_2)
-    e = np.sqrt((-(b**2) - 2 * a * b * cosfi - a**2 * cosfi) / (cosfi - 1))
-    gamma2 = np.arctan(e / a)
-    gamma1 = np.pi - axis_angle - gamma2
+    ratio = num_teeth_2 / num_teeth_1
+    gamma1 = np.arctan2(np.sin(axis_angle), ratio + np.cos(axis_angle))
+    gamma2 = axis_angle - gamma1
     return np.array((gamma1 * 2, gamma2 * 2))
-
-
-def default_h_o(z: int, h_d: float) -> float:
-    """Default outside limit h_o of an external gear, below the dedendum h_d.
-
-    At h = -2, or 0.5 below a deeper dedendum. On small gears halfway between the
-    dedendum and the axis.
-    """
-    radius = z / 2
-    h_o = min(h_d - 0.5, -2.0)
-    if h_d <= -radius:
-        # no room above the axis: left to GearDomain, which raises
-        return h_o
-    return max(h_o, (h_d - radius) / 2)
-
-
-def default_domain(
-    z: int,
-    gamma: float = 0.0,
-    h_a: float = 1.0,
-    h_d: float = -1.2,
-    h_o: float | None = None,
-) -> GearDomain:
-    """Domain of a complete external gear with z teeth and half-cone angle gamma.
-
-    The limits are signed heights at unit module. h_o None: see `default_h_o`.
-    """
-    return GearDomain(
-        range=ToothRange(-0.5, z),
-        bend=Bend(2 / z),
-        gamma=gamma,
-        h_limits=HLimits(
-            h_a=h_a, h_d=h_d, h_o=default_h_o(z, h_d) if h_o is None else h_o
-        ),
-    )

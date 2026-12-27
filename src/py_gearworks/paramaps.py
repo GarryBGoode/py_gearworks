@@ -413,7 +413,7 @@ def spiral_bevel_paramap(
 if __name__ == "__main__":
     from ocp_vscode import show
 
-    from py_gearworks.gearmath.basic_gearmath import default_domain
+    from py_gearworks.engine.domain import GearDomain
     from py_gearworks.engine.flanks.involute import OctoidUndercutToothSide
     from py_gearworks.engine.gear import Gear
     from py_gearworks.engine.profile import ProfileMods, ProfileSlot
@@ -433,7 +433,7 @@ if __name__ == "__main__":
     PS = PitchSurface.cone(2 / z, gamma, width / module)
     testgear = Gear(
         section=GearSection(
-            domain=default_domain(z, gamma),
+            domain=GearDomain.create_external(z, gamma),
             primary_side=OctoidUndercutToothSide(
                 pressure_angle=alpha, cutter_tip_h=-1.2
             ),

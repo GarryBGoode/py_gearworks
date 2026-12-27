@@ -3,13 +3,12 @@
 from dataclasses import dataclass
 
 from py_gearworks.defs import PI
-from py_gearworks.engine.domain import GearDomain, Placement
+from py_gearworks.engine.domain import GearDomain, Placement, default_h_o
 from py_gearworks.engine.gear import Gear, WidthLaw
 from py_gearworks.engine.profile import ProfileMods, ProfileSlot, ToothSideGen
 from py_gearworks.engine.profile_mods import Chamfer, Fillet, TipReduction
 from py_gearworks.engine.section import GearSection
 from py_gearworks.fit_defs import CurveFitOptions
-from py_gearworks.gearmath.basic_gearmath import default_domain, default_h_o
 from py_gearworks.output.spline import WidthSampling, placement_sampling
 from py_gearworks.paramaps import PitchSurface
 
@@ -130,7 +129,7 @@ def gear_domain(
     h_d = -nominal.dedendum_coefficient * unit
     # the shift moves the dedendum later, h_o has to stay below it
     h_d_lowest = h_d + min(nominal.profile_shift * unit, 0.0)
-    return default_domain(
+    return GearDomain.create_external(
         nominal.number_of_teeth,
         gamma,
         h_a=nominal.addendum_coefficient * unit,
