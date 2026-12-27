@@ -839,7 +839,12 @@ Paths with several writers, as expected so far:
 - coupled values that have to follow another, e.g. `cutter_tip_h` of the undercut
   side follows `h_d`: the paramap writes both.
 
-**Structure vs values** [proposed]. Paramaps write values along `w`, constant ones
+**Scope** [decided 2026-12-27]. Paramaps are a tool, not a convention for every
+parameter. A constant offset is a lot of interface for something simple, and once
+gains are in the sum, the order starts to matter. Tooth thinning is in the base
+section for that reason. Profile shift stays a paramap for now, to be revisited.
+
+**Structure vs values** [proposed; see Scope for constant values]. Paramaps write values along `w`, constant ones
 included. What can't vary is set up once in the base section by the preset, with
 helper functions: `Bend`, `ToothRange`, `Closure`, the generator type, which mod
 slots are filled, integers and booleans. A helper may set up both: corners fill a

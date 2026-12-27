@@ -2,7 +2,7 @@
 
 import types
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from typing import Protocol
 
@@ -132,6 +132,16 @@ def apply_stack(stack: tuple[WidthFunc, ...], w: float, base: float) -> float:
     return base
 
 
+def merge_stations(*stations: Iterable[float]) -> tuple[float, ...]:
+    """Sorted union of station sequences, each value once.
+
+    Only exact repeats are dropped (typically the ends, 0.0 and 1.0, that most laws
+    share). Close values are kept, and the range is not checked: [0, 1] is a
+    convention.
+    """
+    return tuple(sorted({float(w) for seq in stations for w in seq}))
+
+
 @dataclass
 class OverlayLaw(WidthLaw):
     """Varies section parameters by path, e.g. "placement.z": Offset_WF(func).
@@ -145,6 +155,10 @@ class OverlayLaw(WidthLaw):
     operand's functions first) instead of overwriting them. Offsets commute, so the
     order only matters once gains or overrides are mixed in. Neither operand is
     changed.
+
+    `stations` are the width parameters where the law changes sharply (a herringbone
+    apex), and the ends, by convention 0 and 1. They are not the slices of the surface
+    fit. Any sequence of floats can be given; `+` merges them (`merge_stations`).
 
     Paths fixed for the whole gear are rejected when the law is built; that the rest
     resolve to float fields is checked against the base section (`validate()`), when
@@ -160,9 +174,11 @@ class OverlayLaw(WidthLaw):
     """
 
     vary: dict[str, WidthFunc | tuple[WidthFunc, ...]]
+    stations: tuple[float, ...] = (0.0, 1.0)
 
     def __post_init__(self):
         self.vary = {path: as_stack(funcs) for path, funcs in self.vary.items()}
+        self.stations = merge_stations(self.stations)
         self.check_forbidden()
 
     def __add__(self, other: "OverlayLaw") -> "OverlayLaw":
@@ -171,9 +187,15 @@ class OverlayLaw(WidthLaw):
         vary = dict(self.vary)
         for path, stack in other.vary.items():
             vary[path] = as_stack(vary.get(path, ())) + as_stack(stack)
-        return OverlayLaw(vary)
+        return OverlayLaw(vary, merge_stations(self.stations, other.stations))
 
     def check_forbidden(self) -> None:
+        """Raise if any path is forbidden for overlay laws.
+
+        Some paths are forbidden because it has to be constant for the whole gear, e.g.
+        the curvature (tooth count), or the type of closure. Others would break
+        rotational symmetry, e.g. x and y displacements.
+        """
         for path in self.vary:
             if (path + ".").startswith(
                 ("domain.bend.", "domain.range.", "domain.closure.")
@@ -182,9 +204,10 @@ class OverlayLaw(WidthLaw):
             if path.startswith("placement") and path not in (
                 "placement.yaw",
                 "placement.z",
+                "placement.y",  # helical rack, otherwise shouldn't be used
             ):
                 raise ValueError(
-                    f"'{path}' can't vary along the width, only placement.yaw and .z."
+                    f"'{path}' can't vary along the width, only placement.yaw, .z, and .y."
                 )
 
     def validate(self, section: GearSection) -> None:

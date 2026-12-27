@@ -324,8 +324,9 @@ gear = spur_gear(number_of_teeth=12, module=2)
   classification read the nominal type and the section (`Bend`, γ, generator type).
   So a hand-built gear with an `InvoluteNominal` behaves exactly like a `SpurGear`.
 - A preset holds no geometry or calculation logic, only translation and accessors.
-  The translation itself is done by paramaps (ENGINE_DESIGN 4.5), which presets
-  compose; a preset-specific paramap is allowed, it still only translates.
+  Paramaps (ENGINE_DESIGN 4.5) are a tool for this, not a pattern to force on
+  everything [decided 2026-12-27]: constant values go directly into the base section
+  where that is simpler (e.g. tooth thinning), conversions into `basic_gearmath.py`.
 
 `SpurGear` and `HelicalGear` then differ only in defaults, since both produce
 `InvoluteNominal`.
@@ -509,6 +510,8 @@ py_gearworks/
     section.py         GearSection
     gear.py            WidthFunc, WidthLaw, OverlayLaw, Gear
     generation.py      envelope / cut-sim machinery (M7)
+  basic_gearmath.py    simple conversions (normal / transverse), default domain; to become
+                       a gearmath/ package together with the old gearmath.py
   paramaps.py          (library) paramaps: PitchSurface, helix, profile shift, crowning, ...
                        (ENGINE_DESIGN 4.5); one module until it grows
   flanks/              (library) split out of engine/ once it grows: more tooth sides
@@ -676,7 +679,8 @@ Every milestone has a definition of done that includes documentation (section 6.
       small, otherwise M5.
     - Check: the symmetric spur cases of `tests/gear_cases.py` built on the new path
       against the snapshots and fit metrics (section 7).
-  - **M3f. `SpurGear` preset.** [open] In `py_gearworks.presets` (not exported from
+  - **M3f. `SpurGear` preset.** [done 2026-12-27, with `HelicalGear` and `BevelGear`
+    from M5; ring, cycloid and rack presets are open] In `py_gearworks.presets` (not exported from
     the top level until M5), thin subclass (2.3): `InvoluteNominal` → domain,
     involute or undercut side (undercut when needed, as today), mods,
     `straight_extrusion(b / m)`, scale. `build_part()` through M3e.

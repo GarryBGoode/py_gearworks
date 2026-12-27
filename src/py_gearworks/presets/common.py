@@ -1,0 +1,252 @@
+"""Shared parts of the involute presets: tooth parameters, base section, building."""
+
+from dataclasses import dataclass
+
+from py_gearworks.basic_gearmath import default_domain, default_h_o
+from py_gearworks.defs import PI
+from py_gearworks.engine.domain import Placement
+from py_gearworks.engine.gear import Gear, WidthLaw
+from py_gearworks.engine.profile import ProfileMods, ProfileSlot, ToothSideGen
+from py_gearworks.engine.profile_mods import Chamfer, Fillet, TipReduction
+from py_gearworks.engine.section import GearSection
+from py_gearworks.fit_defs import CurveFitOptions
+from py_gearworks.output.spline import WidthSampling, placement_sampling
+from py_gearworks.paramaps import PitchSurface
+
+MIN_ROWS_CURVED = 3
+"""Control rows for a crowned profile.
+2 rows are a ruled surface, which loses a crowning completely."""
+
+VARYING_PROFILE_FIT = CurveFitOptions(xtol=1e-9, ftol=1e-9, gtol=1e-9, max_nfev=300)
+"""Profile curve fit for a profile that changes along the width. With the default
+tolerances the slices stop at slightly different weights, which breaks the loft."""
+
+
+@dataclass(frozen=True)
+class ToothNominal:
+    """Nominal parameters that all involute presets share.
+
+    Lengths are module coefficients, except the width.
+
+    Attributes
+    ----------
+    number_of_teeth : int
+    module : float
+    width : float
+        Face width, a literal length (not a module coefficient).
+    pressure_angle : float
+        Radians.
+    profile_shift : float
+        Profile shift coefficient x.
+    addendum_coefficient, dedendum_coefficient : float
+        Tooth depths above and below the pitch circle, before the profile shift.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for
+        backlash: the half thickness is pi / 4 - thinning. Negative makes the teeth
+        thicker.
+    root_fillet : float or None
+        None: the root a rack cutter generates, with undercut on small gears.
+        A radius: a plain flank down to the root with a fillet, 0 leaves the corner
+        sharp. No undercut then, small gears may interfere with their mate.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Not together with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width, along
+        its normal.
+    """
+
+    number_of_teeth: int
+    module: float = 1.0
+    width: float = 1.0
+    pressure_angle: float = 20 * PI / 180
+    profile_shift: float = 0.0
+    addendum_coefficient: float = 1.0
+    dedendum_coefficient: float = 1.2
+    thinning: float = 0.0
+    root_fillet: float | None = None
+    tip_fillet: float = 0.0
+    tip_chamfer: float = 0.0
+    tip_reduction: float = 0.1
+    crowning: float = 0.0
+
+    def __post_init__(self):
+        if int(self.number_of_teeth) != self.number_of_teeth:
+            raise NotImplementedError(
+                f"Only whole tooth counts are supported, got {self.number_of_teeth}."
+            )
+        if self.number_of_teeth < 1:
+            raise ValueError(f"number_of_teeth has to be >= 1: {self.number_of_teeth}.")
+        if self.module <= 0 or self.width <= 0:
+            raise ValueError(
+                f"module and width have to be positive: {self.module}, {self.width}."
+            )
+        if not 0 < self.pressure_angle < PI / 2:
+            raise ValueError(
+                f"pressure_angle has to be between 0 and 90 deg (in radians): "
+                f"{self.pressure_angle}."
+            )
+        for name in ("root_fillet", "tip_fillet", "tip_chamfer", "tip_reduction"):
+            value = getattr(self, name)
+            if value is not None and value < 0:
+                raise ValueError(f"{name} can't be negative: {value}.")
+        if self.tip_fillet and self.tip_chamfer:
+            raise ValueError(
+                "The tip can have a tip_fillet or a tip_chamfer, not both."
+            )
+        if self.thinning >= PI / 4:
+            raise ValueError(
+                f"thinning of {self.thinning} leaves nothing of the tooth, it has to "
+                "be below pi / 4 on each side."
+            )
+
+    @property
+    def generated_root(self) -> bool:
+        """True if the tooth sides are undercut generators."""
+        return self.root_fillet is None
+
+    @property
+    def varies_profile(self) -> bool:
+        """True if the profile shape changes along the width."""
+        return bool(self.crowning)
+
+
+def tooth_section(
+    nominal: ToothNominal,
+    plain_side: type[ToothSideGen],
+    generated_side: type[ToothSideGen],
+    alpha: float,
+    gamma: float = 0.0,
+    unit: float = 1.0,
+) -> GearSection:
+    """Return the base section of an involute preset, before the profile shift.
+
+    Parameters
+    ----------
+    nominal : ToothNominal
+    plain_side, generated_side : type
+        Tooth side generator without and with a generated root.
+    alpha : float
+        Pressure angle in the section, the transverse one.
+    gamma : float
+        Half-cone angle.
+    unit : float
+        Nominal module over the module of the section: cos(beta) if the nominal module
+        is the normal one.
+    """
+    h_d = -nominal.dedendum_coefficient * unit
+    # the shift moves the dedendum later, h_o has to stay below it
+    h_d_lowest = h_d + min(nominal.profile_shift * unit, 0.0)
+    domain = default_domain(
+        nominal.number_of_teeth,
+        gamma,
+        h_a=nominal.addendum_coefficient * unit,
+        h_d=h_d,
+        h_o=default_h_o(nominal.number_of_teeth, h_d_lowest),
+    )
+    # an arc-length coefficient is the same in the normal and transverse section
+    half_thickness = PI / 4 - nominal.thinning
+    if nominal.generated_root:
+        side = generated_side(
+            pressure_angle=alpha, half_thickness=half_thickness, cutter_tip_h=h_d
+        )
+    else:
+        side = plain_side(pressure_angle=alpha, half_thickness=half_thickness)
+
+    tip = root = reduction = None
+    if nominal.tip_fillet:
+        tip = Fillet(nominal.tip_fillet * unit, ProfileSlot.PRIMARY_TIP)
+    elif nominal.tip_chamfer:
+        tip = Chamfer(nominal.tip_chamfer * unit, ProfileSlot.PRIMARY_TIP)
+    if nominal.root_fillet:
+        root = Fillet(nominal.root_fillet * unit, ProfileSlot.PRIMARY_ROOT)
+    if nominal.tip_reduction:
+        reduction = TipReduction(nominal.tip_reduction * unit)
+    mods = ProfileMods.symmetric(tip=tip, root=root, addendum=reduction)
+    return GearSection(domain=domain, primary_side=side, mods=mods)
+
+
+class PresetGear(Gear):
+    """Gear made from nominal parameters, with what it needs to build itself.
+
+    The nominal parameters are a record of how the gear was made: changing the Gear
+    fields afterwards doesn't update them.
+
+    The width law can be extended, e.g. with a paramap:
+    ``gear.width_law += paramap(..., gear.pitch_surface)``. Paramaps work at the unit
+    module of the section, which is `scale` (the transverse module). If the addition
+    changes the profile shape along the width, pass a `WidthSampling` with enough rows
+    to `build_part`.
+
+    Attributes
+    ----------
+    nominal : ToothNominal
+    pitch_surface : PitchSurface
+    """
+
+    def __init__(
+        self,
+        nominal: ToothNominal,
+        pitch_surface: PitchSurface,
+        section: GearSection,
+        width_law: WidthLaw,
+        scale: float,
+        placement: Placement | None = None,
+    ):
+        self.nominal = nominal
+        self.pitch_surface = pitch_surface
+        super().__init__(
+            section=section,
+            width_law=width_law,
+            scale=scale,
+            placement=Placement() if placement is None else placement,
+        )
+
+    @property
+    def pressure_angle_t(self) -> float:
+        """Pressure angle of the base section, the transverse one."""
+        return self.section.primary_side.pressure_angle
+
+    def width_sampling(self, surface_options=None) -> WidthSampling:
+        """Stations and control rows along the width.
+
+        The first guess follows the actual width law. Then the rows are raised for
+        the nominal parameters it can't see.
+        """
+        stations = getattr(self.width_law, "stations", (0.0, 1.0))
+        sampling = placement_sampling(self, stations, surface_options=surface_options)
+        if self.nominal.crowning:
+            sampling = sampling.with_min_rows(MIN_ROWS_CURVED)
+        return sampling
+
+    def build_part(
+        self,
+        sampling: WidthSampling | None = None,
+        curve_options=None,
+        surface_options=None,
+    ):
+        """Build the gear as a build123d Part, in world coordinates.
+
+        sampling None: `width_sampling()`. curve_options None: the default fit, or
+        VARYING_PROFILE_FIT if the nominal parameters vary the profile.
+        """
+        # local import: build123d / OCP only when building
+        from py_gearworks.output.cad import build_part
+
+        if sampling is None:
+            sampling = self.width_sampling(surface_options)
+        if curve_options is None and self.nominal.varies_profile:
+            curve_options = VARYING_PROFILE_FIT
+        return build_part(self, sampling, curve_options, surface_options)
+
+    def boundary_wires(self, w: float = 0.0, curve_options=None):
+        """Outline at width parameter w as build123d wires, world frame.
+
+        Lines and arcs are native build123d lines and arcs, not Bezier curves.
+        """
+        from py_gearworks.output.cad import boundary_wires
+
+        return boundary_wires(self, w, curve_options)

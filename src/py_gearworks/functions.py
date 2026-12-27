@@ -665,6 +665,52 @@ def involute_function(alpha: float | np.ndarray) -> float | np.ndarray:
     return np.tan(alpha) - alpha
 
 
+def circular_trace_angle(
+    R: float | np.ndarray, R_ref: float, beta: float, curvature: float = 0.0
+) -> float | np.ndarray:
+    """Polar angle where a circular or straight tooth trace crosses the radius R.
+
+    The trace lies in the plane of the crown gear, with the cone apex at the origin.
+    It passes through the polar angle 0 at R_ref, at the spiral angle beta from the
+    radial line. The spiral angle beta_R at other radii follows from
+
+        R sin(beta_R) = R_ref sin(beta) + curvature (R^2 - R_ref^2) / 2
+
+    and the polar angle is the change of the spiral angle plus the angle the trace
+    itself turns by.
+
+    Parameters
+    ----------
+    R : float or np.ndarray
+        Distance from the apex. Same sign as R_ref; both are negative for an apex
+        below the gear (gamma < 0).
+    R_ref : float
+        Distance of the reference point from the apex.
+    beta : float
+        Spiral angle at R_ref. Positive: the polar angle grows as R decreases.
+    curvature : float
+        1 / radius of the trace, signed. 0 is a straight line. With the sign of beta,
+        the spiral angle is larger away from the apex than for a straight trace.
+
+    Returns
+    -------
+    float or np.ndarray
+        Polar angle, the shape of R. nan where the trace doesn't reach R.
+    """
+    R = np.asarray(R, dtype=float)
+    R_sin = R_ref * np.sin(beta) + curvature * (R**2 - R_ref**2) / 2
+    with np.errstate(invalid="ignore"):
+        beta_R = np.arcsin(R_sin / R)
+
+    def center_direction(R, beta_R):
+        """Direction of the trace's center, in the frame of its tangent."""
+        k_R = curvature * R
+        return np.arctan2(-k_R * np.cos(beta_R), 1 - k_R * np.sin(beta_R))
+
+    turn = center_direction(R, beta_R) - center_direction(R_ref, beta)
+    return (beta_R - beta + turn)[()]
+
+
 def involute_circle_roll_at_radius(
     rho: float | np.ndarray,
     r: float = 1,

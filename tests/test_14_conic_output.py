@@ -11,6 +11,7 @@ import build123d as bd
 import numpy as np
 import pytest
 
+import py_gearworks.functions as fn
 import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import Fillet, Gear, Offset_WF, OverlayLaw, Placement
@@ -31,8 +32,12 @@ from py_gearworks.output.spline import (
 )
 from py_gearworks.paramaps import (
     PitchSurface,
+    constant_height_paramap,
+    crowning_paramap,
+    end_chamfer_paramap,
     helical_paramap,
     profile_shift_paramap,
+    spiral_bevel_paramap,
 )
 
 ALPHA = np.radians(20)
@@ -182,6 +187,87 @@ def test_bore():
     assert bored.volume < part.volume
 
 
+# --- end chamfer -----------------------------------------------------------------
+
+
+def chamfered_gears(kappa, beta, **ends) -> tuple[Gear, Gear]:
+    """Cylindrical gear without and with end chamfers of size 0.2."""
+    plain = conic_gear(z=abs(2 / kappa), gamma_deg=0, beta=beta, inside=kappa < 0)
+    pitch = PitchSurface.cylinder(kappa, 4.0)
+    chamfer = end_chamfer_paramap(0.2, ALPHA, pitch, undercut=False, **ends)
+    return plain, Gear(section=plain.section, width_law=plain.width_law + chamfer)
+
+
+@pytest.mark.parametrize("bottom, top", [(True, False), (False, True), (True, True)])
+def test_end_chamfer_depth(bottom, top):
+    plain, gear = chamfered_gears(0.1, 0.3, bottom=bottom, top=top)
+    levels = {0.0: bottom, 0.025: bottom / 2, 0.05: 0, 0.5: 0}
+    levels |= {0.95: 0, 0.975: top / 2, 1.0: top}
+    for w, part in levels.items():
+        a, b = plain.section_at(w), gear.section_at(w)
+        depth = pytest.approx(0.2 * part, abs=1e-12)
+        assert a.domain.h_limits.h_a - b.domain.h_limits.h_a == depth
+        assert a.domain.h_limits.h_d - b.domain.h_limits.h_d == depth
+        dp = a.primary_side.half_thickness - b.primary_side.half_thickness
+        assert dp * np.cos(ALPHA) == depth
+        assert a.placement == b.placement
+
+
+@pytest.mark.parametrize("beta", [0.0, 0.5], ids=["spur", "helical"])
+@pytest.mark.parametrize("kappa", [0.1, -0.05], ids=["external", "inside_ring"])
+def test_end_chamfer_solid(kappa, beta):
+    def volume(**ends):
+        gear = chamfered_gears(kappa, beta, **ends)[1]
+        sampling = placement_sampling(gear, gear.width_law.stations)
+        solid = cad.gear_solid(fit_gear(gear, sampling))
+        assert cad.is_valid(solid)
+        return solid.volume
+
+    full = volume(bottom=False, top=False)
+    cut_bottom, cut_top = full - volume(top=False), full - volume(bottom=False)
+    assert cut_bottom > 0
+    assert cut_top == pytest.approx(cut_bottom, rel=1e-2)
+    assert full - volume() == pytest.approx(cut_bottom + cut_top, rel=1e-2)
+
+
+def test_end_chamfer_conic():
+    pitch = PitchSurface.cone(0.1, PI / 4, 4.0)
+    with pytest.raises(NotImplementedError):
+        end_chamfer_paramap(0.2, ALPHA, pitch)
+
+
+def test_end_chamfer_size():
+    pitch = PitchSurface.cylinder(0.1, 1.0)
+    assert end_chamfer_paramap(0, ALPHA, pitch).vary == {}
+    end_chamfer_paramap(0.6, ALPHA, pitch, top=False)
+    with pytest.raises(ValueError, match="fit"):
+        end_chamfer_paramap(0.6, ALPHA, pitch)
+    with pytest.raises(ValueError, match="negative"):
+        end_chamfer_paramap(-0.1, ALPHA, pitch)
+
+
+def test_paramaps_asymmetric_undercut():
+    """A secondary side of its own gets the same offsets as the primary."""
+    pitch = PitchSurface.cylinder(0.1, 4.0)
+    for law in (
+        profile_shift_paramap(0.5, ALPHA, symmetric=False),
+        end_chamfer_paramap(0.2, ALPHA, pitch, symmetric=False),
+    ):
+        for name in ("half_thickness", "cutter_tip_h"):
+            assert f"primary_side.{name}" in law.vary
+            assert f"secondary_side.{name}" in law.vary
+
+
+def test_herringbone_folds_back():
+    pitch = PitchSurface.cylinder(0.1, 4.0)
+    helix, folded = (helical_paramap(0.3, pitch, herringbone=h) for h in (False, True))
+    assert folded.stations == (0.0, 0.5, 1.0)
+    yaw, yaw_folded = (law.vary["placement.yaw"][0] for law in (helix, folded))
+    for w in (0.0, 0.2, 0.5):
+        assert yaw_folded(w, 0.0) == pytest.approx(yaw(w, 0.0))
+        assert yaw_folded(1 - w, 0.0) == pytest.approx(yaw(w, 0.0))
+
+
 # --- width sampling ---------------------------------------------------------------
 
 
@@ -210,9 +296,13 @@ def test_sampling_splits_long_twist_evenly():
     ids=["one_segment", "long_twist"],
 )
 def test_spiral_surface_deviation(kwargs):
-    """Exact outlines between the slices lie on the side faces of the first tooth."""
     gear = conic_gear(**kwargs)
-    data = fit_gear(gear, placement_sampling(gear))
+    assert surface_deviation(gear, placement_sampling(gear)) < FIT_TOLERANCE
+
+
+def surface_deviation(gear: Gear, sampling: WidthSampling) -> float:
+    """Exact outlines between the slices lie on the side faces of the first tooth."""
+    data = fit_gear(gear, sampling)
     n_loop = len(data.loops[0].labels)
     n_tooth = 2 * n_loop // gear.section.domain.range.span
     worst = 0.0
@@ -227,7 +317,100 @@ def test_spiral_surface_deviation(kwargs):
             points = gear.section_at(w).profile().profile()(np.linspace(0, 1, 33))
             dist = [shell.distance_to(bd.Vector(*p)) for p in points]
             worst = max(worst, max(dist))
-    assert worst < FIT_TOLERANCE
+    return worst
+
+
+# --- spiral trace, constant height, crowning --------------------------------------
+
+
+@pytest.mark.parametrize("curvature", [0.0, 1e-9, 0.07, -0.05, 0.13])
+@pytest.mark.parametrize("beta", [0.6, 0.0, -0.4])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_circular_trace_angle(beta, curvature, sign):
+    """The trace is a circle of the given curvature, through R_ref at beta."""
+    R_ref = 12.0 * sign
+    R = R_ref + np.linspace(-2, 2, 41)
+    angle = fn.circular_trace_angle(R, R_ref, beta, curvature)
+    assert angle[20] == pytest.approx(0, abs=1e-12)
+    points = R * np.exp(1j * angle)
+    tangent = -np.exp(-1j * beta)
+    np.testing.assert_allclose(
+        fn.circular_trace_angle(R_ref - 1e-6, R_ref, beta, curvature),
+        np.tan(beta) * 1e-6 / R_ref,
+        rtol=1e-4,
+        atol=1e-12,
+    )
+    # along and across the tangent: y = k (x^2 + y^2) / 2 for a circle
+    local = (points - R_ref) / tangent
+    np.testing.assert_allclose(
+        local.imag, curvature * np.abs(local) ** 2 / 2, atol=1e-12
+    )
+
+
+@pytest.mark.parametrize("gamma", [PI / 4, PI / 2, -PI / 4])
+@pytest.mark.parametrize("curvature", [0.0, 0.07])
+def test_spiral_bevel_yaw(gamma, curvature):
+    pitch = PitchSurface.cone(0.1, gamma, 3.0)
+    yaw = spiral_bevel_paramap(0.5, pitch, curvature).vary["placement.yaw"][0]
+    assert yaw(0.0, 0.0) == pytest.approx(0, abs=1e-12)
+    # the slope at the middle is the mean spiral angle
+    dw = 1e-5
+    slope = (yaw(0.5 + dw, 0.0) - yaw(0.5 - dw, 0.0)) / (2 * dw * 3.0)
+    assert slope * pitch.radius_at_w(0.5) == pytest.approx(np.tan(0.5), rel=1e-6)
+    # opposite hand
+    mate = spiral_bevel_paramap(-0.5, pitch, -curvature).vary["placement.yaw"][0]
+    assert mate(0.8, 0.0) == pytest.approx(-yaw(0.8, 0.0))
+
+
+def test_spiral_bevel_checks():
+    with pytest.raises(ValueError, match="cone"):
+        spiral_bevel_paramap(0.5, PitchSurface.cylinder(0.1, 3.0))
+    with pytest.raises(ValueError, match="reach"):
+        spiral_bevel_paramap(1.5, PitchSurface.cone(0.1, PI / 4, 6.0))
+
+
+@pytest.mark.parametrize("curvature", [0.0, 0.07], ids=["line", "arc"])
+def test_spiral_bevel_solid(curvature):
+    plain = conic_gear(20, 45)
+    spiral = spiral_bevel_paramap(0.6, PitchSurface.cone(0.1, PI / 4, 4.0), curvature)
+    gear = Gear(section=plain.section, width_law=plain.width_law + spiral)
+    sampling = placement_sampling(gear)
+    solid = cad.gear_solid(fit_gear(gear, sampling))
+    assert cad.is_valid(solid)
+    # the twist doesn't change the volume
+    assert solid.volume == pytest.approx(exact_volume(plain), rel=3e-6)
+    assert surface_deviation(gear, sampling) < FIT_TOLERANCE
+
+
+def test_constant_height():
+    """Sections only: the surface fit of this law isn't reliable yet, see TODO.md."""
+    side = OctoidUndercutToothSide(pressure_angle=ALPHA, cutter_tip_h=-1.2)
+    plain = conic_gear(20, 45, side=side)
+    pitch = PitchSurface.cone(0.1, PI / 4, 4.0)
+    law = plain.width_law + constant_height_paramap(pitch)
+    gear = Gear(section=plain.section, width_law=law)
+    for w in (0.0, 0.4, 1.0):
+        section = gear.section_at(w)
+        limits = section.domain.h_limits
+        assert section.scale * limits.h_a == pytest.approx(1)
+        assert section.scale * limits.h_d == pytest.approx(-1.2)
+        assert section.scale * section.primary_side.cutter_tip_h == pytest.approx(-1.2)
+    assert constant_height_paramap(PitchSurface.cylinder(0.1, 4.0)).vary == {}
+
+
+@pytest.mark.parametrize("gamma_deg", [0, 45], ids=["spur", "bevel"])
+def test_crowning(gamma_deg):
+    plain = conic_gear(20, gamma_deg)
+    pitch = PitchSurface.cone(0.1, np.radians(gamma_deg), 4.0)
+    law = plain.width_law + crowning_paramap(0.01, ALPHA, pitch)
+    gear = Gear(section=plain.section, width_law=law)
+    for w, depth in {0.0: 0.01, 0.25: 0.0025, 0.5: 0.0, 1.0: 0.01}.items():
+        a, b = plain.section_at(w), gear.section_at(w)
+        dp = a.primary_side.half_thickness - b.primary_side.half_thickness
+        assert a.scale * dp * np.cos(ALPHA) == pytest.approx(depth, abs=1e-12)
+    sampling = WidthSampling((0.0, 1.0), (3,))
+    assert cad.is_valid(cad.gear_solid(fit_gear(gear, sampling)))
+    assert surface_deviation(gear, sampling) < FIT_TOLERANCE
 
 
 # --- old wrapper ------------------------------------------------------------------

@@ -170,6 +170,20 @@ def test_law_stack_input_forms():
         OverlayLaw({"placement.z": 1.0})
 
 
+def test_law_stations():
+    law = straight_extrusion(1.0)
+    assert law.stations == (0.0, 1.0)
+    # any sequence, sorted, exact repeats dropped
+    assert OverlayLaw({}, stations=[1, 0.5, 0, 0.5]).stations == (0.0, 0.5, 1.0)
+    # the ends are a convention, not enforced
+    wide = OverlayLaw({}, stations=np.array([-0.1, 1.1]))
+    assert wide.stations == (-0.1, 1.1)
+    # `+` merges, close values are kept
+    a, b = OverlayLaw({}, stations=(0.3,)), OverlayLaw({}, stations=(0.1 + 0.2,))
+    assert (law + a + b).stations == (0.0, 0.3, 0.1 + 0.2, 1.0)
+    assert law.stations == (0.0, 1.0)
+
+
 def test_law_add_checks():
     law = straight_extrusion(1.0)
     with pytest.raises(TypeError):

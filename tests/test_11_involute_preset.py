@@ -109,13 +109,6 @@ def test_sampling_herringbone_apex_and_long_twist():
     assert np.allclose(np.diff(sampling.stations), 1 / (len(sampling.stations) - 1))
 
 
-def test_width_sampling_checks():
-    with pytest.raises(ValueError):
-        WidthSampling((0.0, 0.5), (2,))
-    with pytest.raises(ValueError):
-        WidthSampling((0.0, 1.0), (2, 2))
-
-
 # --- spline data ------------------------------------------------------------------
 
 

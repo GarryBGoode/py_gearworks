@@ -67,8 +67,8 @@ class WidthSampling:
             self, "n_points_vert", tuple(int(n) for n in self.n_points_vert)
         )
         stations = np.array(self.stations)
-        if len(stations) < 2 or stations[0] != 0 or stations[-1] != 1:
-            raise ValueError(f"Stations have to run from 0 to 1, got {self.stations}.")
+        if len(stations) < 2:
+            raise ValueError(f"Need at least two stations, got {self.stations}.")
         if np.any(np.diff(stations) <= 0):
             raise ValueError(f"Stations have to increase, got {self.stations}.")
         if len(self.n_points_vert) != len(stations) - 1:
@@ -83,6 +83,19 @@ class WidthSampling:
         """Return the (w0, w1) pairs of the segments."""
         return list(zip(self.stations[:-1], self.stations[1:], strict=True))
 
+    def with_min_rows(
+        self, n_min: int, w0: float = 0.0, w1: float = 1.0
+    ) -> "WidthSampling":
+        """Copy with at least n_min control rows in the segments within [w0, w1].
+
+        For what `placement_sampling` doesn't see: changes of the profile shape.
+        """
+        rows = [
+            max(n, n_min) if a >= w0 - DELTA and b <= w1 + DELTA else n
+            for (a, b), n in zip(self.segments(), self.n_points_vert, strict=True)
+        ]
+        return WidthSampling(self.stations, tuple(rows))
+
 
 def placement_sampling(
     gear: Gear,
@@ -95,7 +108,8 @@ def placement_sampling(
     The tip and root points of the actual sections are fitted like the side surfaces
     (``fit_defs.trajectory_fit_error``). On a cone this sees the twist speeding up
     towards the apex, which a rule from helix angle and width doesn't. Changes of the
-    profile shape along the width (crowning, varying fillets) are not seen.
+    profile shape along the width (crowning, varying fillets) are not seen: a first
+    guess, to refine with `WidthSampling.with_min_rows` where they matter.
 
     Parameters
     ----------
