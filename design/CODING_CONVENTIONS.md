@@ -32,7 +32,7 @@ Supports [GOALS.md](GOALS.md) principle 5.
 ## 2. Functions vs. classes
 
 **2.1 Named or reusable math is functions.**
-Math that is reusable (projections, angles, coordinate transforms), has a textbook name (involute, octoid), or deserves a test with plain numbers goes into a math module (`gearmath.py`, or a geometry module).
+Math that is reusable (projections, angles, coordinate transforms), has a textbook name (involute, octoid), or deserves a test with plain numbers goes into a math module (`gearmath/`, or a geometry module).
 Keep it in place if it is short and reads as part of a derivation, or if extracting it would mean passing most of an object's state.
 *Why:* Tangled math is hard to read and verify. It helps to verify math on its own. Forced extraction of class-bound math hurts readability too, so don't over-do it.
 

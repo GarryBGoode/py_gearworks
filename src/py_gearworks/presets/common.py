@@ -2,20 +2,20 @@
 
 from dataclasses import dataclass
 
-from py_gearworks.basic_gearmath import default_domain, default_h_o
 from py_gearworks.defs import PI
-from py_gearworks.engine.domain import Placement
+from py_gearworks.engine.domain import GearDomain, Placement
 from py_gearworks.engine.gear import Gear, WidthLaw
 from py_gearworks.engine.profile import ProfileMods, ProfileSlot, ToothSideGen
 from py_gearworks.engine.profile_mods import Chamfer, Fillet, TipReduction
 from py_gearworks.engine.section import GearSection
 from py_gearworks.fit_defs import CurveFitOptions
+from py_gearworks.gearmath.basic_gearmath import default_domain, default_h_o
 from py_gearworks.output.spline import WidthSampling, placement_sampling
 from py_gearworks.paramaps import PitchSurface
 
-MIN_ROWS_CURVED = 3
-"""Control rows for a crowned profile.
-2 rows are a ruled surface, which loses a crowning completely."""
+CROWNING_EXTRA_ROWS = 1
+"""Control rows added for crowning, on top of what the placement needs.
+Straight teeth get 3 this way: 2 are a ruled surface, which loses the crowning."""
 
 VARYING_PROFILE_FIT = CurveFitOptions(xtol=1e-9, ftol=1e-9, gtol=1e-9, max_nfev=300)
 """Profile curve fit for a profile that changes along the width. With the default
@@ -114,12 +114,37 @@ class ToothNominal:
         return bool(self.crowning)
 
 
+def gear_domain(
+    nominal: ToothNominal, gamma: float = 0.0, unit: float = 1.0
+) -> GearDomain:
+    """Return the domain of a complete external gear, before the profile shift.
+
+    Parameters
+    ----------
+    nominal : ToothNominal
+    gamma : float
+        Half-cone angle.
+    unit : float
+        Nominal module over the module of the section, see `tooth_section`.
+    """
+    h_d = -nominal.dedendum_coefficient * unit
+    # the shift moves the dedendum later, h_o has to stay below it
+    h_d_lowest = h_d + min(nominal.profile_shift * unit, 0.0)
+    return default_domain(
+        nominal.number_of_teeth,
+        gamma,
+        h_a=nominal.addendum_coefficient * unit,
+        h_d=h_d,
+        h_o=default_h_o(nominal.number_of_teeth, h_d_lowest),
+    )
+
+
 def tooth_section(
     nominal: ToothNominal,
+    domain: GearDomain,
     plain_side: type[ToothSideGen],
     generated_side: type[ToothSideGen],
     alpha: float,
-    gamma: float = 0.0,
     unit: float = 1.0,
 ) -> GearSection:
     """Return the base section of an involute preset, before the profile shift.
@@ -127,31 +152,22 @@ def tooth_section(
     Parameters
     ----------
     nominal : ToothNominal
+    domain : GearDomain
     plain_side, generated_side : type
         Tooth side generator without and with a generated root.
     alpha : float
         Pressure angle in the section, the transverse one.
-    gamma : float
-        Half-cone angle.
     unit : float
         Nominal module over the module of the section: cos(beta) if the nominal module
         is the normal one.
     """
-    h_d = -nominal.dedendum_coefficient * unit
-    # the shift moves the dedendum later, h_o has to stay below it
-    h_d_lowest = h_d + min(nominal.profile_shift * unit, 0.0)
-    domain = default_domain(
-        nominal.number_of_teeth,
-        gamma,
-        h_a=nominal.addendum_coefficient * unit,
-        h_d=h_d,
-        h_o=default_h_o(nominal.number_of_teeth, h_d_lowest),
-    )
     # an arc-length coefficient is the same in the normal and transverse section
     half_thickness = PI / 4 - nominal.thinning
     if nominal.generated_root:
         side = generated_side(
-            pressure_angle=alpha, half_thickness=half_thickness, cutter_tip_h=h_d
+            pressure_angle=alpha,
+            half_thickness=half_thickness,
+            cutter_tip_h=domain.h_limits.h_d,
         )
     else:
         side = plain_side(pressure_angle=alpha, half_thickness=half_thickness)
@@ -213,13 +229,14 @@ class PresetGear(Gear):
     def width_sampling(self, surface_options=None) -> WidthSampling:
         """Stations and control rows along the width.
 
-        The first guess follows the actual width law. Then the rows are raised for
-        the nominal parameters it can't see.
+        The initial guess, `placement_sampling`, follows the placement and scale of
+        the actual width law. The nominal parameters it can't see update it here.
+        Presets with more of those override this method and update the result.
         """
         stations = getattr(self.width_law, "stations", (0.0, 1.0))
         sampling = placement_sampling(self, stations, surface_options=surface_options)
         if self.nominal.crowning:
-            sampling = sampling.with_min_rows(MIN_ROWS_CURVED)
+            sampling = sampling.with_extra_rows(CROWNING_EXTRA_ROWS)
         return sampling
 
     def build_part(

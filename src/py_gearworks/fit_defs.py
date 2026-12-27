@@ -107,6 +107,14 @@ class CurveFitOptions:
         (median is ~10).
     weight_min : float
         Lower bound of the inner weights.
+    pull : float
+        Weak pull of the inner weights towards 1 and of the sample parameters towards
+        their initial values, relative to the chord length. Some combinations of
+        points, weights and parameters hardly change the curve. Without a pull the
+        solver stops anywhere among them, so similar curves (the slices of a crowned
+        flank) get different control points, which breaks the surface fit. Too strong
+        costs accuracy: median deviation 7e-7 without, 1e-6 at 1e-4, 5e-6 at 1e-3.
+        0 turns it off.
     """
 
     samples_per_point: float = 4
@@ -118,8 +126,11 @@ class CurveFitOptions:
     gtol: float = 1e-7
     max_nfev: int = 100
     weight_min: float = 1e-3
+    pull: float = 1e-4
 
     def __post_init__(self):
+        if self.pull < 0:
+            raise ValueError(f"pull can't be negative: {self.pull}")
         if self.nodes not in ("chebyshev", "uniform"):
             raise ValueError(f"Unknown node placement: {self.nodes}")
 
@@ -170,6 +181,11 @@ class SurfaceFitOptions:
         Chebyshev was equal or better (worm, n_points_vert 6: 5e-5 vs 9e-5).
     free_parameters : bool
         Solve the slice parameters (True) or keep them at the slice positions.
+    max_shift : float
+        How far a free slice parameter may move, as a fraction of the gap to its
+        neighbour. Below 0.5 the slices can't swap or meet, which would fold the
+        surface. A slice that reaches this limit is logged as a warning: the slices
+        probably don't fit together.
     xtol, ftol, gtol : float
         ``least_squares`` tolerances of the slice parameter solve.
     max_nfev : int
@@ -179,6 +195,7 @@ class SurfaceFitOptions:
     oversampling_ratio: float = 2
     slices: str = "chebyshev"
     free_parameters: bool = True
+    max_shift: float = 0.4
     xtol: float = 1e-8
     ftol: float = 1e-8
     gtol: float = 1e-8
@@ -189,6 +206,11 @@ class SurfaceFitOptions:
             raise ValueError(f"Unknown slice placement: {self.slices}")
         if self.oversampling_ratio < 1:
             raise ValueError("oversampling_ratio must be at least 1.")
+        if not 0 < self.max_shift < 0.5:
+            raise ValueError(
+                f"max_shift has to be between 0 and 0.5, got {self.max_shift}. Use "
+                "free_parameters=False to keep the slices in place."
+            )
 
     def n_slices(self, n_points_vert: int) -> int:
         """Number of profile slices of a z segment."""

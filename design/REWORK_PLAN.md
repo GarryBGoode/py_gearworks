@@ -326,7 +326,7 @@ gear = spur_gear(number_of_teeth=12, module=2)
 - A preset holds no geometry or calculation logic, only translation and accessors.
   Paramaps (ENGINE_DESIGN 4.5) are a tool for this, not a pattern to force on
   everything [decided 2026-12-27]: constant values go directly into the base section
-  where that is simpler (e.g. tooth thinning), conversions into `basic_gearmath.py`.
+  where that is simpler (e.g. tooth thinning), conversions into `gearmath/basic_gearmath.py`.
 
 `SpurGear` and `HelicalGear` then differ only in defaults, since both produce
 `InvoluteNominal`.
@@ -383,10 +383,12 @@ recomputing everything. The answer has four parts.
   worm), `Offset` (hypoid). Unsupported combinations raise `NotImplementedError` in gear
   terms when the pair is created (CODING_CONVENTIONS 6), not deep inside a solver.
 - **Positioning** is one function per kind. It owns center distance, backlash, angle
-  bias, axial offset and the reference width position `w_ref` of each gear. A pair is
-  positioned by meshing two `GearSection`s, one per gear, at their `w_ref`; the 3D
+  bias and axial offset. The reference width position is the `anchor` of each gear
+  [decided 2026-12-27, replaces a pair setting `w_ref`; ENGINE_DESIGN 3.4]. A pair is
+  positioned by meshing two `GearSection`s, one per gear, at their anchors; the 3D
   placement follows by inverting the section's similarity (ENGINE_DESIGN 3.4, 5).
-  Using `w_ref = 0.5` by default fixes the crowning issue. Signed κ makes external,
+  The pair class has to handle crowning and end chamfers, which thin the section at an
+  anchor near the ends (ENGINE_DESIGN 5). Signed κ makes external,
   internal and rack pairs one case.
 - **Mate-dependent geometry**: some gears are defined by their mate. Examples are
   cycloid rolling circles, a pinion-cutter-generated internal gear, and profile shift
@@ -510,8 +512,9 @@ py_gearworks/
     section.py         GearSection
     gear.py            WidthFunc, WidthLaw, OverlayLaw, Gear
     generation.py      envelope / cut-sim machinery (M7)
-  basic_gearmath.py    simple conversions (normal / transverse), default domain; to become
-                       a gearmath/ package together with the old gearmath.py
+  gearmath/            (exists)
+    basic_gearmath.py  simple conversions (normal / transverse), cone angles, default domain
+    meshing.py         mesh distance, backlash, placement; contact ratio formulae later
   paramaps.py          (library) paramaps: PitchSurface, helix, profile shift, crowning, ...
                        (ENGINE_DESIGN 4.5); one module until it grows
   flanks/              (library) split out of engine/ once it grows: more tooth sides
@@ -585,7 +588,7 @@ Where each planned feature lands. If a row needs a change to an `engine/` module
 | Constant-height (non-tapered) bevel teeth | `WidthLaw` on `domain.h_limits.*` vs. `w` |
 | Asymmetric teeth | `secondary_side` generator + per-corner mods; analyses read per-side nominal |
 | Protuberance, tip relief, 2-angle cutter | generated tooth side with a custom cutter |
-| Crowning + correct meshing | `WidthLaw` on generator parameters + pair `w_ref` |
+| Crowning + correct meshing | `WidthLaw` on generator parameters + gear `anchor`, thickness correction in the pair (open) |
 | Cycloid drive | tooth side (offset epitrochoid), pair design, analysis |
 | Rack, crown gear | `Bend(0)` / γ = π/2 (2D done), planar end surfaces |
 | Partial gear | `ToothRange` + `Closure` (2D done) |
@@ -680,7 +683,7 @@ Every milestone has a definition of done that includes documentation (section 6.
     - Check: the symmetric spur cases of `tests/gear_cases.py` built on the new path
       against the snapshots and fit metrics (section 7).
   - **M3f. `SpurGear` preset.** [done 2026-12-27, with `HelicalGear` and `BevelGear`
-    from M5; ring, cycloid and rack presets are open] In `py_gearworks.presets` (not exported from
+    from M5, and `SpurRack` and `HelicalRack`; ring and cycloid presets are open] In `py_gearworks.presets` (not exported from
     the top level until M5), thin subclass (2.3): `InvoluteNominal` → domain,
     involute or undercut side (undercut when needed, as today), mods,
     `straight_extrusion(b / m)`, scale. `build_part()` through M3e.
@@ -698,7 +701,7 @@ Every milestone has a definition of done that includes documentation (section 6.
       `docs/source/development/architecture.rst`.
   - **Architecture review** after M3f and the cleanup, before widening.
   - **M3g. Pair and analysis.** [open] `GearPair` with `ParallelExternal`,
-    positioning by meshing two `GearSection`s at `w_ref` (2.5, ENGINE_DESIGN 5),
+    positioning by meshing two `GearSection`s at their anchors (2.5, ENGINE_DESIGN 5),
     `mesh_to` on the preset, `contact_ratio` in the registry reading
     `GearSection.heights()` label ranges. Positioning is compared with the old
     `mesh_to` here, not earlier.

@@ -1,18 +1,18 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "1f8f84f60c4f832e14f0af83d2ad5a524e2d1a36",
+  "commit": "54f4bae0e28b98c70ae0ab52d081710a6a330443",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "spur_z10_shift_truncated",
  "summary": {
-  "profile_dev_max": 1.902719086285482e-06,
+  "profile_dev_max": 5.879386787185773e-06,
   "profile_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
-  "profile_tan_max": 5.7191717326162094e-05,
-  "profile_tan_max_at": "mirror[0].InvoluteCurve[undercut]",
-  "join_tan_max": 1.436610455560621e-07,
+  "profile_tan_max": 0.00013291859380503535,
+  "profile_tan_max_at": "mirror[1].InvoluteCurve[involute_flank]",
+  "join_tan_max": 1.436610437989141e-07,
   "join_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
   "join_gap_max": 0.0,
   "join_gap_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
@@ -22,11 +22,11 @@
   "profile_sphere_max_at": "",
   "exact_sphere_max": 0.0,
   "exact_sphere_max_at": "",
-  "surface_dev_max": 1.4424977708750483e-06,
-  "surface_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
-  "seam_tan_max": 1.4366104782011563e-07,
+  "surface_dev_max": 5.4624220573944695e-06,
+  "surface_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
+  "seam_tan_max": 1.4366103342837023e-07,
   "seam_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
-  "weight_min": 0.8812230579438327,
+  "weight_min": 0.8898480084383552,
   "weight_max": 1.0
  },
  "optimizer": {
@@ -34,7 +34,7 @@
   "profile_status_counts": {
    "0": 4
   },
-  "profile_nit_max": 99,
+  "profile_nit_max": 69,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

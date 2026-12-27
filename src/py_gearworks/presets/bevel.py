@@ -1,11 +1,10 @@
 """BevelGear: straight, skew and spiral bevel gears with octoid flanks."""
 
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
 
-import py_gearworks.basic_gearmath as bgm
+import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.flanks import OctoidToothSide, OctoidUndercutToothSide
@@ -15,7 +14,12 @@ from py_gearworks.paramaps import (
     profile_shift_paramap,
     spiral_bevel_paramap,
 )
-from py_gearworks.presets.common import PresetGear, ToothNominal, tooth_section
+from py_gearworks.presets.common import (
+    PresetGear,
+    ToothNominal,
+    gear_domain,
+    tooth_section,
+)
 
 
 @dataclass(frozen=True)
@@ -120,21 +124,15 @@ class BevelGear(PresetGear):
             tip_reduction=tip_reduction,
             crowning=crowning,
         )
-        if crowning and (spiral_angle or trace_curvature):
-            warnings.warn(
-                "Crowning on spiral or skew bevels: the surface fit isn't reliable "
-                "yet, the solid can deviate by several 1e-3 modules.",
-                stacklevel=2,
-            )
         beta = spiral_angle
         alpha_t = bgm.transverse_pressure_angle(pressure_angle, beta)
         pitch = PitchSurface.cone(2 / number_of_teeth, nominal.gamma, width / module)
         section = tooth_section(
             nominal,
+            gear_domain(nominal, nominal.gamma),
             OctoidToothSide,
             OctoidUndercutToothSide,
             alpha=alpha_t,
-            gamma=nominal.gamma,
         )
         law = (
             pitch.gen_paramap()

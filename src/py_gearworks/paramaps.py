@@ -24,6 +24,10 @@ class PitchSurface:
     scaled about the gear center by ``scale_at_w(w)`` and shifted by ``z_at_w(w)``,
     which keeps the apex fixed. A cylinder has scale 1 everywhere.
 
+    The section at ``w = anchor`` is the reference section of the gear: it is the base
+    section, in the XY plane of the gear frame, at scale 1. Tooth traces start from
+    yaw 0 there.
+
     Records design intent: a user overlay stacked on top can change the actual
     sections, which engine code reads from ``Gear.section_at(w)``.
 
@@ -35,6 +39,9 @@ class PitchSurface:
         Face width at unit module, b / m, measured along the pitch surface.
     gamma : float
         Half-cone angle, 0 for a cylinder.
+    anchor : float
+        Width parameter w of the reference section: 0 is the bottom end, 1 the top.
+        On a cone, the unit module and kappa belong to this section.
 
     Examples
     --------
@@ -48,25 +55,33 @@ class PitchSurface:
     kappa: float
     unit_width: float
     gamma: float = 0.0
+    anchor: float = 0.0
 
     def __post_init__(self):
         if self.unit_width <= 0:
             raise ValueError(f"unit_width has to be positive: {self.unit_width}.")
-        if self.scale_at_w(1.0) <= 0:
+        if not 0 <= self.anchor <= 1:
+            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
+        if min(self.scale_at_w(0.0), self.scale_at_w(1.0)) <= 0:
             raise ValueError(
-                f"The face width ({self.unit_width} at unit module) reaches past the "
-                f"cone apex (cone distance {self.cone_distance:.4g})."
+                f"The face width ({self.unit_width} at unit module, anchor "
+                f"{self.anchor}) reaches past the cone apex (cone distance "
+                f"{self.cone_distance:.4g})."
             )
 
     @classmethod
-    def cylinder(cls, kappa: float, unit_width: float) -> "PitchSurface":
+    def cylinder(
+        cls, kappa: float, unit_width: float, anchor: float = 0.0
+    ) -> "PitchSurface":
         """Pitch cylinder: spur, helical gears, inside rings, racks (kappa = 0)."""
-        return cls(kappa=kappa, unit_width=unit_width, gamma=0.0)
+        return cls(kappa=kappa, unit_width=unit_width, gamma=0.0, anchor=anchor)
 
     @classmethod
-    def cone(cls, kappa: float, gamma: float, unit_width: float) -> "PitchSurface":
+    def cone(
+        cls, kappa: float, gamma: float, unit_width: float, anchor: float = 0.0
+    ) -> "PitchSurface":
         """Pitch cone of half-cone angle gamma: bevel and crown gears."""
-        return cls(kappa=kappa, unit_width=unit_width, gamma=gamma)
+        return cls(kappa=kappa, unit_width=unit_width, gamma=gamma, anchor=anchor)
 
     @property
     def is_cone(self) -> bool:
@@ -88,12 +103,12 @@ class PitchSurface:
         return 1 / (self.kappa * np.sin(self.gamma))
 
     def v_at_w(self, w):
-        """Distance of the section at w off the base section's carrier surface."""
-        return np.asarray(w) * self.unit_width
+        """Signed distance of the section at w from the anchor section."""
+        return (np.asarray(w) - self.anchor) * self.unit_width
 
     def w_at_v(self, v):
         """Inverse of v_at_w."""
-        return np.asarray(v) / self.unit_width
+        return np.asarray(v) / self.unit_width + self.anchor
 
     def scale_at_w(self, w):
         """Scale of the section at w about the gear center."""
@@ -186,7 +201,8 @@ def constant_height_paramap(
     """Tooth height constant along the width of a conic gear. No effect on a cylinder.
 
     By default the teeth of a cone shrink towards the apex with the sections. This
-    keeps the depths h_a and h_d at their size at w = 0, as lengths in the gear frame.
+    keeps the depths h_a and h_d at their size at the anchor, as lengths in the gear
+    frame.
     The tooth thickness still tapers, so the teeth get slender towards the apex and
     can become pointed, which the output doesn't support along the width.
 
@@ -299,12 +315,12 @@ def end_chamfer_paramap(
 
     def depth(w):
         """Chamfer depth at w."""
-        v = PS.v_at_w(w)
-        depth_bottom = chamfer_size - v if bottom else 0.0
-        depth_top = chamfer_size - (PS.unit_width - v) if top else 0.0
+        # distances from the end faces, independent of the anchor
+        depth_bottom = chamfer_size - w * PS.unit_width if bottom else 0.0
+        depth_top = chamfer_size - (1 - w) * PS.unit_width if top else 0.0
         return np.maximum(np.maximum(depth_bottom, depth_top), 0.0)
 
-    w_chamfer = PS.w_at_v(chamfer_size)
+    w_chamfer = chamfer_size / PS.unit_width
     stations = [0.0, 1.0]
     if bottom:
         stations.append(w_chamfer)
@@ -325,6 +341,8 @@ def helical_paramap(
 ) -> OverlayLaw:
     """Helical teeth, as a yaw along the width (a shift in y for a rack).
 
+    The yaw (or shift) is 0 at the anchor of the pitch surface.
+
     Parameters
     ----------
     beta : float
@@ -336,8 +354,12 @@ def helical_paramap(
 
     def trace(w):
         """Arc length p of the tooth trace on the pitch surface."""
-        w_trace = np.minimum(w, 1 - w) if herringbone else w
-        return np.tan(beta) * PS.v_at_w(w_trace)
+        v = PS.v_at_w(w)
+        if herringbone:
+            # folded at the middle, and still 0 at the anchor
+            w_fold = np.minimum(w, 1 - w) - min(PS.anchor, 1 - PS.anchor)
+            v = w_fold * PS.unit_width
+        return np.tan(beta) * v
 
     if PS.kappa == 0:
         vary = {"placement.y": Offset_WF(trace)}
@@ -353,9 +375,10 @@ def spiral_bevel_paramap(
 
     The trace is a circular arc or a line in the plane of the crown gear, where the
     pitch cone is unrolled. A mating gear needs both beta and curvature negated.
+    The yaw is 0 at the anchor of the pitch surface.
 
     `helical_paramap` on a cone is a different curve, neither straight nor circular,
-    with beta at w = 0.
+    with beta at the anchor.
 
     Parameters
     ----------
@@ -382,7 +405,7 @@ def spiral_bevel_paramap(
             f"The tooth trace (spiral angle {beta:.4g} rad, curvature {curvature:.4g}) "
             "doesn't reach across the face width. Reduce either of them."
         )
-    start = trace_angle(0.0)
+    start = trace_angle(PS.anchor)
     yaw = Offset_WF(lambda w: (trace_angle(w) - start) / np.sin(PS.gamma))
     return OverlayLaw({"placement.yaw": yaw})
 
@@ -390,7 +413,7 @@ def spiral_bevel_paramap(
 if __name__ == "__main__":
     from ocp_vscode import show
 
-    from py_gearworks.basic_gearmath import default_domain
+    from py_gearworks.gearmath.basic_gearmath import default_domain
     from py_gearworks.engine.flanks.involute import OctoidUndercutToothSide
     from py_gearworks.engine.gear import Gear
     from py_gearworks.engine.profile import ProfileMods, ProfileSlot

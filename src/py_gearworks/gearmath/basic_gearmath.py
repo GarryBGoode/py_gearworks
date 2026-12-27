@@ -1,6 +1,7 @@
 """Basic gear math: simple conversions between ways to describe a gear.
 
-Normal and transverse values of helical teeth, and default limits and domains.
+Normal and transverse values of helical teeth, cone angles of bevel pairs, and default
+limits and domains.
 
 A helical gear is specified in its normal section (perpendicular to the teeth), but
 its section on the engine is the transverse one (perpendicular to the axis).
@@ -45,6 +46,39 @@ def transverse_coefficient(coefficient_n, beta):
     the same in both.
     """
     return coefficient_n * np.cos(beta)
+
+
+def cone_angle_from_teeth(
+    num_teeth_1: int, num_teeth_2: int, axis_angle: float = np.pi / 2
+):
+    """Cone angles of two bevel gears, from their tooth numbers and axis angle.
+
+    Parameters
+    ----------
+    num_teeth_1 : int
+        Number of teeth on gear 1.
+    num_teeth_2 : int
+        Number of teeth on gear 2.
+    axis_angle : float, optional
+        Angle between the axes of the two gears (in radians), by default np.pi / 2
+
+    Returns
+    -------
+    np.ndarray
+        Array containing the cone angles (in radians) for gear 1 and gear 2.
+
+    Examples
+    --------
+    >>> np.degrees(cone_angle_from_teeth(20, 40)).round(2)
+    array([ 53.13, 126.87])
+    """
+    cosfi = np.cos(axis_angle)
+    a = float(num_teeth_1)
+    b = float(num_teeth_2)
+    e = np.sqrt((-(b**2) - 2 * a * b * cosfi - a**2 * cosfi) / (cosfi - 1))
+    gamma2 = np.arctan(e / a)
+    gamma1 = np.pi - axis_angle - gamma2
+    return np.array((gamma1 * 2, gamma2 * 2))
 
 
 def default_h_o(z: int, h_d: float) -> float:

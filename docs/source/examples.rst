@@ -121,7 +121,7 @@ The value of 1 corresponds to 0.001 module arc length reduction of tooth flank o
 ------------------------
 
 Create simple bevel gears at 90° angle.
-The function :py:meth:`cone_angle_from_teeth() <py_gearworks.gearmath.cone_angle_from_teeth>` can be used to calculate appropriate cone angles for given number of teeth and given angle between axes.
+The function :py:meth:`cone_angle_from_teeth() <py_gearworks.gearmath.basic_gearmath.cone_angle_from_teeth>` can be used to calculate appropriate cone angles for given number of teeth and given angle between axes.
 
 .. image:: assets/general_ex6.svg
     :align: center

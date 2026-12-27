@@ -4,9 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-import py_gearworks.basic_gearmath as bgm
+import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI
-from py_gearworks.engine.domain import Placement
+from py_gearworks.engine.domain import GearDomain, Placement
 from py_gearworks.engine.flanks import InvoluteToothSide, InvoluteUndercutToothSide
 from py_gearworks.output.spline import WidthSampling
 from py_gearworks.paramaps import (
@@ -16,7 +16,12 @@ from py_gearworks.paramaps import (
     helical_paramap,
     profile_shift_paramap,
 )
-from py_gearworks.presets.common import PresetGear, ToothNominal, tooth_section
+from py_gearworks.presets.common import (
+    PresetGear,
+    ToothNominal,
+    gear_domain,
+    tooth_section,
+)
 
 
 @dataclass(frozen=True)
@@ -34,11 +39,16 @@ class CylindricalNominal(ToothNominal):
         The helix turns back at the middle of the width.
     end_chamfer : float
         Chamfer around the teeth at both end faces, 0 for none.
+    anchor : float
+        Where the reference section is along the width: 0 is the bottom face, 0.5 the
+        middle, 1 the top face. The reference section lies in the XY plane of the gear,
+        with a tooth centered on the X axis. It is meant to be the one to mesh with.
     """
 
     helix_angle: float = 0.0
     herringbone: bool = False
     end_chamfer: float = 0.0
+    anchor: float = 0.0
 
     def __post_init__(self):
         super().__post_init__()
@@ -47,6 +57,8 @@ class CylindricalNominal(ToothNominal):
                 f"helix_angle has to be within +-90 deg (in radians): "
                 f"{self.helix_angle}."
             )
+        if not 0 <= self.anchor <= 1:
+            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
 
     @property
     def varies_profile(self) -> bool:
@@ -58,9 +70,18 @@ class CylindricalNominal(ToothNominal):
         """Module of the section perpendicular to the axis."""
         return bgm.transverse_module(self.module, self.helix_angle)
 
+    @property
+    def domain(self) -> GearDomain:
+        """Domain of the transverse section, before the profile shift."""
+        return gear_domain(self, unit=np.cos(self.helix_angle))
 
-class _CylindricalGear(PresetGear):
-    """Translates a CylindricalNominal into the parts of a Gear."""
+
+class CylindricalGear(PresetGear):
+    """Translates a CylindricalNominal into the parts of a Gear.
+
+    Shared by the cylindrical gears and the racks, which differ in the domain of their
+    nominal parameters.
+    """
 
     def __init__(self, nominal: CylindricalNominal, placement: Placement | None):
         beta = nominal.helix_angle
@@ -69,11 +90,13 @@ class _CylindricalGear(PresetGear):
         shift_t = bgm.transverse_coefficient(nominal.profile_shift, beta)
         chamfer_t = bgm.transverse_coefficient(nominal.end_chamfer, beta)
 
+        domain = nominal.domain
         pitch = PitchSurface.cylinder(
-            2 / nominal.number_of_teeth, nominal.width / scale
+            domain.bend.kappa, nominal.width / scale, nominal.anchor
         )
         section = tooth_section(
             nominal,
+            domain,
             InvoluteToothSide,
             InvoluteUndercutToothSide,
             alpha=alpha_t,
@@ -111,7 +134,7 @@ class _CylindricalGear(PresetGear):
         return sampling
 
 
-class SpurGear(_CylindricalGear):
+class SpurGear(CylindricalGear):
     """External involute gear with straight teeth.
 
     The parameters are described in ToothNominal and CylindricalNominal, they are kept
@@ -142,6 +165,7 @@ class SpurGear(_CylindricalGear):
         tip_reduction: float = 0.1,
         crowning: float = 0.0,
         end_chamfer: float = 0.0,
+        anchor: float = 0.0,
         placement: Placement | None = None,
     ):
         nominal = CylindricalNominal(
@@ -159,11 +183,12 @@ class SpurGear(_CylindricalGear):
             tip_reduction=tip_reduction,
             crowning=crowning,
             end_chamfer=end_chamfer,
+            anchor=anchor,
         )
         super().__init__(nominal, placement)
 
 
-class HelicalGear(_CylindricalGear):
+class HelicalGear(CylindricalGear):
     """External involute gear with helical or herringbone teeth.
 
     The parameters are described in ToothNominal and CylindricalNominal, they are kept
@@ -197,6 +222,7 @@ class HelicalGear(_CylindricalGear):
         tip_reduction: float = 0.1,
         crowning: float = 0.0,
         end_chamfer: float = 0.0,
+        anchor: float = 0.0,
         placement: Placement | None = None,
     ):
         nominal = CylindricalNominal(
@@ -216,5 +242,6 @@ class HelicalGear(_CylindricalGear):
             tip_reduction=tip_reduction,
             crowning=crowning,
             end_chamfer=end_chamfer,
+            anchor=anchor,
         )
         super().__init__(nominal, placement)

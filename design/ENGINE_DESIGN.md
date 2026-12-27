@@ -672,12 +672,16 @@ applied to unit geometry. A `GearSection` in a `Gear` is unit geometry + that
 similarity, transformed on retrieval. Meshing works in the world frame and writes back
 into `Gear` placement by inverting the section's similarity.
 
-- **No anchor** [decided]: the gear frame is the center frame of the base section
+- **No anchor in the engine** [decided]: the gear frame is the center frame of the base section
   (GEOM_CONVENTIONS). The base section therefore has identity placement and scale 1;
   `Gear` raises an error otherwise. The frame doesn't depend on any width law: what a
   law returns at `w = 0` doesn't move it. `w = 0` is only the −Z end of the gear.
-  A gear centered on the XY plane is a user or preset option, and meshing (crossed
-  helical included) can't rely on a centered reference section.
+- **Anchor in the presets** [decided 2026-12-27]: `PitchSurface.anchor` is the `w` of
+  the **reference section** of the gear, 0 (bottom, default) to 1 (top). The width law
+  leaves that section unplaced and unscaled: it is in the XY plane of the gear frame,
+  with yaw 0, so the reference tooth lines up there. It is the reference for both the
+  default placement and meshing (5). `SpurGear` and `HelicalGear` expose it as
+  `anchor`. `BevelGear` doesn't: it stays 0, so the module is the one at the large end.
 - The **section placement is visible** (`section.placement`, `section.scale`).
   Among other things it gives the gear angle (twist) at a station.
 - The surface fit stacks sections in the gear frame, so its tolerance is relative to
@@ -834,7 +838,7 @@ Paths with several writers, as expected so far:
 - `domain.h_limits.h_a`, `.h_d`: depth coefficients, shift, tip shortening, cone
   taper(w); scaled by the normal system, sign-flipped for a ring.
 - `placement.yaw`: helix, herringbone fold, spiral bevel trace.
-- `scale`, `placement.z`: the pitch surface (cylinder or cone), an anchor offset.
+- `scale`, `placement.z`: the pitch surface (cylinder or cone), anchor included.
 - generator pressure angle: normal α, β (transverse), asymmetry per side.
 - coupled values that have to follow another, e.g. `cutter_tip_h` of the undercut
   side follows `h_d`: the paramap writes both.
@@ -864,10 +868,12 @@ class PitchSurface:
     kappa: float          # base pitch curvature
     unit_width: float     # b / m, along the pitch surface
     gamma: float = 0.0
+    anchor: float = 0.0   # w of the reference section (3.4)
 
-    cylinder(kappa, unit_width), cone(kappa, gamma, unit_width)   # classmethods
+    # classmethods
+    cylinder(kappa, unit_width, anchor), cone(kappa, gamma, unit_width, anchor)
     apex_height, cone_distance          # inf for a cylinder
-    v_at_w(w), w_at_v(v)                # v = w * unit_width
+    v_at_w(w), w_at_v(v)                # v = (w - anchor) * unit_width
     scale_at_w(w)                       # 1 - v sin(gamma) kappa   (1 on a cylinder)
     z_at_w(w)                           # v cos(gamma)
     radius_at_w(w)                      # pitch radius in the gear frame, signed
@@ -876,8 +882,9 @@ class PitchSurface:
 
 - Conic: `s(w) = 1 − v(w) sin γ κ`, `z(w) = v(w) cos γ`, which keeps the apex fixed
   (4.3). A face width that reaches past the apex raises `ValueError`.
-- `v` along the width is the distance off the base section's carrier surface, in
-  the gear frame (base section's unit module): `v_at_w(w) = w · b / m`. Sections on
+- `v` along the width is the signed distance off the base section's carrier surface,
+  in the gear frame (base section's unit module): `v_at_w(w) = (w − anchor) · b / m`.
+  Distances from the end faces (end chamfers) don't use `v`. Sections on
   parallel planes or concentric spheres are the same `v` apart at every `h`.
 - The pitch surface records design intent. Engine code (meshing, end surfaces,
   output) reads the actual sections, since a user overlay can change them. If the
@@ -915,8 +922,8 @@ frame.
 8. pitch surface: cylinder or cone, optionally with constant tooth height;
 9. lead shape: thickness offset along `w`: parabola (crowning), linear ends (end
    relief);
-10. placement helpers: anchor or centering as a `z` offset, center and angle into
-    `Gear.placement`.
+10. placement helpers: center and angle into `Gear.placement`. The anchor is part of
+    the pitch surface (8), and traces (7) start from yaw 0 there.
 
 Multiplicative steps (normal system, ring sign) are plain conversions inside a
 paramap, before anything becomes an entry, not stacked gains.
@@ -956,8 +963,12 @@ With `GearSection`s:
 - Signed `κ` makes external, internal and rack pairs one case (2.2).
 - Natural validity check: after placement, the two sections must lie on a common
   carrier surface (same plane for parallel axes, same sphere for bevels).
-- The default reference `w` per gear (e.g. 0.5, which fixes the crowning issue in
-  IDEAS.md) is a pair setting (REWORK_PLAN 2.5, `s_ref`).
+- The section to mesh is the reference section of each gear, at its `anchor` (3.4)
+  [decided 2026-12-27]. There is no separate pair setting for it.
+- Open, for the pair class: crowning and end chamfers thin the teeth at the ends, so
+  with an anchor there (the default) the actual reference section is thinner than the
+  middle of the gear. Center distance and backlash must not be computed from that
+  thickness.
 
 ---
 

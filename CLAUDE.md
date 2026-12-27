@@ -39,7 +39,9 @@ Windows, PowerShell. The virtual environment is in `venv/`.
   transforms), `curve_lib.py` (concrete curves), `curve_ops.py` (intersections,
   fillets, rational Bézier fitting).
 - `fit_defs.py`: fit tolerance and degree (n_points) rules.
-- `gearmath.py`: gear calculations (mesh distance, backlash, bevel placement).
+- `gearmath/`: gear calculations. `basic_gearmath.py` (normal / transverse
+  conversions, cone angles, default domain), `meshing.py` (mesh distance, backlash,
+  placement of gear pairs).
 - `functions.py`: vector helpers and math functions, `vectorize` decorator.
 - `base_classes.py`: transforms, z-function mixin.
 - `conv_spline.py`: gear profile to rational Bezier surface data (fitting, z-stacking).

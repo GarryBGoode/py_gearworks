@@ -9,42 +9,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Meshing of gear pairs: axial distance, backlash, placement and orientation."""
 
 import numpy as np
-from py_gearworks.base_classes import *
-from py_gearworks.functions import *
 from scipy.optimize import root
 from scipy.spatial.transform import Rotation as scp_Rotation
 
-
-def cone_angle_from_teeth(
-    num_teeth_1: int, num_teeth_2: int, axis_angle: float = np.pi / 2
-):
-    """
-    Calculate the cone angles for two bevel gears based on their number of teeth
-    and the prescribed angle between their axes.
-
-    Parameters
-    ----------
-    num_teeth_1 : int
-        Number of teeth on gear 1.
-    num_teeth_2 : int
-        Number of teeth on gear 2.
-    axis_angle : float, optional
-        Angle between the axes of the two gears (in radians), by default np.pi / 2
-
-    Returns
-    -------
-    np.ndarray
-        Array containing the cone angles (in radians) for gear 1 and gear 2.
-    """
-    cosfi = np.cos(axis_angle)
-    a = float(num_teeth_1)
-    b = float(num_teeth_2)
-    e = np.sqrt((-(b**2) - 2 * a * b * cosfi - a**2 * cosfi) / (cosfi - 1))
-    gamma2 = np.arctan(e / a)
-    gamma1 = np.pi - axis_angle - gamma2
-    return np.array((gamma1 * 2, gamma2 * 2))
+from py_gearworks.base_classes import ConicData, GearTransform
+from py_gearworks.defs import RIGHT
+from py_gearworks.functions import angle_of_vector_in_xy, normalize_vector
 
 
 def calc_involute_mesh_distance(
@@ -411,7 +384,3 @@ def calc_bevel_gear_placement_vector(
     # center_sph = gear2_transform.center + gear2_transform.z_axis * center_h_2
     diff_vector = rot1.apply(-center_h_1 * cone_data_2.transform.z_axis)
     return cone_data_2.center + diff_vector
-
-
-if __name__ == "__main__":
-    print(cone_angle_from_teeth(20, 40) * 180 / np.pi)

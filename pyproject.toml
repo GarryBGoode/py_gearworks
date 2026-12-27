@@ -108,7 +108,7 @@ convention = "numpy"
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "F403"]          # re-export hubs
 # old modules, until they move: star imports allowed, no docstring rules
-"src/py_gearworks/{core,wrapper,gearteeth,gearmath,conv_spline,conv_build123d,base_classes,planetary_gearset,functions}.py" = ["F403", "F405", "D"]
+"src/py_gearworks/{core,wrapper,gearteeth,gearmath/meshing,conv_spline,conv_build123d,base_classes,planetary_gearset,functions}.py" = ["F403", "F405", "D"]
 "src/py_gearworks/{defs,fit_defs,_version}.py" = ["D"]
 # not library API: no docstring rules
 "{tests,examples,scripts,docs,misc}/**" = ["D"]

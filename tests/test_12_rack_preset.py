@@ -1,26 +1,24 @@
-"""InvoluteRack preset and the spline / CAD output of incomplete gears.
-
-Straight racks are compared with the old wrapper's InvoluteRack. Curved racks
-(sectors) are checked against the engine outline, and a rack bent until it closes
-against the InvoluteGear it then equals.
-"""
+"""SpurRack and HelicalRack presets (presets/rack.py)."""
 
 import build123d as bd
 import numpy as np
 import pytest
 
 import py_gearworks.wrapper as old
+from py_gearworks.defs import PI
 from py_gearworks.engine import Placement
 from py_gearworks.fit_defs import FIT_TOLERANCE
 from py_gearworks.output import cad
 from py_gearworks.output.spline import fit_gear
-from py_gearworks.presets import CornerMode, InvoluteGear, InvoluteRack, RackNominal
+from py_gearworks.presets import (
+    HelicalGear,
+    HelicalRack,
+    RackNominal,
+    SpurGear,
+    SpurRack,
+)
 
-CM = CornerMode
-
-
-def symmetric_difference(a: bd.Part, b: bd.Part) -> float:
-    return (a - b).volume + (b - a).volume
+BETA = 0.4
 
 
 # --- nominal ----------------------------------------------------------------------
@@ -29,25 +27,25 @@ def symmetric_difference(a: bd.Part, b: bd.Part) -> float:
 @pytest.mark.parametrize(("n", "start"), [(1, -0.5), (2, -0.5), (7, -3.5), (8, -3.5)])
 def test_tooth_range_centers_a_tooth(n, start):
     """A tooth on the origin; an even count puts the extra tooth to +p (old rule)."""
-    tooth_range = RackNominal(n).tooth_range
+    tooth_range = RackNominal(n).domain.range
     assert tooth_range.start == start
     assert tooth_range.span == n
 
 
-def test_nominal_limits():
-    limits = RackNominal(5, profile_shift=0.2, rim_thickness=1.5).h_limits
-    assert limits.h_a == pytest.approx(1.2)
-    assert limits.h_d == pytest.approx(-1.0)
-    assert limits.h_o == pytest.approx(-2.5)
+def test_limits_are_normal_lengths():
+    rack = HelicalRack(5, 2, helix_angle=BETA, rim_thickness=1.5)
+    limits = rack.section.domain.h_limits
+    lengths = rack.scale * np.array([limits.h_a, limits.h_d, limits.h_o])
+    np.testing.assert_allclose(lengths, 2 * np.array([1, -1.2, -2.7]))
 
 
 @pytest.mark.parametrize(
     ("kwargs", "error"),
     [
-        (dict(corner_mode=CM.UNDERCUT), NotImplementedError),
-        (dict(corner_mode=CM.UNDERCUT, curvature=-0.05), NotImplementedError),
-        (dict(corner_mode=CM.SHARP, root_size=0.2), ValueError),
+        (dict(root_fillet=None), ValueError),
+        (dict(profile_shift=0.1), ValueError),
         (dict(rim_thickness=0), ValueError),
+        (dict(rim_thickness=0.2, end_chamfer=0.3, width=5), ValueError),
         (dict(end_length=-1), ValueError),
         (dict(number_of_teeth=4.5), NotImplementedError),
     ],
@@ -57,20 +55,11 @@ def test_nominal_validation(kwargs, error):
         RackNominal(**{"number_of_teeth": 5, **kwargs})
 
 
-def test_too_many_teeth_for_curvature():
-    """A z=10 circle holds 10 pitches: teeth and ends beyond that are rejected."""
-    InvoluteRack(10, curvature=0.2)
-    with pytest.raises(ValueError):
-        InvoluteRack(11, curvature=0.2)
-    with pytest.raises(ValueError):
-        InvoluteRack(8, curvature=0.2, end_length=1.5)
-
-
 # --- spline data ------------------------------------------------------------------
 
 
 def test_rack_spline_labels():
-    rack = InvoluteRack(5, end_length=1.0, corner_mode=CM.FILLET, root_size=0.3)
+    rack = SpurRack(5, end_length=1.0, root_fillet=0.3)
     data = fit_gear(rack, rack.width_sampling())
     assert len(data.loops) == 1
     labels = data.loops[0].labels
@@ -83,145 +72,122 @@ def test_rack_spline_labels():
 
 # --- solids -----------------------------------------------------------------------
 
+FILLETS = dict(root_fillet=0.3, tip_fillet=0.1)
+ANGLES = dict(pressure_angle=0.4, dedendum_coefficient=1.4)
+OLD_CASES = {
+    "odd": (SpurRack(7, width=3), lambda: old.InvoluteRack(7, height=3)),
+    "even_module2": (
+        SpurRack(8, 2, 6),
+        lambda: old.InvoluteRack(8, height=6, module=2),
+    ),
+    "fillets": (
+        SpurRack(6, width=2, **FILLETS),
+        lambda: old.InvoluteRack(6, height=2, **FILLETS),
+    ),
+    "pressure_angle": (
+        SpurRack(3, width=2, **ANGLES),
+        lambda: old.InvoluteRack(3, height=2, **ANGLES),
+    ),
+    # the old helix angle has the opposite sign, and the old rim is one transverse
+    # module thick
+    "helical": (
+        HelicalRack(7, 2, 6, helix_angle=-BETA, rim_thickness=1 / np.cos(BETA)),
+        lambda: old.HelicalRack(7, height=6, module=2, helix_angle=BETA),
+    ),
+    "herringbone": (
+        HelicalRack(
+            7, 2, 6, helix_angle=-BETA, rim_thickness=1 / np.cos(BETA), herringbone=True
+        ),
+        lambda: old.HelicalRack(
+            7, height=6, module=2, helix_angle=BETA, herringbone=True
+        ),
+    ),
+}
 
-@pytest.mark.parametrize(
-    ("new", "ref"),
-    [
-        (dict(number_of_teeth=7, width=3), dict(number_of_teeth=7, height=3)),
-        (
-            dict(number_of_teeth=8, width=6, module=2),
-            dict(number_of_teeth=8, height=6, module=2),
-        ),
-        (
-            dict(
-                number_of_teeth=6,
-                width=2,
-                corner_mode=CM.FILLET,
-                root_size=0.3,
-                tip_size=0.1,
-            ),
-            dict(number_of_teeth=6, height=2, root_fillet=0.3, tip_fillet=0.1),
-        ),
-        (
-            dict(
-                number_of_teeth=3, width=2, pressure_angle=0.4, dedendum_coefficient=1.4
-            ),
-            dict(
-                number_of_teeth=3,
-                height=2,
-                pressure_angle=0.4,
-                dedendum_coefficient=1.4,
-            ),
-        ),
-    ],
-    ids=["odd", "even_module2", "fillets", "pressure_angle"],
-)
-def test_matches_old_wrapper(new, ref):
-    part = InvoluteRack(**new).build_part()
-    expected = old.InvoluteRack(**ref).build_part()
-    assert part.is_valid
+
+@pytest.mark.parametrize(("rack", "ref"), OLD_CASES.values(), ids=OLD_CASES.keys())
+def test_matches_old_wrapper(rack, ref):
+    part, expected = rack.build_part(), ref().build_part()
+    assert cad.is_valid(part)
     assert part.volume == pytest.approx(expected.volume, rel=1e-8)
-    assert symmetric_difference(part, expected) < 1e-6
-
-
-@pytest.mark.parametrize("z", [12, 17])
-def test_closed_rack_equals_gear(z):
-    """Bent to curvature 2 / z with z teeth, a rack is the complete InvoluteGear."""
-    kwargs = dict(width=2, corner_mode=CM.FILLET, root_size=0.3, tip_size=0.1)
-    rack = InvoluteRack(z, curvature=2 / z, **kwargs).build_part()
-    gear = InvoluteGear(z, **kwargs).build_part()
-    assert rack.is_valid
-    assert rack.volume == pytest.approx(gear.volume, rel=1e-8)
-    assert symmetric_difference(rack, gear) < 1e-6
+    assert (part - expected).volume + (expected - part).volume < 1e-6
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    "rack",
     [
-        dict(number_of_teeth=5, curvature=0.1),
-        dict(number_of_teeth=5, curvature=-0.05, end_length=0.7),
-        dict(number_of_teeth=4, curvature=0.2, end_length=0.5, corner_mode=CM.UNDERCUT),
-        dict(
-            number_of_teeth=6,
-            end_length=1.0,
-            corner_mode=CM.CHAMFER,
-            tip_size=0.1,
-            root_size=0.1,
-        ),
-        dict(number_of_teeth=1, curvature=0.3, corner_mode=CM.FILLET, root_size=0.2),
+        SpurRack(1, width=5, tip_chamfer=0.1),
+        SpurRack(4, 2, 10, crowning=0.02, end_chamfer=0.2, end_length=0.5),
+        HelicalRack(4, 2, 10, crowning=0.02, end_chamfer=0.2, root_fillet=0.2),
+        HelicalRack(4, 2, 10, crowning=0.02, herringbone=True, thinning=0.05),
     ],
-    ids=["sector", "ring_sector", "undercut_sector", "chamfer_ends", "single_tooth"],
+    ids=["single_tooth", "spur_all", "helical_all", "herringbone"],
 )
-def test_outline_on_solid(kwargs):
-    """The engine outline lies on the solid, and the solid has its area."""
-    rack = InvoluteRack(
-        width=2, module=1.5, placement=Placement(y=3, yaw=0.4), **kwargs
-    )
+def test_solid(rack):
+    """Valid, the outline lies on it, and it has the volume of the sections."""
     part = rack.build_part()
-    assert part.is_valid
+    assert cad.is_valid(part)
     shell = bd.Compound(part.faces())
-    loop = rack.boundary_at(0.5)[0]
-    points = loop(np.linspace(0, 1, 301))
-    dist = max(shell.distance_to(bd.Vector(*p)) for p in points)
-    assert dist < FIT_TOLERANCE * rack.scale
-    # area of the outline (shoelace on dense samples) times width
-    xy = loop(np.linspace(0, 1, 20001))[:, :2]
-    area = 0.5 * abs(np.dot(xy[:-1, 0], xy[1:, 1]) - np.dot(xy[1:, 0], xy[:-1, 1]))
-    assert part.volume == pytest.approx(area * 2, rel=1e-4)
+    for w in (0.0, 0.3, 0.8):
+        points = rack.boundary_at(w)[0](np.linspace(0, 1, 201))
+        dist = max(shell.distance_to(bd.Vector(*p)) for p in points)
+        assert dist < FIT_TOLERANCE * rack.scale
+
+    def area(w):
+        x, y = rack.boundary_at(w)[0](np.linspace(0, 1, 4001))[:, :2].T
+        return 0.5 * abs(np.dot(x[:-1], y[1:]) - np.dot(x[1:], y[:-1]))
+
+    # midpoint rule, even in the chamfers
+    w = (np.arange(50) + 0.5) / 50
+    volume = np.mean([area(x) for x in w]) * rack.nominal.width
+    assert part.volume == pytest.approx(volume, rel=1e-3)
 
 
 def test_end_length_adds_root_land():
     """Each end adds a toothless block at root level: end_length * pi * depth."""
-    nominal = dict(number_of_teeth=4, width=1)
-    plain = InvoluteRack(**nominal).build_part().volume
-    longer = InvoluteRack(end_length=0.5, **nominal).build_part().volume
-    depth = 1.0  # rim_thickness: from the root line to the back
-    assert longer - plain == pytest.approx(2 * 0.5 * np.pi * depth, rel=1e-9)
+    plain = SpurRack(4).build_part().volume
+    longer = SpurRack(4, end_length=0.5, rim_thickness=1.0).build_part().volume
+    assert longer - plain == pytest.approx(2 * 0.5 * np.pi, rel=1e-9)
 
 
-# --- boundary wires ---------------------------------------------------------------
+@pytest.mark.parametrize("anchor", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("herringbone", [False, True])
+def test_anchor(anchor, herringbone):
+    rack = HelicalRack(5, 2, 10, anchor=anchor, herringbone=herringbone)
+    np.testing.assert_allclose(
+        rack.section_at(anchor).placement.affine_matrix, np.eye(4), atol=1e-12
+    )
+    box = rack.build_part().bounding_box()
+    assert box.min.Z == pytest.approx(-10 * anchor, abs=1e-6)
+    assert box.max.Z == pytest.approx(10 * (1 - anchor), abs=1e-6)
 
 
-@pytest.mark.parametrize(
-    ("gear", "native"),
-    [
-        (InvoluteRack(3, end_length=1, corner_mode=CM.FILLET, root_size=0.3), True),
-        (
-            InvoluteGear(
-                12,
-                module=2,
-                width=4,
-                helix_angle=0.3,
-                corner_mode=CM.FILLET,
-                root_size=0.3,
-                placement=Placement(x=3, pitch=0.4, yaw=0.2),
-            ),
-            False,
-        ),
-        (InvoluteGear(40, inside_ring=True), False),
-    ],
-    ids=["rack", "helical_placed", "ring"],
-)
-def test_boundary_wires(gear, native):
-    """Lines and arcs come out as native edges, the wires follow the outline."""
-    for w in (0.0, 0.6):
-        wires = gear.boundary_wires(w)
-        loops = gear.boundary_at(w)
-        assert len(wires) == len(loops)
-        for wire, loop in zip(wires, loops, strict=True):
-            assert wire.is_closed
-            dist = max(
-                wire.distance_to(bd.Vector(*p)) for p in loop(np.linspace(0, 1, 301))
-            )
-            assert dist < FIT_TOLERANCE * gear.scale
-        types = {edge.geom_type for wire in wires for edge in wire.edges()}
-        assert bd.GeomType.CIRCLE in types
-        assert (bd.GeomType.BEZIER not in types) == native
+# --- meshing ----------------------------------------------------------------------
 
 
-def test_ring_rim_is_one_circle():
-    ring = InvoluteGear(40, inside_ring=True)
-    rim = ring.boundary_wires()[1].edges()
-    assert len(rim) == 1
-    assert rim[0].geom_type == bd.GeomType.CIRCLE
-    assert rim[0].radius == pytest.approx(20 - ring.nominal.h_limits.h_o)
+@pytest.mark.parametrize("herringbone", [None, False, True], ids=["spur", "hel", "her"])
+def test_meshes_with_gear(herringbone):
+    """The mating gear fits the rack without cutting into it.
+
+    Thinning leaves a small gap. The same pair moved closer by more than that
+    interferes, and so does the wrong helix hand.
+    """
+    z, module = 20, 2
+    size = dict(module=module, width=10, anchor=0.5, thinning=0.01)
+
+    def overlap(hand=-1, closer=0.0):
+        if herringbone is None:
+            rack, gear = SpurRack(5, **size), SpurGear(z, **size)
+        else:
+            helix = dict(herringbone=herringbone, **size)
+            rack = HelicalRack(5, helix_angle=hand * BETA, **helix)
+            gear = HelicalGear(z, helix_angle=BETA, **helix)
+        r = gear.scale * z / 2 - closer
+        gear.placement = Placement(x=r, yaw=PI + PI / z)
+        common = rack.build_part() & gear.build_part()
+        return 0.0 if common is None else common.volume
+
+    assert overlap() == pytest.approx(0, abs=1e-6)
+    assert overlap(closer=0.3) > 0.1
+    if herringbone is not None:
+        assert overlap(hand=1) > 0.1

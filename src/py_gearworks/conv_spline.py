@@ -242,7 +242,8 @@ def fit_bezier_rows(
     linear least squares solution with the same basis for every column. With
     ``options.free_parameters`` the inner sample parameters are solved by
     ``scipy.optimize.least_squares`` on the residual of that solution (variable
-    projection): a few unknowns, however many columns.
+    projection): a few unknowns, however many columns. Each may move by
+    ``options.max_shift`` of the gap to its neighbours.
 
     Parameters
     ----------
@@ -276,16 +277,27 @@ def fit_bezier_rows(
     def residual(t_inner):
         return _bezier_rows_lstsq(target, full(t_inner), n_points)[1][1:-1].ravel()
 
+    gaps = np.diff(u)
+    lower = u[1:-1] - options.max_shift * gaps[:-1]
+    upper = u[1:-1] + options.max_shift * gaps[1:]
     sol = least_squares(
         residual,
         u[1:-1],
-        bounds=(0.0, 1.0),
+        bounds=(lower, upper),
         method="trf",
         xtol=options.xtol,
         ftol=options.ftol,
         gtol=options.gtol,
         max_nfev=options.max_nfev,
     )
+    if np.any(sol.x - lower < 1e-3 * gaps[:-1]) or np.any(
+        upper - sol.x < 1e-3 * gaps[1:]
+    ):
+        logging.warning(
+            "Surface fit: a slice moved as far as allowed (max_shift "
+            f"{options.max_shift}). The profile slices probably don't fit together, "
+            "or n_points_vert is too low."
+        )
     t = full(sol.x)
     rows, _ = _bezier_rows_lstsq(target, t, n_points)
     logging.debug(

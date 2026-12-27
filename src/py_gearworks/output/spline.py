@@ -96,6 +96,20 @@ class WidthSampling:
         ]
         return WidthSampling(self.stations, tuple(rows))
 
+    def with_extra_rows(
+        self, n_extra: int, w0: float = 0.0, w1: float = 1.0
+    ) -> "WidthSampling":
+        """Copy with n_extra more control rows in the segments within [w0, w1].
+
+        For a change of the profile shape on top of a placement that needs its rows
+        already, e.g. crowning on spiral teeth.
+        """
+        rows = [
+            n + n_extra if a >= w0 - DELTA and b <= w1 + DELTA else n
+            for (a, b), n in zip(self.segments(), self.n_points_vert, strict=True)
+        ]
+        return WidthSampling(self.stations, tuple(rows))
+
 
 def placement_sampling(
     gear: Gear,
@@ -109,7 +123,7 @@ def placement_sampling(
     (``fit_defs.trajectory_fit_error``). On a cone this sees the twist speeding up
     towards the apex, which a rule from helix angle and width doesn't. Changes of the
     profile shape along the width (crowning, varying fillets) are not seen: a first
-    guess, to refine with `WidthSampling.with_min_rows` where they matter.
+    guess, to refine with `WidthSampling.with_extra_rows` or `with_min_rows`.
 
     Parameters
     ----------

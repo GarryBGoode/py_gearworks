@@ -230,7 +230,8 @@ def fit_ratbezier_samples(
     End points are interpolated, inner control points, inner weights and the inner
     sample parameters are free. Initial guess: polynomial least squares fit with
     the sample parameters fixed at u (unless initpoints is given). Then
-    ``scipy.optimize.least_squares`` refines all unknowns.
+    ``scipy.optimize.least_squares`` refines all unknowns, with a weak pull on weights
+    and sample parameters that makes the result repeatable (``CurveFitOptions.pull``).
 
     Parameters
     ----------
@@ -270,9 +271,9 @@ def fit_ratbezier_samples(
         )[0]
     else:
         q0 = np.linalg.lstsq(a_map, np.ravel(initpoints) - p0, rcond=None)[0]
+    chord = np.linalg.norm(target_points[-1] - target_points[0])
     if pinned:
         # tangent lengths start inside the bounds
-        chord = np.linalg.norm(target_points[-1] - target_points[0])
         q0[:2] = np.maximum(q0[:2], 1e-3 * chord)
 
     def unpack(x):
@@ -283,9 +284,15 @@ def fit_ratbezier_samples(
         t[1:-1] = x[n_q + n_w :]
         return points, weights, t
 
+    # the pull acts on everything in x after q: inner weights, inner parameters
+    pull = options.pull * chord
+    pull_target = np.concatenate([np.ones(n_w), u[1:-1]])
+    jac_pull = np.hstack([np.zeros((n_w + n_t, n_q)), pull * np.eye(n_w + n_t)])
+
     def residual(x):
         points, weights, t = unpack(x)
-        return (ratbezier(t, points, weights) - target_points).ravel()
+        distance = (ratbezier(t, points, weights) - target_points).ravel()
+        return np.concatenate([distance, pull * (x[n_q:] - pull_target)])
 
     def jacobian(x):
         points, weights, t = unpack(x)
@@ -296,7 +303,8 @@ def fit_ratbezier_samples(
         jac_t = np.zeros((n_samples, 3, n_t))
         inner = np.arange(1, n_samples - 1)
         jac_t[inner, :, inner - 1] = ratbezier_diff_t(t[1:-1], points, weights)
-        return np.hstack([jac_q, jac_w, jac_t.reshape(3 * n_samples, n_t)])
+        jac_distance = np.hstack([jac_q, jac_w, jac_t.reshape(3 * n_samples, n_t)])
+        return np.vstack([jac_distance, jac_pull])
 
     x0 = np.concatenate([q0, np.ones(n_w), u[1:-1]])
     lower = np.full(x0.shape, -np.inf)
@@ -329,7 +337,7 @@ def fit_ratbezier_samples(
         sol=sol,
         sample_points=target_points,
         sample_params=t,
-        errors=np.linalg.norm(sol.fun.reshape(n_samples, 3), axis=1),
+        errors=np.linalg.norm(sol.fun[: 3 * n_samples].reshape(n_samples, 3), axis=1),
     )
 
 

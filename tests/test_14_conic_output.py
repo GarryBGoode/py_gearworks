@@ -413,6 +413,63 @@ def test_crowning(gamma_deg):
     assert surface_deviation(gear, sampling) < FIT_TOLERANCE
 
 
+# --- anchor -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("anchor", [0.0, 0.3, 0.5, 1.0])
+@pytest.mark.parametrize("trace", ["helix", "herringbone", "spiral"])
+@pytest.mark.parametrize("gamma_deg", [0, 45, 90])
+def test_anchor_is_the_reference_section(gamma_deg, trace, anchor):
+    """Unplaced and unscaled at the anchor, and the pitch cone stays one cone."""
+    if trace == "spiral" and gamma_deg == 0:
+        pytest.skip("spirals need a cone")
+    gamma = np.radians(gamma_deg)
+    pitch = PitchSurface.cone(0.1, gamma, 4.0, anchor)
+    if trace == "spiral":
+        twist = spiral_bevel_paramap(0.5, pitch, 0.07)
+    else:
+        twist = helical_paramap(0.5, pitch, herringbone=trace == "herringbone")
+    gear = Gear(
+        section=conic_gear(20, gamma_deg).section,
+        width_law=pitch.gen_paramap() + twist,
+    )
+    reference = gear.section_at(anchor)
+    assert reference.scale == pytest.approx(1)
+    np.testing.assert_allclose(reference.placement.affine_matrix, np.eye(4), atol=1e-12)
+    # signed distance from the anchor, and its inverse
+    assert pitch.w_at_v(pitch.v_at_w(0.8)) == pytest.approx(0.8)
+    bottom, top = gear.section_at(0), gear.section_at(1)
+    height = top.placement.z - bottom.placement.z
+    assert height == pytest.approx(4 * np.cos(gamma), abs=1e-12)
+    if gamma_deg:
+        for w in (0.0, 0.6, 1.0):
+            section = gear.section_at(w)
+            apex = section.placement.z + section.scale * pitch.apex_height
+            assert apex == pytest.approx(pitch.apex_height, abs=1e-12)
+
+
+def test_anchor_doesnt_move_the_end_chamfers():
+    laws = [
+        end_chamfer_paramap(0.3, ALPHA, PitchSurface.cylinder(0.1, 4.0, anchor))
+        for anchor in (0.0, 0.5, 1.0)
+    ]
+    path = "primary_side.half_thickness"
+    for law in laws[1:]:
+        assert law.stations == pytest.approx(laws[0].stations)
+        for w in (0.0, 0.05, 0.5, 0.97, 1.0):
+            assert law.vary[path][0](w, 0.0) == pytest.approx(
+                laws[0].vary[path][0](w, 0.0), abs=1e-12
+            )
+
+
+def test_anchor_checks():
+    with pytest.raises(ValueError, match="anchor"):
+        PitchSurface.cylinder(0.1, 4.0, 1.1)
+    # the bottom end reaches past the apex of a cone that opens upwards
+    with pytest.raises(ValueError, match="apex"):
+        PitchSurface.cone(0.1, -PI / 4, 15.0, anchor=1.0)
+
+
 # --- old wrapper ------------------------------------------------------------------
 
 

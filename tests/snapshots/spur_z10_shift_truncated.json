@@ -1,7 +1,7 @@
 {
  "meta": {
   "snapshot_version": 1,
-  "commit": "1f8f84f60c4f832e14f0af83d2ad5a524e2d1a36",
+  "commit": "54f4bae0e28b98c70ae0ab52d081710a6a330443",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
@@ -1545,8 +1545,8 @@
  ],
  "solid": {
   "is_valid": true,
-  "volume": 196.57615900644407,
-  "area": 312.5853315137129,
+  "volume": 196.5761133146372,
+  "area": 312.58528365018265,
   "n_faces": 62,
   "n_edges": 180,
   "bbox_min": [
@@ -1561,7 +1561,7 @@
   ]
  },
  "flank_deviation": {
-  "max": 1.8340237721049558e-06,
-  "mean": 4.0778215905879485e-07
+  "max": 5.857562400758134e-06,
+  "mean": 1.4419006519925367e-06
  }
 }

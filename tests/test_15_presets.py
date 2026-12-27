@@ -6,10 +6,12 @@ import build123d as bd
 import numpy as np
 import pytest
 
-import py_gearworks.basic_gearmath as bgm
+import py_gearworks.gearmath.basic_gearmath as bgm
 import py_gearworks.wrapper as old
+from py_gearworks.conv_spline import fit_bezier_rows
 from py_gearworks.defs import PI
 from py_gearworks.engine import Chamfer, Fillet, Placement
+from py_gearworks.fit_defs import SurfaceFitOptions
 from py_gearworks.output import cad
 from py_gearworks.output.spline import WidthSampling, fit_gear
 from py_gearworks.paramaps import crowning_paramap
@@ -112,11 +114,6 @@ def test_non_integer_tooth_count_not_implemented():
         SpurGear(13.5)
 
 
-def test_crowned_spiral_bevel_warns():
-    with pytest.warns(UserWarning, match="Crowning"):
-        BevelGear(20, spiral_angle=0.5, crowning=0.01)
-
-
 # --- width sampling ---------------------------------------------------------------
 
 
@@ -128,6 +125,10 @@ def test_sampling():
     assert chamfered.n_points_vert == (2, 2, 2)
     both = SpurGear(20, 2, 10, end_chamfer=0.25, crowning=0.01).width_sampling()
     assert both.n_points_vert == (2, 3, 2)
+    # on top of the rows the helix needs
+    helix = HelicalGear(20, 2, 10).width_sampling().n_points_vert
+    crowned = HelicalGear(20, 2, 10, crowning=0.01).width_sampling().n_points_vert
+    assert crowned == tuple(n + 1 for n in helix)
     herringbone = HelicalGear(20, width=10, herringbone=True).width_sampling()
     assert herringbone.stations == (0, 0.5, 1)
 
@@ -199,6 +200,41 @@ def test_solid(gear, tol):
             assert max(shell.distance_to(bd.Vector(*p)) for p in points) < tol
 
 
+def test_crowned_spiral_bevel():
+    """Crowning only turns the flanks of a bevel: every slice gets the same fit.
+
+    Without CurveFitOptions.pull the weights differed by 1e-2, and the solid blew up to
+    142% of its volume while still being valid.
+    """
+    spiral = dict(spiral_angle=np.radians(35), trace_curvature=0.1)
+    gear = BevelGear(16, 2, 6, crowning=0.1, **spiral)
+    data = fit_gear(gear, gear.width_sampling(), VARYING_PROFILE_FIT)
+    # the undercut, primary[0], is trimmed a bit differently in each slice
+    flank = data.loops[0].labels.index("primary[1]@0")
+    chains = data.loops[0].profiles[0]
+    weights = np.stack([chain.get_segments()[flank].weights for chain in chains])
+    assert np.ptp(weights, axis=0).max() < 1e-4
+    solid = cad.gear_solid(data)
+    plain = cad.gear_solid(
+        fit_gear(BevelGear(16, 2, 6, **spiral), gear.width_sampling())
+    )
+    assert cad.is_valid(solid)
+    assert 0.95 * plain.volume < solid.volume < plain.volume
+
+
+def test_surface_fit_keeps_slices_apart(caplog):
+    """Slices that don't fit together stay in order, and are reported."""
+    options = SurfaceFitOptions()
+    u = options.slice_nodes(6)
+    noise = np.random.default_rng(0).normal(size=(6, 30))
+    _, _, t = fit_bezier_rows(noise, u, 4, options)
+    gaps = np.diff(u)
+    assert np.all(t[1:-1] - u[1:-1] <= options.max_shift * gaps[1:] + 1e-12)
+    assert np.all(u[1:-1] - t[1:-1] <= options.max_shift * gaps[:-1] + 1e-12)
+    assert np.all(np.diff(t) > 0)
+    assert "a slice moved as far as allowed" in caplog.text
+
+
 def test_placement():
     gear = SpurGear(20, 2, 5, placement=Placement(x=100, z=3))
     box = gear.build_part().bounding_box()
@@ -241,6 +277,32 @@ OLD_CASES = {
         1e-4,
     ),
 }
+
+
+@pytest.mark.parametrize("anchor", [0.0, 0.5, 1.0])
+def test_anchor(anchor):
+    """Solids lie on the anchor, which is also the origin of the placement."""
+    kwargs = {"module": 2, "width": 10, "anchor": anchor}
+    gears = [
+        SpurGear(12, end_chamfer=0.1, **kwargs),
+        HelicalGear(12, **kwargs),
+        HelicalGear(12, herringbone=True, **kwargs),
+    ]
+    for gear in gears:
+        box = gear.build_part().bounding_box()
+        assert box.min.Z == pytest.approx(-10 * anchor, abs=1e-4)
+        assert box.max.Z == pytest.approx(10 * (1 - anchor), abs=1e-4)
+        assert gear.section_at(anchor).placement.yaw == pytest.approx(0, abs=1e-12)
+    placed = SpurGear(12, **kwargs, placement=Placement(x=5, pitch=PI / 2))
+    box = placed.build_part().bounding_box()
+    assert box.min.X == pytest.approx(5 - 10 * anchor, abs=1e-4)
+    assert box.max.X == pytest.approx(5 + 10 * (1 - anchor), abs=1e-4)
+
+
+@pytest.mark.parametrize("anchor", [-0.1, 1.1])
+def test_anchor_range(anchor):
+    with pytest.raises(ValueError, match="anchor"):
+        SpurGear(12, anchor=anchor)
 
 
 @pytest.mark.parametrize("gear, ref, tol", OLD_CASES.values(), ids=OLD_CASES.keys())
