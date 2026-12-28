@@ -26,6 +26,7 @@ from py_gearworks.conv_build123d import (
     solid_from_faces,
 )
 from py_gearworks.defs import DELTA, PI
+from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.section import GearSection
 from py_gearworks.fit_defs import recommend_n_points
@@ -86,10 +87,15 @@ def is_valid(shape: bd.Shape) -> bool:
 
 def to_world(shape: bd.Shape, gear: Gear) -> bd.Shape:
     """Scale a gear-frame shape by the gear scale, then move it by the placement."""
-    matrix = gear.placement.transformation_matrix()
+    return to_location(gear.placement) * shape.scale(gear.scale)
+
+
+def to_location(placement: Placement) -> bd.Location:
+    """Return a placement as a build123d Location."""
+    matrix = placement.transformation_matrix()
     trsf = gp_Trsf()
     trsf.SetValues(*matrix[0], *matrix[1], *matrix[2])
-    return bd.Location(trsf) * shape.scale(gear.scale)
+    return bd.Location(trsf)
 
 
 def is_prismatic(data: GearSplineData, tol: float = PRISMATIC_TOL) -> bool:

@@ -314,6 +314,12 @@ class Curve:
         a 2-element array and comparing with the two scalar calls; wrap only if the
         result is not (2, 3) and equal. True: always wrap. False: trust the function
         to be numpy-like.
+
+    Notes
+    -----
+    The length and the length map are computed on first use and kept. Trimming and
+    reversing take care of them. After changing anything else that shapes the curve
+    (t_0, t_1, a radius, ...), call `update_lengths()`.
     """
 
     def __init__(
@@ -334,12 +340,17 @@ class Curve:
         # mathematical function to generate curve points
         self.function = curve_function
 
-        # length of the curve is stored in the object, calculated by update_lengths()
-        self.length = 0
+        # number of samples of the length map, where the length has no closed form
         self.len_approx_N = lenght_approx_ndiv
-        # used for length-parametrization conversion, set by update_lengths().
-        # Placeholder for inactive curves is an identity map (t = s).
-        self.len_map = CurveLenMap(t=np.array([-1e6, 1e6]), s=np.array([-1e6, 1e6]))
+        # length and length-parametrization lookup, None until first use, see
+        # _ensure_lengths()
+        self._length = 0.0
+        self._len_map: CurveLenMap | None = None
+        if not self.active:
+            # a degenerate curve is not worth sampling: identity map (t = s)
+            self._len_map = CurveLenMap(
+                t=np.array([-1e6, 1e6]), s=np.array([-1e6, 1e6])
+            )
 
         # Optional label for the curve
         self.label: str = ""
@@ -348,9 +359,6 @@ class Curve:
         if enable_vectorize is None:
             enable_vectorize = not self._is_numpy_like()
         self.enable_vectorize = enable_vectorize
-        if self.active:
-            # update_lengths might be CP expensive so only done if active
-            self.update_lengths()
 
     def __call__(self, s):
         """Evaluate the curve at length-proportional parameter(s) s."""
@@ -382,24 +390,62 @@ class Curve:
             return vectorize(self.function)(t)
         return self.function(t)
 
+    @property
+    def length(self) -> float:
+        """Length of the curve."""
+        self._ensure_lengths()
+        return self._length
+
+    @property
+    def len_map(self) -> CurveLenMap:
+        """Lookup between natural and length-proportional parameter."""
+        self._ensure_lengths()
+        return self._len_map
+
+    def _ensure_lengths(self):
+        """Compute the length and the length map if they are not up to date."""
+        if self._len_map is None:
+            self._length, self._len_map = self._compute_lengths()
+
+    def _compute_lengths(self) -> tuple[float, CurveLenMap]:
+        """Return the length and the length map. Subclasses override it."""
+        return sampled_len_map(
+            self._eval_natural, self.t_0, self.t_1, self.len_approx_N
+        )
+
+    def _end_t(self, s):
+        """Natural parameter of a curve end (scalar s of 0 or 1), else None.
+
+        The ends don't need the length map, so asking for them doesn't compute it.
+        """
+        if self._len_map is None and isinstance(s, (int, float)):
+            if s == 0:
+                return self.t_0
+            if s == 1:
+                return self.t_1
+        return None
+
     def s2t(self, s):
         """Convert length-proportional parameter s to natural parameter t."""
-        return self.len_map.s2t(s)
+        t_end = self._end_t(s)
+        return self.len_map.s2t(s) if t_end is None else t_end
 
     def t2s(self, t):
         """Convert natural parameter t to length-proportional parameter s."""
         return self.len_map.t2s(t)
 
     def update_lengths(self):
-        """Update the curve length and the length-proportional parameter lookup."""
-        self.length, self.len_map = sampled_len_map(
-            self._eval_natural, self.t_0, self.t_1, self.len_approx_N
-        )
+        """Mark the length and the length map as outdated, after a change.
+
+        Cheap: they are computed again when they are needed next.
+        """
+        self._len_map = None
 
     def reverse(self):
         """Reverse the curve in place."""
         self.t_0, self.t_1 = self.t_1, self.t_0
-        self.len_map.reverse()
+        if self._len_map is not None:
+            self._len_map.reverse()
 
     def reversed(self):
         """Return a new curve that is the reverse of the current curve."""
@@ -484,8 +530,7 @@ class Curve:
 
     def set_start_and_end_on(self, s0, s1):
         """Set the start and end of the curve in length-proportional parameter s."""
-        self.t_0 = self.s2t(s0)
-        self.t_1 = self.s2t(s1)
+        self.t_0, self.t_1 = self.s2t(s0), self.s2t(s1)
         self.update_lengths()
 
     def set_start_on(self, s0):
@@ -497,6 +542,24 @@ class Curve:
         """Set the end of the curve in length-proportional parameter s."""
         self.t_1 = self.s2t(s1)
         self.update_lengths()
+
+    def trimmed(self, s0=None, s1=None) -> "Curve":
+        """Return a copy trimmed to [s0, s1]. The original is not modified.
+
+        Parameters
+        ----------
+        s0, s1 : float or None
+            Length-proportional parameters of the new start and end, on this curve.
+            Outside [0, 1] the curve is extended. None leaves that end as it is.
+        """
+        new_curve = self.copy()
+        if s0 is not None and s1 is not None:
+            new_curve.set_start_and_end_on(s0, s1)
+        elif s0 is not None:
+            new_curve.set_start_on(s0)
+        elif s1 is not None:
+            new_curve.set_end_on(s1)
+        return new_curve
 
     def transformed(self, transform: PointTransform) -> "Curve":
         """Return a transformed copy of the curve. The original is not modified.
@@ -543,7 +606,8 @@ class AnalyticCurve(Curve):
     """
 
     def __init__(self, *args, **kwargs):
-        # F(t_0) and F(t_1) - F(t_0), set by update_lengths()
+        # F(t_0) and F(t_1) - F(t_0), set by _compute_lengths(). They belong to the
+        # length map: call _ensure_lengths() before reading them
         self._f0 = 0.0
         self._df: float | None = None
         super().__init__(*args, **kwargs)
@@ -573,6 +637,7 @@ class AnalyticCurve(Curve):
         a zero derivative, typically with a roundoff-level residual, so scipy's own
         reporting is off and the residual is checked here instead.
         """
+        self._ensure_lengths()
         df = self._df
         if df is None:
             raise ValueError(
@@ -627,24 +692,26 @@ class AnalyticCurve(Curve):
             )
         return t
 
-    def update_lengths(self):
-        """Update the length and length map, exactly where arc length is known."""
+    def _compute_lengths(self) -> tuple[float, CurveLenMap]:
+        """Return the length and length map, exactly where arc length is known."""
         if not self.has_exact_length():
             self._df = None
-            super().update_lengths()
-            return
+            return super()._compute_lengths()
         self._f0 = float(self.arc_length_at(self.t_0))
         self._df = float(self.arc_length_at(self.t_1)) - self._f0
-        self.length = abs(self._df)
         t_range = np.linspace(self.t_0, self.t_1, self.len_approx_N)
         if self._df == 0:
             s_range = np.linspace(0, 1, self.len_approx_N)
         else:
             s_range = (self.arc_length_at(t_range) - self._f0) / self._df
-        self.len_map = CurveLenMap(t=t_range, s=s_range)
+        return abs(self._df), CurveLenMap(t=t_range, s=s_range)
 
     def s2t(self, s):
         """Convert length-proportional parameter s to natural parameter t."""
+        t_end = self._end_t(s)
+        if t_end is not None:
+            return t_end
+        self._ensure_lengths()
         if self._df is None:
             return super().s2t(s)
         if self._df == 0:
@@ -656,6 +723,7 @@ class AnalyticCurve(Curve):
 
     def t2s(self, t):
         """Convert natural parameter t to length-proportional parameter s."""
+        self._ensure_lengths()
         if self._df is None:
             return super().t2s(t)
         if self._df == 0:
@@ -664,10 +732,10 @@ class AnalyticCurve(Curve):
 
     def reverse(self):
         """Reverse the curve in place by swapping t_0 and t_1."""
-        self.t_0, self.t_1 = self.t_1, self.t_0
         if self._df is None:
-            self.len_map.reverse()
+            super().reverse()
         else:
+            self.t_0, self.t_1 = self.t_1, self.t_0
             self.update_lengths()
 
     def derivative(self, t, direction=0, n=1, delta=DELTA):
@@ -697,6 +765,7 @@ class AnalyticCurve(Curve):
         delta: float
             Step of the numeric fallback.
         """
+        self._ensure_lengths()
         if self._df is None and self.length > 0 and n <= 2:
             slope = self.len_map.slope(t, direction)
             t_nat = self.s2t(t)
@@ -757,7 +826,6 @@ class CurveChain(Curve):
         self.curves: list[Curve] = [*curves]
         self._active = active
         self.periodic = periodic
-        self.update_lengths()
         self.label: str = ""
         # super().__init__() is actually not needed.
         # the internal data of a curve relates to handling its function(),
@@ -780,7 +848,11 @@ class CurveChain(Curve):
         return [curve.active for curve in self.curves]
 
     def update_lengths(self):
-        """Update the lengths of the active member curves."""
+        """Mark the lengths of the active member curves as outdated.
+
+        Only needed after changing a member's shape, not after adding or removing
+        members.
+        """
         for curve in self.curves:
             if curve.active:
                 curve.update_lengths()
@@ -899,11 +971,14 @@ class CurveChain(Curve):
     def get_length_portions(self):
         """Return the s values of the member curve start and end points."""
         length_sum = np.cumsum(self.length_array)
-        length_portions = np.concatenate([[0], length_sum / self.length])
-        return length_portions
+        return np.concatenate([[0], length_sum / length_sum[-1:]])
 
     def curve_list_eval(self, s):
         """Return the point(s) corresponding to length-proportional parameter s."""
+        # the ends don't depend on the lengths, so they are not computed for them
+        if isinstance(s, (int, float)) and s in (0, 1) and self.active:
+            k = self.idx_active_min if s == 0 else self.idx_active_max
+            return self.curves[k](s)
         return self._eval_members(s, lambda curve, s_local: curve(s_local))
 
     def __call__(self, p):
@@ -939,23 +1014,18 @@ class CurveChain(Curve):
     def append(self, value):
         """Append a curve to the end of the chain."""
         self.curves.append(value)
-        self.update_lengths()
 
     def extend(self, iterable):
         """Append the curves of iterable to the end of the chain."""
         self.curves = [*self.curves, *iterable]
-        self.update_lengths()
 
     def insert(self, index, value):
         """Insert a curve before index."""
         self.curves.insert(index, value)
-        self.update_lengths()
 
     def pop(self, index=-1):
         """Remove and return the curve at index (default last)."""
-        ret_curve = self.curves.pop(index)
-        self.update_lengths()
-        return ret_curve
+        return self.curves.pop(index)
 
     def clear(self):
         """Remove all curves from the chain."""
@@ -992,7 +1062,6 @@ class CurveChain(Curve):
                     curve.active = False
         else:
             self.curves = self.curves[lo : hi + 1]
-        self.update_lengths()
 
     def set_start_and_end_on(self, s0, s1, preserve_inactive_curves=False):
         """Set the start and end of the chain in length-proportional parameter s.
@@ -1174,8 +1243,6 @@ class TransformedCurve(Curve):
         self._active = active
         self.label: str = label
         self.len_approx_N = getattr(curve, "len_approx_N", 21)
-        self._len_map: CurveLenMap | None = None
-        self._generic_length = 0.0
         self._update_own_map()
 
     @property
@@ -1198,36 +1265,47 @@ class TransformedCurve(Curve):
         return self.transform(self.target_curve(t))
 
     def _update_own_map(self):
-        if self.is_similarity or not self.target_curve.active:
-            self._len_map = None
-        else:
-            self._generic_length, self._len_map = sampled_len_map(
-                self._eval_target, 0.0, 1.0, self.len_approx_N
-            )
+        """Mark the own length map as outdated."""
+        self._own_map: CurveLenMap | None = None
+        self._own_map_valid = False
+        self._generic_length = 0.0
+
+    def _own_len_map(self) -> CurveLenMap | None:
+        """Return the map between own s and the target's s, None if they are equal."""
+        if not self._own_map_valid:
+            if not self.is_similarity and self.target_curve.active:
+                self._generic_length, self._own_map = sampled_len_map(
+                    self._eval_target, 0.0, 1.0, self.len_approx_N
+                )
+            self._own_map_valid = True
+        return self._own_map
 
     @property
     def length(self):
         """Length of the transformed curve."""
         if not self.target_curve.active:
             return 0
-        if self._len_map is None and isinstance(self.transform, AffineTransform):
+        own_map = self._own_len_map()
+        if own_map is None and isinstance(self.transform, AffineTransform):
             return self.transform.scale * self.target_curve.length
         return self._generic_length
 
     def s2t(self, s):
         """Own s to the target's s. Identity for similarity transforms."""
-        return s if self._len_map is None else self._len_map.s2t(s)
+        own_map = self._own_len_map()
+        return s if own_map is None else own_map.s2t(s)
 
     def t2s(self, t):
         """Target's s to own s. Identity for similarity transforms."""
-        return t if self._len_map is None else self._len_map.t2s(t)
+        own_map = self._own_len_map()
+        return t if own_map is None else own_map.t2s(t)
 
     def __call__(self, s):
         """Evaluate the transformed curve at length-proportional parameter(s) s."""
         return self._eval_target(self.s2t(s))
 
     def update_lengths(self):
-        """Update the target's lengths and the own length map."""
+        """Mark the target's lengths and the own length map as outdated."""
         if self.target_curve.active:
             self.target_curve.update_lengths()
         self._update_own_map()
@@ -1258,7 +1336,8 @@ class TransformedCurve(Curve):
         For similarity transforms it is the target's derivative mapped by the
         linear part (exact for any order); otherwise numeric.
         """
-        if self._len_map is None and isinstance(self.transform, AffineTransform):
+        own_map = self._own_len_map()
+        if own_map is None and isinstance(self.transform, AffineTransform):
             return self.transform.map_vector(
                 self.target_curve.derivative(t, direction=direction, n=n, delta=delta)
             )

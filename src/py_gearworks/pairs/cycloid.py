@@ -1,11 +1,11 @@
-"""CycloidGearPair: two external gears with cycloid teeth on parallel axes."""
+"""CycloidGearPair and CycloidRingPair: cycloid teeth on parallel axes."""
 
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from py_gearworks.mesh import CylindricalMesh, GearMesh
 from py_gearworks.pairs.base import GearPair, PerGear
-from py_gearworks.presets import CycloidGear
+from py_gearworks.presets import CycloidGear, CycloidRingGear
 
 
 @dataclass(eq=False, kw_only=True)
@@ -80,3 +80,53 @@ class CycloidGearPair(GearPair):
         mesh.gear2.placement = mesh.mating_placement(
             self.direction, self.bias, self.axial_offset
         )
+
+
+@dataclass(eq=False, kw_only=True)
+class CycloidRingPair(CycloidGearPair):
+    """A cycloid pinion in a ring gear, straight, helical or herringbone.
+
+    The parameters are the ones of a CycloidGear and a CycloidRingGear, and the ones
+    that belong to the pair. The center distance is fixed, so `backlash` is reached with
+    thinner teeth. `direction` points from the pinion to the center of the ring, so the
+    teeth meet on the opposite side of the pinion.
+
+    Attributes
+    ----------
+    rolling_radius : float, per gear
+        Radii of the two rolling circles, module coefficients. The first one rolls
+        inside both pitch circles: it draws the dedendum of the pinion and the addendum
+        of the ring. The second one rolls on the outside of both: it draws the addendum
+        of the pinion and the dedendum of the ring. If they add up to more than the
+        center distance, the tooth tips collide.
+    helix_angle : float
+        Of both gears, radians: they have the same hand.
+    rim_thickness : float
+        Of the ring, see RingNominal.
+
+    See Also
+    --------
+    CycloidGearPair, GearPair, GearParameters : The other attributes.
+
+    Examples
+    --------
+    >>> pair = CycloidRingPair((12, 40), 2, 5, rolling_radius=(3, 2))
+    >>> pinion, ring = (gear.nominal for gear in pair.gears())
+    >>> pinion.rolling_radius_d == ring.rolling_radius_a == 3
+    True
+    """
+
+    rim_thickness: float = 1.0
+
+    GEARS: ClassVar = (CycloidGear, CycloidRingGear)
+    SHARED: ClassVar[tuple[str, ...]] = ("module", "helix_angle", "herringbone")
+    OPPOSITE: ClassVar[tuple[str, ...]] = ()
+
+    def _gear_parameters(self, i: int) -> dict[str, Any]:
+        own = {"rim_thickness": self.rim_thickness} if i else {}
+        return super()._gear_parameters(i) | own
+
+    @classmethod
+    def _read_nominals(cls, nominal1, nominal2) -> dict[str, Any]:
+        own = {"rim_thickness": nominal2.rim_thickness}
+        return super()._read_nominals(nominal1, nominal2) | own

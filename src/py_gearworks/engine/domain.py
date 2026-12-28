@@ -428,15 +428,19 @@ class GearDomain:
         """
         return self.phase_unit(self.bend.c2u(points))
 
-    def h_of_s(self, curve: crv.Curve, s: float) -> float:
-        """Height h of a unit-frame curve at parameter s (may be outside [0, 1])."""
-        return float(self.xyz_to_hpv_unit(curve(s))[0])
+    def h_of_s(self, curve: crv.Curve, s: float | np.ndarray) -> float | np.ndarray:
+        """Height h of a unit-frame curve at parameter(s) s (may be outside [0, 1])."""
+        h = self.xyz_to_hpv_unit(curve(s))[..., 0]
+        return float(h) if h.ndim == 0 else h
 
-    def p_of_s(self, curve: crv.Curve, s: float) -> float:
+    def p_of_s(self, curve: crv.Curve, s: float | np.ndarray) -> float | np.ndarray:
         """Pitch coordinate p of a unit-frame curve at s (may be outside [0, 1])."""
-        return float(self.xyz_to_hpv_unit(curve(s))[1])
+        p = self.xyz_to_hpv_unit(curve(s))[..., 1]
+        return float(p) if p.ndim == 0 else p
 
-    def s_at_h(self, curve: crv.Curve, h: float, max_expand: int = 10) -> float:
+    def s_at_h(
+        self, curve: crv.Curve, h: float | np.ndarray, max_expand: int = 10
+    ) -> float | np.ndarray:
         """Curve parameter s where a unit-frame curve reaches height h.
 
         The curve is assumed monotone in h. If h is beyond the curve's ends, the
@@ -446,8 +450,13 @@ class GearDomain:
         An end within `end_tol` of h counts as reaching it. A curve that ends at an h
         extremum (a trochoid at its lowest point) can't be extrapolated beyond it,
         it turns back.
+
+        An (N,) array of h gives an (N,) array, solved together: much faster than N
+        calls. It raises if any of the heights can't be reached.
         """
         end_tol = 1e-12
+        if np.ndim(h) > 0:
+            return self._s_at_h_array(curve, np.asarray(h), max_expand, end_tol)
 
         def f(s):
             return self.h_of_s(curve, s) - h
@@ -471,6 +480,38 @@ class GearDomain:
                 fb = f(b)
             width *= 2
         raise ValueError(f"Tooth side does not reach h={h} within its extrapolation.")
+
+    def _s_at_h_array(
+        self, curve: crv.Curve, h: np.ndarray, max_expand: int, end_tol: float
+    ) -> np.ndarray:
+        """Array form of `s_at_h`, the same steps for every element."""
+
+        def f(s):
+            return self.h_of_s(curve, s) - h
+
+        h_ends = self.h_of_s(curve, np.array([0.0, 1.0]))
+        a, b = np.zeros(h.shape), np.ones(h.shape)
+        fa, fb = h_ends[0] - h, h_ends[1] - h
+        # a hit on an end is a root there
+        fa[np.abs(fa) <= end_tol] = 0.0
+        fb[np.abs(fb) <= end_tol] = 0.0
+        width = 1.0
+        for _ in range(max_expand):
+            is_open = ~(fa * fb <= 0)
+            if not np.any(is_open):
+                return fn.bracketed_roots(f, a, b, fa, fb)
+            # monotone: the target lies past the end that is closer to it
+            down = is_open & (np.abs(fa) < np.abs(fb))
+            up = is_open & ~down
+            a[down] -= width
+            b[up] += width
+            f_new = f(np.where(down, a, b))
+            fa[down], fb[up] = f_new[down], f_new[up]
+            width *= 2
+        raise ValueError(
+            f"Tooth side does not reach h={h[~(fa * fb <= 0)]} within its "
+            "extrapolation."
+        )
 
     def move_to_h_unit(self, point: np.ndarray, h: float) -> np.ndarray:
         """Return the unit-frame point moved to height h, keeping p and v."""

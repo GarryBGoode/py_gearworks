@@ -105,7 +105,7 @@ def bevel_backlash(gear1: Gear, gear2: Gear) -> Backlash:
 def _sides(gear: Gear) -> tuple:
     """Primary and secondary generators, the same one twice for symmetric teeth.
 
-    In an external pair, primary sides touch primary sides.
+    Primary sides touch primary sides, in a ring too.
     """
     section = gear.section
     return section.primary_side, section.secondary_side or section.primary_side

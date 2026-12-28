@@ -39,24 +39,30 @@ class GearMesh:
 
     @property
     def ratio(self) -> float:
-        """Turns of gear 1 for one turn of gear 2: z2 / z1. Infinite for a rack."""
+        """Turns of gear 1 for one turn of gear 2: z2 / z1. Infinite for a rack.
+
+        Always positive. In a ring both turn the same way, otherwise the opposite way.
+        """
         z1, z2 = (g.section.domain.bend.z_equiv for g in (self.gear1, self.gear2))
-        return z2 / z1
+        return abs(z2 / z1)
 
 
 def mesh_yaw(phi: float, pitch_angle_1: float, pitch_angle_2: float) -> float:
     """Yaw of gear 2 that puts one of its gaps opposite the teeth of gear 1.
 
-    For external gears whose axes are parallel, or tilted towards each other. Counting
-    teeth from the X axis of each gear, the contact direction is phi / pitch_angle_1
-    teeth away on gear 1, and the two counts have to add up to 1/2.
+    For gears whose axes are parallel, or tilted towards each other. Counting teeth from
+    tooth 0 of each gear, the pitch point is phi / pitch_angle_1 teeth away on gear 1,
+    and the two counts have to add up to 1/2.
 
     Parameters
     ----------
     phi : float
-        Direction of gear 2, as an angle from tooth 0 of gear 1.
+        Where the teeth of gear 1 point at the pitch point, as an angle from its tooth
+        0. That is the direction of the pitch point, or the opposite if gear 1 is a
+        ring.
     pitch_angle_1, pitch_angle_2 : float
-        Angle of one tooth, 2 pi / z.
+        Angle of one tooth, 2 pi / z. Negative for a ring, where teeth are counted
+        clockwise.
 
     Returns
     -------

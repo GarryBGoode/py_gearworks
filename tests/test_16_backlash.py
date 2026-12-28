@@ -8,14 +8,17 @@ from py_gearworks.defs import PI
 from py_gearworks.engine import Gear, GearDomain, GearSection
 from py_gearworks.engine.flanks import CycloidToothSide
 from py_gearworks.engine.gear import straight_extrusion
+from py_gearworks.gearmath.backlash import internal_tip_clearance
 from py_gearworks.gearmath.meshing import calc_involute_mesh_distance
 from py_gearworks.mesh import Backlash, InvoluteBacklash
 from py_gearworks.presets import (
     BevelGear,
     HelicalGear,
     HelicalRack,
+    HelicalRingGear,
     SpurGear,
     SpurRack,
+    SpurRingGear,
 )
 
 BETA = np.radians(25)
@@ -44,7 +47,26 @@ def helical_rack_pair():
     )
 
 
-PAIRS = [spur_pair, helical_pair, rack_pair, helical_rack_pair]
+def ring_pair():
+    return SpurGear(17, 2, profile_shift=0.3), SpurRingGear(50, 2, thinning=0.01)
+
+
+def helical_ring_pair():
+    """Ring first: the order is free."""
+    return (
+        HelicalRingGear(50, 2, helix_angle=BETA, profile_shift=0.2),
+        HelicalGear(17, 2, helix_angle=BETA),
+    )
+
+
+PAIRS = [
+    spur_pair,
+    helical_pair,
+    rack_pair,
+    helical_rack_pair,
+    ring_pair,
+    helical_ring_pair,
+]
 
 
 def cycloid_gear(z, thinning):
@@ -114,6 +136,8 @@ def test_setters(pair, name, value):
             setattr(backlash, name, value)
         assert getattr(backlash, name) == 0
         return
+    if backlash.has_ring and index and value == 0.1:
+        value = 0.01  # more play is not possible in a ring
     setattr(backlash, name, value)
     assert getattr(backlash, name) == pytest.approx(value, abs=1e-10)
     assert backlash.radial == pytest.approx(0, abs=1e-8) or np.sign(
@@ -128,7 +152,7 @@ def test_views_agree(pair):
     backlash.line_of_action = 0.12
     scale = backlash.operating_module / backlash.module
     arcs = [
-        angle * radius * scale
+        angle * abs(radius) * scale
         for angle, radius in (
             (backlash.angle1, backlash.radius1),
             (backlash.angle2, backlash.radius2),
@@ -258,5 +282,47 @@ def test_pairs_that_dont_mesh():
         Backlash.from_gears(SpurRack(5), SpurRack(5))
     with pytest.raises(TypeError, match="cylindrical|involute"):
         InvoluteBacklash.from_gears(BevelGear(20), BevelGear(20))
-    with pytest.raises(NotImplementedError, match="ring"):
-        Backlash(1.0, 10.0, -30.0, PI / 4, PI / 4)
+    for radii in ((-10.0, -30.0), (np.inf, -30.0), (30.0, -30.0)):
+        with pytest.raises(ValueError, match="ring"):
+            Backlash(1.0, *radii, PI / 4, PI / 4)
+
+
+# --- rings ------------------------------------------------------------------------
+
+
+def test_ring_moves_the_other_way():
+    """More center distance is less backlash, up to a limit."""
+    gears = SpurGear(17, 2, thinning=0.02), SpurRingGear(50, 2)
+    backlash = InvoluteBacklash.from_gears(*gears)
+    assert backlash.center_distance == pytest.approx(33)
+    before = backlash.circumferential
+    assert before == pytest.approx(2 * 2 * 0.02)
+    backlash.center_distance -= 0.1
+    assert backlash.circumferential > before
+    assert backlash.working_pressure_angle < backlash.pressure_angle
+    for name, value in (("line_of_action", 100.0), ("circumferential", 100.0)):
+        with pytest.raises(ValueError, match="thinner teeth"):
+            setattr(backlash, name, value)
+
+
+def test_ring_shifts_that_cancel():
+    """x1 + x2 = 0 keeps the distance, as on external gears."""
+    gears = SpurGear(17, 2, profile_shift=0.3), SpurRingGear(50, 2, profile_shift=-0.3)
+    backlash = InvoluteBacklash.from_gears(*gears)
+    assert backlash.circumferential == pytest.approx(0, abs=1e-12)
+
+
+def test_internal_tip_clearance():
+    """Checked on profiles: 30 / 36 teeth collide, 30 / 40 don't."""
+
+    def clearance(z1, z2):
+        cos_alpha = np.cos(np.radians(20))
+        r1, r2 = z1 / 2, z2 / 2
+        radii = r1 + 1, r2 - 1, r1 * cos_alpha, r2 * cos_alpha
+        return internal_tip_clearance(*radii, r2 - r1)
+
+    assert clearance(30, 36) < 0 < clearance(30, 40)
+    # one tooth of difference: the tips of the pinion are outside of the ring's
+    assert clearance(60, 61) == -np.inf
+    # no overlap of the tooth heights
+    assert internal_tip_clearance(10, 31, 9, 28, 20) == np.inf

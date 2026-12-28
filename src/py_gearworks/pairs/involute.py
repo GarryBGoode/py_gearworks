@@ -1,4 +1,4 @@
-"""Pairs with involute teeth: two gears on parallel axes, or a gear and a rack."""
+"""Pairs with involute teeth: two gears, a pinion and a ring, or a gear and a rack."""
 
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -7,7 +7,14 @@ import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI
 from py_gearworks.mesh import CylindricalMesh, GearMesh, RackMesh
 from py_gearworks.pairs.base import GearPair, PerGear
-from py_gearworks.presets import HelicalGear, HelicalRack, SpurGear, SpurRack
+from py_gearworks.presets import (
+    HelicalGear,
+    HelicalRack,
+    HelicalRingGear,
+    SpurGear,
+    SpurRack,
+    SpurRingGear,
+)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -71,7 +78,7 @@ class InvolutePair(GearPair):
 
 @dataclass(eq=False, kw_only=True)
 class InvoluteGearPair(InvolutePair):
-    """Shared by SpurGearPair and HelicalGearPair.
+    """Shared by the pairs of two gears and those of a pinion and a ring.
 
     Attributes
     ----------
@@ -149,6 +156,95 @@ class HelicalGearPair(InvoluteGearPair):
     GEARS: ClassVar = (HelicalGear, HelicalGear)
     SHARED: ClassVar[tuple[str, ...]] = (*InvolutePair.SHARED, "herringbone")
     OPPOSITE: ClassVar[tuple[str, ...]] = ("helix_angle",)
+
+
+@dataclass(eq=False, kw_only=True)
+class InvoluteRingPair(InvoluteGearPair):
+    """Shared by SpurRingPair and HelicalRingPair. Gear 1 is the pinion, 2 the ring.
+
+    A larger center distance makes the backlash smaller, the opposite of external gears.
+    `direction` points from the pinion to the center of the ring, so the teeth meet on
+    the opposite side of the pinion.
+
+    Attributes
+    ----------
+    profile_shift : float, per gear
+        On the ring, positive is inwards and makes its teeth thicker. Shifts that add up
+        to 0 keep the center distance.
+    root_fillet : float or None, per gear
+        See InvoluteNominal. Can't be None for the ring.
+    rim_thickness : float
+        Of the ring, see RingNominal.
+
+    See Also
+    --------
+    InvolutePair, GearPair, GearParameters : The other attributes.
+    """
+
+    root_fillet: PerGear[float | None] = PerGear((None, 0.0))
+    rim_thickness: float = 1.0
+
+    def _gear_parameters(self, i: int) -> dict[str, Any]:
+        own = {"rim_thickness": self.rim_thickness} if i else {}
+        return super()._gear_parameters(i) | own
+
+    @classmethod
+    def _read_nominals(cls, nominal1, nominal2) -> dict[str, Any]:
+        own = {"rim_thickness": nominal2.rim_thickness}
+        return super()._read_nominals(nominal1, nominal2) | own
+
+
+@dataclass(eq=False, kw_only=True)
+class SpurRingPair(InvoluteRingPair):
+    """An involute pinion with straight teeth in a ring gear.
+
+    The parameters are the ones of a SpurGear and a SpurRingGear, and the ones that
+    belong to the pair. See InvoluteRingPair, InvolutePair and GearPair.
+
+    Examples
+    --------
+    >>> pair = SpurRingPair((20, 60), module=2, width=10, backlash=None)
+    >>> round(pair.mesh().backlash.center_distance, 4)
+    40.0
+    >>> pair.backlash = 0.1
+    >>> round(pair.mesh().backlash.center_distance, 4)
+    39.7154
+    >>> pinion, ring = pair.gears()
+    """
+
+    GEARS: ClassVar = (SpurGear, SpurRingGear)
+
+
+@dataclass(eq=False, kw_only=True)
+class HelicalRingPair(InvoluteRingPair):
+    """An involute pinion with helical or herringbone teeth in a ring gear.
+
+    The parameters are the ones of a HelicalGear and a HelicalRingGear, and the ones
+    that belong to the pair. See InvoluteRingPair, InvolutePair and GearPair.
+
+    Attributes
+    ----------
+    helix_angle : float
+        Of both gears, radians: they have the same hand.
+    herringbone : bool
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> pair = HelicalRingPair((20, 60), 2, 10, helix_angle=np.radians(20))
+    >>> [round(float(np.degrees(g.nominal.helix_angle)), 6) for g in pair.gears()]
+    [20.0, 20.0]
+    """
+
+    helix_angle: float = 30 * PI / 180
+    herringbone: bool = False
+
+    GEARS: ClassVar = (HelicalGear, HelicalRingGear)
+    SHARED: ClassVar[tuple[str, ...]] = (
+        *InvolutePair.SHARED,
+        "helix_angle",
+        "herringbone",
+    )
 
 
 @dataclass(eq=False, kw_only=True)

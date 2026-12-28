@@ -174,11 +174,12 @@ class GearProfile:
         is expected to run from one cut to the other.
         """
         slot_in, slot_out = CORNER_NEIGHBOURS[corner]
-        curve_in, curve_out = self[slot_in].copy(), self[slot_out].copy()
-        curve_in.set_end_on(s_in)
-        curve_out.set_start_on(s_out)
         return self.replaced(
-            **{slot_in.value: curve_in, slot_out.value: curve_out, corner.value: curve}
+            **{
+                slot_in.value: self[slot_in].trimmed(s1=s_in),
+                slot_out.value: self[slot_out].trimmed(s0=s_out),
+                corner.value: curve,
+            }
         )
 
 
@@ -187,24 +188,36 @@ def first_crossing_h(
     h_start: float,
     h_end: float,
     n_samples: int = 16,
+    numpy_like: bool = False,
 ) -> float | None:
     """First h from h_start towards h_end where gap(h) drops to zero or below.
 
     gap(h_start) is expected positive. Brackets by sampling, then brentq.
     Returns None if gap stays positive over the whole range.
+
+    numpy_like: gap takes arrays too, the samples are evaluated in one call.
     """
     hs = np.linspace(h_start, h_end, n_samples + 1)
-    g_prev = gap(hs[0])
-    for h_prev, h in zip(hs[:-1], hs[1:], strict=True):
-        g = gap(h)
+    samples = map(gap, hs)
+    if numpy_like:
+        try:
+            samples = iter(gap(hs))
+        except ValueError:
+            # a height out of reach. It only matters if it comes before the crossing,
+            # so go one by one
+            pass
+    g_prev = next(samples)
+    for h_prev, h, g in zip(hs[:-1], hs[1:], samples, strict=True):
         if g <= 0:
             return float(brentq(gap, h_prev, h)) if g_prev > 0 else float(h_prev)
         g_prev = g
     return None
 
 
-def _p_at_h(domain: GearDomain, side: crv.Curve) -> Callable[[float], float]:
-    """Return p of a side (monotone in h) as a function of h, unit frame."""
+def _p_at_h(
+    domain: GearDomain, side: crv.Curve
+) -> Callable[[float | np.ndarray], float | np.ndarray]:
+    """Return p of a side (monotone in h) as a numpy-like function of h, unit frame."""
 
     def p(h):
         return domain.p_of_s(side, domain.s_at_h(side, h))
@@ -225,7 +238,9 @@ def tip_crossing_h(
     they don't cross in the range.
     """
     p_pri, p_sec = _p_at_h(domain, primary), _p_at_h(domain, secondary)
-    return first_crossing_h(lambda h: p_sec(h) - p_pri(h), h_start, h_end)
+    return first_crossing_h(
+        lambda h: p_sec(h) - p_pri(h), h_start, h_end, numpy_like=True
+    )
 
 
 def trim_sides(
@@ -256,15 +271,15 @@ def trim_sides(
     h_tip = tip_crossing_h(domain, primary, secondary, h_d, h_a)
     h_tip = h_a if h_tip is None else h_tip
     # void: secondary left of the next primary, sweep down from the tip
-    h_root = first_crossing_h(lambda h: p_pri(h) + PI - p_sec(h), h_a, h_d)
+    h_root = first_crossing_h(
+        lambda h: p_pri(h) + PI - p_sec(h), h_a, h_d, numpy_like=True
+    )
     h_root = h_d if h_root is None else h_root
 
-    primary = primary.copy()
-    secondary = secondary.copy()
-    primary.set_start_and_end_on(
+    primary = primary.trimmed(
         domain.s_at_h(primary, h_root), domain.s_at_h(primary, h_tip)
     )
-    secondary.set_start_and_end_on(
+    secondary = secondary.trimmed(
         domain.s_at_h(secondary, h_tip), domain.s_at_h(secondary, h_root)
     )
 

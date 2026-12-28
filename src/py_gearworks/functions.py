@@ -208,7 +208,11 @@ def _elementary_rotations(
     zero, one = np.zeros_like(yaw), np.ones_like(yaw)
 
     def matrix(rows):
-        return np.stack([np.stack(row, axis=-1) for row in rows], axis=-2)
+        out = np.empty(yaw.shape + (3, 3))
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                out[..., i, j] = value
+        return out
 
     cy, sy = np.cos(yaw), np.sin(yaw)
     cp, sp = np.cos(pitch), np.sin(pitch)
@@ -1640,6 +1644,69 @@ def interpolate(
     y1: float | np.ndarray,
 ) -> float | np.ndarray:
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+
+
+def bracketed_roots(
+    func: Callable[[np.ndarray], np.ndarray],
+    a: np.ndarray,
+    b: np.ndarray,
+    fa: np.ndarray,
+    fb: np.ndarray,
+    xtol: float = 2e-12,
+    maxiter: int = 100,
+) -> np.ndarray:
+    """Roots of many scalar problems at once, each within its own bracket.
+
+    Chandrupatla's method: inverse quadratic interpolation where it is safe, bisection
+    elsewhere. For a single root scipy's brentq is the better choice.
+
+    Parameters
+    ----------
+    func : callable
+        Maps (N,) to (N,), element i belongs to problem i.
+    a, b : np.ndarray
+        (N,) bracket ends.
+    fa, fb : np.ndarray
+        (N,) values at a and b, of opposite signs (or zero) in each problem.
+    xtol : float
+        Bracket width where a problem is done.
+    maxiter : int
+        A RuntimeError is raised if the problems take more steps than this.
+
+    Returns
+    -------
+    np.ndarray
+        (N,) roots.
+    """
+    # x1 is the latest point, [x1, x2] the bracket, x3 the point dropped last
+    x1, x2, f1, f2 = (np.array(x, dtype=float) for x in (a, b, fa, fb))
+    if np.any(~(f1 * f2 <= 0)):
+        raise ValueError("Every bracket needs values of opposite signs at its ends.")
+    t = np.full(x1.shape, 0.5)
+    for _ in range(maxiter):
+        best = np.where(np.abs(f1) <= np.abs(f2), x1, x2)
+        width = np.abs(x2 - x1)
+        done = (f1 == 0) | (f2 == 0) | (width <= xtol + 4 * np.spacing(np.abs(best)))
+        if np.all(done):
+            return best
+        x = np.where(done, best, x1 + t * (x2 - x1))
+        f = func(x)
+        same = np.sign(f) == np.sign(f1)
+        # a solved problem keeps its bracket
+        x3, f3 = np.where(same, x1, x2), np.where(same, f1, f2)
+        x2 = np.where(done | same, x2, x1)
+        f2 = np.where(done | same, f2, f1)
+        x1, f1 = np.where(done, x1, x), np.where(done, f1, f)
+        with np.errstate(all="ignore"):
+            xi, phi = (x1 - x2) / (x3 - x2), (f1 - f2) / (f3 - f2)
+            t = f1 / (f2 - f1) * f3 / (f2 - f3) + (x3 - x1) / (x2 - x1) * f1 / (
+                f3 - f1
+            ) * f2 / (f3 - f2)
+            smooth = (phi**2 < xi) & ((1 - phi) ** 2 < 1 - xi) & np.isfinite(t)
+            # at least half of xtol off the ends, so that the bracket closes
+            t_min = np.minimum(0.5 * xtol / np.abs(x2 - x1), 0.5)
+        t = np.where(smooth, np.clip(t, t_min, 1 - t_min), 0.5)
+    raise RuntimeError(f"bracketed_roots did not converge in {maxiter} steps.")
 
 
 def interp_extrapolate(

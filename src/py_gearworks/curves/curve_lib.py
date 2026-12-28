@@ -67,10 +67,10 @@ class LineCurve(Curve):
         else:
             return self.p0 * (1 - t) + self.p1 * t
 
-    def update_lengths(self):
-        """Update the cached length and length map."""
-        self.length = np.linalg.norm(self.p1 - self.p0) * np.abs(self.t_1 - self.t_0)
-        self.len_map = CurveLenMap(
+    def _compute_lengths(self):
+        """Return the exact length and the linear length map."""
+        length = np.linalg.norm(self.p1 - self.p0) * np.abs(self.t_1 - self.t_0)
+        return length, CurveLenMap(
             t=np.array([self.t_0, self.t_1]), s=np.array([0.0, 1.0])
         )
 
@@ -167,10 +167,10 @@ class ArcCurve(Curve):
         """Compute the point on the arc corresponding to the parameter t."""
         return self._circle_vector(self._angle * np.asarray(t)) + self._center
 
-    def update_lengths(self):
-        """Update the length and length mapping of the arc."""
-        self.length = np.abs(self._radius * self._angle * (self.t_1 - self.t_0))
-        self.len_map = CurveLenMap(
+    def _compute_lengths(self):
+        """Return the exact length and the linear length map."""
+        length = np.abs(self._radius * self._angle * (self.t_1 - self.t_0))
+        return length, CurveLenMap(
             t=np.array([self.t_0, self.t_1]), s=np.array([0.0, 1.0])
         )
 
@@ -766,9 +766,10 @@ class RationalBezier(Curve):
         self.points = np.flip(self.points, axis=0)
         self.weights = np.flip(self.weights, axis=0)
         self.t_0, self.t_1 = 1 - self.t_1, 1 - self.t_0
-        self.len_map = CurveLenMap(
-            t=1 - self.len_map.t[::-1], s=1 - self.len_map.s[::-1]
-        )
+        if self._len_map is not None:
+            self._len_map = CurveLenMap(
+                t=1 - self._len_map.t[::-1], s=1 - self._len_map.s[::-1]
+            )
 
     def reversed(self) -> "RationalBezier":
         """Return a new curve that is the reverse of this one."""
@@ -785,23 +786,24 @@ class RationalBezier(Curve):
         """Transform the control points in place.
 
         transform maps an (n, 3) array of points. The weights stay, which is exact
-        for affine transforms. The cached length and length map are not updated,
-        so they stay valid only for rigid motions.
+        for affine transforms.
         """
         self.points = transform(self.points)
+        if self.active:
+            self.update_lengths()
 
     def transformed(self, transform: PointTransform) -> Curve:
         """Return a transformed copy.
 
         Exact RationalBezier for any affine transform: the control points are
-        transformed, the weights stay. Similarities keep the length map as is.
+        transformed, the weights stay.
         """
         affine = AffineTransform.coerce(transform)
         if affine is None:
             return super().transformed(transform)
         new_curve = copy.deepcopy(self)
         new_curve.points = affine(self.points)
-        if not affine.is_similarity and new_curve.active:
+        if new_curve.active:
             new_curve.update_lengths()
         return new_curve
 
@@ -845,6 +847,8 @@ class RationalBezierChain(CurveChain):
             # break points start with 0 which is the first point
             idx = self.segment_breaks[k]
             curve.points = newpoints[idx : idx + curve.n_points]
+            if curve.active:
+                curve.update_lengths()
 
     @property
     def weights(self):

@@ -385,6 +385,7 @@ def _outline(section: GearSection) -> list[list[_Part]]:
     to_center = bend.transform_to_center().to_affine_transform()
     toothed = []
     n_free = 0
+    slot_segments = {}  # every tooth has the same slot curves, so once per slot
     for part in section.toothed_loop_parts_unit():
         if part.slot is None:
             key, phase, motion = f"closure[{n_free}]", None, None
@@ -392,7 +393,9 @@ def _outline(section: GearSection) -> list[list[_Part]]:
         else:
             key, phase = part.slot.value, part.phase
             motion = bend.motion_center(part.phase).to_affine_transform()
-        segments = _segments(part.curve.transformed(to_center))
+        if key not in slot_segments:
+            slot_segments[key] = _segments(part.curve.transformed(to_center))
+        segments = slot_segments[key]
         if segments:
             toothed.append(_Part(key, phase, motion, segments))
     rims = [

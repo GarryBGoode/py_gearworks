@@ -1,10 +1,14 @@
-"""CylindricalMesh and RackMesh: external gears on parallel axes, gear and rack."""
+"""CylindricalMesh and RackMesh: gears on parallel axes, gear and rack."""
+
+import warnings
 
 import numpy as np
 
 from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
+from py_gearworks.gearmath.backlash import internal_tip_clearance
+from py_gearworks.mesh.backlash import InvoluteBacklash
 from py_gearworks.mesh.base import (
     GearMesh,
     aligned_traces,
@@ -16,7 +20,9 @@ from py_gearworks.mesh.tooth_form import cylindrical_backlash
 
 
 class CylindricalMesh(GearMesh):
-    """Two external spur or helical gears on parallel axes, involute or cycloid.
+    """Two spur or helical gears on parallel axes, involute or cycloid.
+
+    Both are external, or one of them (either one) is a ring gear with internal teeth.
 
     The gears mesh at their reference sections, see `anchor` of the presets.
 
@@ -27,7 +33,8 @@ class CylindricalMesh(GearMesh):
     Parameters
     ----------
     gear1, gear2 : Gear
-        Same module, matching tooth sides, opposite helix angles.
+        Same module, matching tooth sides. Opposite helix angles, or the same with a
+        ring.
 
     Examples
     --------
@@ -60,8 +67,10 @@ class CylindricalMesh(GearMesh):
         Parameters
         ----------
         direction : np.ndarray
-            Shape (3,). From gear 1 to gear 2 in world coordinates, any length. The part
-            along the axis is ignored. If nothing else is left, the X axis of gear 1.
+            Shape (3,). From the center of gear 1 to the center of gear 2 in world
+            coordinates, any length. The part along the axis is ignored. If nothing else
+            is left, the X axis of gear 1. When a ring is placed on its pinion, the
+            teeth meet on the opposite side.
         bias : float
             Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch
             the teeth of gear 1 after turning in the positive or negative direction.
@@ -77,13 +86,47 @@ class CylindricalMesh(GearMesh):
         pitch_angles = (
             g.section.domain.bend.pitch_angle for g in (self.gear1, self.gear2)
         )
-        yaw = twist1 + mesh_yaw(phi - twist1, *pitch_angles) - twist2
+        # Signed radii: from the center of gear 1, over the pitch point, to gear 2. The
+        # teeth of gear 1 point along that, against the center distance with a ring.
+        teeth1 = phi + PI if self.backlash.has_ring else phi
+        yaw = twist1 + mesh_yaw(teeth1 - twist1, *pitch_angles) - twist2
         yaw += bias * self.backlash.angle2 / 2
 
+        if self.backlash.has_ring:
+            self._warn_ring_interference()
         distance = self.backlash.center_distance
         x, y = distance * np.cos(phi), distance * np.sin(phi)
         relative = Placement(x=float(x), y=float(y), z=axial_offset, yaw=float(yaw))
         return self.gear1.placement * relative
+
+    def _warn_ring_interference(self) -> None:
+        """Warn if the pinion hits the teeth of the ring beside the mesh."""
+        pinion, ring = self.gear1, self.gear2
+        if pinion.section.domain.bend.kappa < 0:
+            pinion, ring = ring, pinion
+        distance = self.backlash.center_distance
+        if isinstance(self.backlash, InvoluteBacklash):
+            cos_alpha = np.cos(self.backlash.pressure_angle)
+            radii = []
+            for gear in (pinion, ring):
+                # the largest section, without end chamfers
+                domain = gear.section_at(0.5).domain
+                radii.append(abs(domain.r + domain.h_limits.h_a) * gear.scale)
+            for gear in (pinion, ring):
+                radii.append(abs(gear.section.domain.r) * gear.scale * cos_alpha)
+            interferes = internal_tip_clearance(*radii, distance) < 0
+            advice = "a smaller addendum"
+        else:
+            side = pinion.section.primary_side
+            circles = side.rolling_radius_a + side.rolling_radius_d
+            interferes = circles * pinion.scale > distance * (1 + 1e-9)
+            advice = "rolling radii that add up to at most the center distance"
+        if interferes:
+            warnings.warn(
+                "The tooth tips of the pinion and the ring collide beside the mesh. "
+                f"Use a larger difference of tooth counts, or {advice}.",
+                stacklevel=3,
+            )
 
 
 class RackMesh(GearMesh):
@@ -115,6 +158,8 @@ class RackMesh(GearMesh):
     def __init__(self, pinion: Gear, rack: Gear):
         if pinion.section.domain.bend.kappa == 0 or rack.section.domain.bend.kappa != 0:
             raise ValueError("A RackMesh needs a gear first, and a rack second.")
+        if pinion.section.domain.bend.kappa < 0:
+            raise ValueError("A ring gear can't mesh with a rack.")
         _check_cylindrical(pinion, rack)
         super().__init__(pinion, rack, cylindrical_backlash(pinion, rack))
 
@@ -219,16 +264,20 @@ def _check_cylindrical(gear1: Gear, gear2: Gear) -> None:
         domain = gear.section.domain
         if domain.gamma != 0:
             raise ValueError("Bevel gears can't be in a cylindrical pair.")
-        if domain.bend.kappa < 0:
-            raise NotImplementedError("Pairs with inside rings are not supported yet.")
     if gear1 is gear2:
         raise ValueError("A pair needs two separate gears, got the same one twice.")
     beta1, beta2 = (
         getattr(getattr(gear, "nominal", None), "helix_angle", None)
         for gear in (gear1, gear2)
     )
-    if None not in (beta1, beta2) and not np.isclose(beta1, -beta2, rtol=0, atol=1e-6):
+    if None in (beta1, beta2):
+        return
+    has_ring = any(g.section.domain.bend.kappa < 0 for g in (gear1, gear2))
+    if not np.isclose(beta1, beta2 if has_ring else -beta2, rtol=0, atol=1e-6):
+        needed = "A ring and its pinion need the same helix angle"
+        if not has_ring:
+            needed = "Mating gears and racks need opposite helix angles"
         raise NotImplementedError(
-            "Mating gears and racks need opposite helix angles, got "
-            f"{beta1} and {beta2}. Crossed helical gears are not supported yet."
+            f"{needed}, got {beta1} and {beta2}. Crossed helical gears are not "
+            "supported yet."
         )

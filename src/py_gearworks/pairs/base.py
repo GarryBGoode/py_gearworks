@@ -1,4 +1,4 @@
-"""Shared parts of the gear pairs: the base class and the parameters per gear."""
+"""Shared parts of pairs and planetary sets: base classes, parameters per gear."""
 
 import inspect
 import warnings
@@ -25,13 +25,14 @@ DEFAULT_BACKLASH = 0.1
 
 
 class PerGear(Generic[T]):
-    """Dataclass field with one value for each gear of a pair.
+    """Dataclass field with one value for each gear of a pair or planetary set.
 
-    Set it to one value for both gears, or to two values. It is always read as a list of
-    two, so the value of one gear can be changed too: ``pair.profile_shift[0] = 0.3``.
+    Set it to one value for all gears, or to one for each: two on a pair, three on a set
+    (sun, planet, ring). It is always read as a list, so the value of one gear can be
+    changed too: ``pair.profile_shift[0] = 0.3``.
     """
 
-    def __init__(self, default: T | tuple[T, T] = _NO_DEFAULT):
+    def __init__(self, default: T | tuple[T, ...] = _NO_DEFAULT):
         self.default = default
 
     def __set_name__(self, owner: type, name: str):
@@ -46,27 +47,27 @@ class PerGear(Generic[T]):
         return obj.__dict__[self.name]
 
     def __set__(self, obj, value: T | Sequence[T]):
-        if np.ndim(value) == 0:
-            value = (value, value)
-        values = list(value)
-        if len(values) != 2:
+        count = len(type(obj).GEARS)
+        values = [value] * count if np.ndim(value) == 0 else list(value)
+        if len(values) != count:
+            needed = {2: "two", 3: "three"}.get(count, count)
             raise ValueError(
-                f"{self.name} needs one value for both gears or two values, got "
+                f"{self.name} needs one value for all gears or {needed} values, got "
                 f"{len(values)}."
             )
         obj.__dict__[self.name] = values
 
 
 @dataclass(eq=False)
-class GearPair(ABC):
-    """The parameters of two gears in mesh. The base of the pair classes.
+class GearParameters(ABC):
+    """Parameters of gears that work together. The base of pairs and planetary sets.
 
-    A pair owns its parameters, and generates the gears from them. Any parameter can be
-    changed at any time. The gears are made again on every call of `gears`, `mesh` or
+    Owns the parameters, and generates the gears from them. Any parameter can be changed
+    at any time. The gears are made again on every call of `gears`, `mesh` or
     `build_parts`, so they always follow the parameters. In return, changing a generated
-    gear has no effect on the pair.
+    gear has no effect here.
 
-    Parameters marked "per gear" take one value for both gears, or two values, see
+    Parameters marked "per gear" take one value for all gears, or one for each, see
     `PerGear`. The others are shared. Lengths are module coefficients, except the width
     and the ones below.
 
@@ -80,20 +81,16 @@ class GearPair(ABC):
 tip_reduction, crowning : float, per gear
         See ToothNominal.
     backlash : float or None
-        The backlash to reach. None: what the other parameters give. If the center
-        distance is not free, the teeth get thinner for it, by the same amount on both
-        gears and on top of `thinning`.
+        The backlash to reach. None: what the other parameters give.
     backlash_type : str
         What `backlash` means: "coefficient" (arc on the operating pitch circles, in
-        modules), "circumferential" (the same as a real length), "angle1" or "angle2"
-        (play of a gear while the other is held, radians). Involute pairs have more.
+        modules) or "circumferential" (the same as a real length). Some classes have
+        more.
     placement : Placement
-        Where gear 1 is.
+        Where the first gear is.
     direction : np.ndarray
-        Shape (3,). From gear 1 to gear 2 in world coordinates, any length.
-    bias : float
-        Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch the
-        teeth of gear 1 after turning in the positive or negative direction.
+        Shape (3,). From the center of the first gear to the center of the second one in
+        world coordinates, any length.
     """
 
     number_of_teeth: PerGear[int] = PerGear()
@@ -111,18 +108,16 @@ tip_reduction, crowning : float, per gear
     backlash_type: str = "coefficient"
     placement: Placement = Placement()
     direction: np.ndarray = field(default_factory=RIGHT.copy)
-    bias: float = 0.0
 
-    GEARS: ClassVar[tuple[type[PresetGear], type[PresetGear]]]
-    """Preset classes of the two gears."""
-    MESH: ClassVar[type[GearMesh]]
+    GEARS: ClassVar[tuple[type[PresetGear], ...]]
+    """Preset classes of the gears."""
     SHARED: ClassVar[tuple[str, ...]] = ("module",)
-    """Gear parameters with the same value on both gears."""
+    """Gear parameters with the same value on all gears."""
     OPPOSITE: ClassVar[tuple[str, ...]] = ()
-    """Gear parameters given for gear 1, with the opposite sign on gear 2."""
+    """Gear parameters given for the first gear, the others have the opposite sign."""
 
     def __post_init__(self):
-        # raises if the parameters don't make a pair
+        # raises if the parameters don't fit together
         self._unplaced_mesh()
 
     def __setattr__(self, name: str, value):
@@ -134,6 +129,66 @@ tip_reduction, crowning : float, per gear
     def __copy__(self):
         # with lists of its own
         return replace(self)
+
+    @abstractmethod
+    def _unplaced_mesh(self):
+        """Generate the gears with the right thickness, not in their places yet."""
+
+    def _make_gears(self, extra_thinning=0.0) -> tuple[PresetGear, ...]:
+        """Generate the gears, with some thinning added: one value for all, or each."""
+        extra = np.broadcast_to(extra_thinning, len(self.GEARS))
+        return tuple(self._make_gear(i, float(t)) for i, t in enumerate(extra))
+
+    def _make_gear(self, i: int, extra_thinning: float = 0.0) -> PresetGear:
+        """Generate gear i, counted from 0."""
+        parameters = self._gear_parameters(i)
+        parameters["thinning"] += extra_thinning
+        return self.GEARS[i](**parameters)
+
+    def _gear_parameters(self, i: int) -> dict[str, Any]:
+        """Preset parameters of gear i, counted from 0."""
+        sign = -1 if i else 1
+        return (
+            {name: getattr(self, name)[i] for name in self._per_gear_names()}
+            | {name: getattr(self, name) for name in self.SHARED}
+            | {name: sign * getattr(self, name) for name in self.OPPOSITE}
+        )
+
+    @classmethod
+    def _per_gear_names(cls) -> list[str]:
+        """Names of the parameters that are the same here and on the gears."""
+        return [
+            f.name
+            for f in fields(cls)
+            if isinstance(inspect.getattr_static(cls, f.name, None), PerGear)
+        ]
+
+
+@dataclass(eq=False)
+class GearPair(GearParameters):
+    """The parameters of two gears in mesh. The base of the pair classes.
+
+    If the center distance is not free, `backlash` is reached with thinner teeth, by the
+    same amount on both gears and on top of `thinning`.
+
+    Attributes
+    ----------
+    backlash_type : str
+        "angle1" or "angle2" (play of a gear while the other is held, radians), besides
+        the ones of GearParameters. Involute pairs have more.
+    bias : float
+        Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch the
+        teeth of gear 1 after turning in the positive or negative direction.
+
+    See Also
+    --------
+    GearParameters : The other attributes, and how to use them.
+    """
+
+    _: KW_ONLY
+    bias: float = 0.0
+
+    MESH: ClassVar[type[GearMesh]]
 
     @classmethod
     def from_gears(cls, gear1: PresetGear, gear2: PresetGear, **parameters):
@@ -240,27 +295,6 @@ tip_reduction, crowning : float, per gear
         """Mesh of the gears, each with this much thinning added."""
         return self.MESH(*self._make_gears(extra_thinning))
 
-    def _make_gears(self, extra_thinning: float = 0.0) -> tuple[PresetGear, PresetGear]:
-        gear1, gear2 = (
-            gear_class(
-                **{
-                    **self._gear_parameters(i),
-                    "thinning": self.thinning[i] + extra_thinning,
-                }
-            )
-            for i, gear_class in enumerate(self.GEARS)
-        )
-        return gear1, gear2
-
-    def _gear_parameters(self, i: int) -> dict[str, Any]:
-        """Preset parameters of gear i (0 or 1)."""
-        sign = (1, -1)[i]
-        return (
-            {name: getattr(self, name)[i] for name in self._per_gear_names()}
-            | {name: getattr(self, name) for name in self.SHARED}
-            | {name: sign * getattr(self, name) for name in self.OPPOSITE}
-        )
-
     @classmethod
     def _read_nominals(cls, nominal1, nominal2) -> dict[str, Any]:
         """Pair parameters from the nominal parameters of two gears.
@@ -272,15 +306,6 @@ tip_reduction, crowning : float, per gear
             name: (getattr(nominal1, name), getattr(nominal2, name))
             for name in cls._per_gear_names()
         } | {name: getattr(nominal1, name) for name in cls.SHARED + cls.OPPOSITE}
-
-    @classmethod
-    def _per_gear_names(cls) -> list[str]:
-        """Names of the parameters that are the same on the pair and on its gears."""
-        return [
-            f.name
-            for f in fields(cls)
-            if isinstance(inspect.getattr_static(cls, f.name, None), PerGear)
-        ]
 
 
 def _same(a, b) -> bool:

@@ -31,7 +31,7 @@ class Backlash:
     module : float
         Transverse module.
     radius1, radius2 : float
-        Reference pitch radii, float("inf") for a rack.
+        Reference pitch radii, float("inf") for a rack, negative for a ring.
     half_thickness1, half_thickness2 : float
         Half of the tooth thickness on the reference pitch circle, with profile shift
         and thinning included. pi / 4 is a standard tooth.
@@ -62,8 +62,15 @@ class Backlash:
     def __post_init__(self):
         if self.module <= 0:
             raise ValueError(f"module has to be positive: {self.module}.")
-        if self.radius1 < 0 or self.radius2 < 0:
-            raise NotImplementedError("Backlash of inside rings is not supported yet.")
+        if self.has_ring:
+            pinion, ring = sorted((self.radius1, self.radius2), reverse=True)
+            if pinion < 0 or np.isinf(pinion):
+                raise ValueError("A ring only meshes with an external gear.")
+            if pinion >= -ring:
+                raise ValueError(
+                    "The pinion has to be smaller than its ring, got pitch radii of "
+                    f"{pinion} and {-ring}."
+                )
         if np.isinf(self.radius1) and np.isinf(self.radius2):
             raise ValueError("Two racks don't make a gear pair.")
 
@@ -78,12 +85,17 @@ class Backlash:
         return bool(np.isinf(self.radius1) or np.isinf(self.radius2))
 
     @property
+    def has_ring(self) -> bool:
+        """True if one of the gears is a ring, with internal teeth."""
+        return self.radius1 < 0 or self.radius2 < 0
+
+    @property
     def reference_center_distance(self) -> float:
         """Center distance where the reference pitch circles touch.
 
         For a rack, the distance from the gear center to the pitch line of the rack.
         """
-        return sum(r for r in (self.radius1, self.radius2) if np.isfinite(r))
+        return abs(sum(r for r in (self.radius1, self.radius2) if np.isfinite(r)))
 
     @property
     def center_distance(self) -> float:
@@ -165,7 +177,7 @@ class Backlash:
         return missing / (2 * self.operating_module)
 
     def _operating_radius(self, radius: float) -> float:
-        return radius * self.operating_module / self.module
+        return abs(radius) * self.operating_module / self.module
 
 
 @dataclass
@@ -254,10 +266,19 @@ class InvoluteBacklash(Backlash):
     @center_distance.setter
     def center_distance(self, value: float):
         # written so that nan fails too
-        if not value > 0 or not (self.has_rack or value >= self._base_radius_sum):
+        if self.has_rack:
+            lowest = 0.0
+        else:
+            lowest = abs(self._base_radius_sum)
+        if not value > 0 or not value >= lowest:
+            reason = "the base circles can't overlap"
+            if self.has_ring:
+                reason = (
+                    "in a ring, the base circles can't be closer than "
+                    f"{lowest:.6g}. The backlash can only be larger with thinner teeth"
+                )
             raise ValueError(
-                f"No involute mesh at a center distance of {value}: the base circles "
-                "can't overlap."
+                f"No involute mesh at a center distance of {value}: {reason}."
             )
         self._center_distance = float(value)
 
@@ -266,7 +287,7 @@ class InvoluteBacklash(Backlash):
         """Transverse pressure angle at the current center distance."""
         if self.has_rack:
             return self.pressure_angle
-        return float(np.arccos(self._base_radius_sum / self.center_distance))
+        return float(np.arccos(abs(self._base_radius_sum) / self.center_distance))
 
     @property
     def operating_module(self) -> float:
@@ -284,7 +305,7 @@ class InvoluteBacklash(Backlash):
             )
         else:
             value = blm.involute_backlash(
-                self.center_distance,
+                self._sign * self.center_distance,
                 self._base_radius_sum,
                 self.pressure_angle,
                 self._reference_line_of_action,
@@ -317,12 +338,13 @@ class InvoluteBacklash(Backlash):
         if self.has_rack:
             self.line_of_action = value * np.cos(self.pressure_angle)
         else:
-            self.center_distance = blm.involute_center_distance_from_circumferential(
+            distance = blm.involute_center_distance_from_circumferential(
                 value,
                 self._base_radius_sum,
                 self.pressure_angle,
                 self._reference_line_of_action,
             )
+            self.center_distance = self._sign * distance
 
     @property
     def coefficient(self) -> float:
@@ -339,7 +361,7 @@ class InvoluteBacklash(Backlash):
     @property
     def angle1(self) -> float:
         """Angle gear 1 can turn while gear 2 is held. 0 for a rack."""
-        return self.line_of_action / self._base_radius(self.radius1)
+        return self.line_of_action / abs(self._base_radius(self.radius1))
 
     @angle1.setter
     def angle1(self, value: float):
@@ -348,7 +370,7 @@ class InvoluteBacklash(Backlash):
     @property
     def angle2(self) -> float:
         """Angle gear 2 can turn while gear 1 is held. 0 for a rack."""
-        return self.line_of_action / self._base_radius(self.radius2)
+        return self.line_of_action / abs(self._base_radius(self.radius2))
 
     @angle2.setter
     def angle2(self, value: float):
@@ -356,8 +378,11 @@ class InvoluteBacklash(Backlash):
 
     @property
     def radial(self) -> float:
-        """How much closer the gears can move until the backlash is gone."""
-        return self.center_distance - self._distance_for(0.0)
+        """How far the gears can move until the backlash is gone.
+
+        External gears towards each other, a pinion away from the center of its ring.
+        """
+        return self._sign * (self.center_distance - self._distance_for(0.0))
 
     def _per_circumferential(self, backlash_type: str) -> float:
         cos_alpha = float(np.cos(self.working_pressure_angle))
@@ -370,7 +395,7 @@ class InvoluteBacklash(Backlash):
     def _set_angle(self, value: float, radius: float):
         if np.isinf(radius):
             raise ValueError("A rack doesn't turn, set circumferential instead.")
-        self.line_of_action = value * self._base_radius(radius)
+        self.line_of_action = value * abs(self._base_radius(radius))
 
     def _distance_for(self, line_of_action: float) -> float:
         """Center distance for a backlash along the line of action."""
@@ -378,7 +403,7 @@ class InvoluteBacklash(Backlash):
             return self.reference_center_distance + blm.involute_rack_offset(
                 line_of_action, self.pressure_angle, self._reference_line_of_action
             )
-        return blm.involute_center_distance(
+        return self._sign * blm.involute_center_distance(
             line_of_action,
             self._base_radius_sum,
             self.pressure_angle,
@@ -390,8 +415,13 @@ class InvoluteBacklash(Backlash):
 
     @property
     def _base_radius_sum(self) -> float:
-        """Sum of the base radii, gear pairs only."""
+        """Sum of the base radii, gear pairs only. Negative with a ring."""
         return self._base_radius(self.radius1 + self.radius2)
+
+    @property
+    def _sign(self) -> int:
+        """Sign of the center distance in the formulas: -1 with a ring."""
+        return -1 if self.has_ring else 1
 
     @property
     def _reference_line_of_action(self) -> float:

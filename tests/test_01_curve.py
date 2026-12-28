@@ -419,6 +419,77 @@ def test_arc_trimmed_length():
     assert crv.ArcCurve(radius=1.5, angle=-2.0).length == pytest.approx(3.0)
 
 
+def test_lengths_are_lazy():
+    """The length map is sampled on first use: not by construction, ends or trims."""
+    calls = []
+
+    def parabola(t):
+        calls.append(np.size(t))
+        t = np.asarray(t, dtype=float)
+        return np.stack([t, t**2, np.zeros_like(t)], axis=-1)
+
+    curve = crv.Curve(parabola, t0=0.0, t1=2.0, enable_vectorize=False)
+    chain = crv.CurveChain(crv.LineCurve(-RIGHT, ORIGIN), curve)
+    assert calls == []
+    assert curve(0) == pytest.approx(ORIGIN)
+    assert chain(1) == pytest.approx([2.0, 4.0, 0.0])
+    assert max(calls) == 1
+
+    length = curve.length
+    n_calls = len(calls)
+    assert curve.length == length
+    curve(0.5)
+    assert len(calls) == n_calls + 1  # the point only, the map is kept
+
+    curve.t_1 = 1.0
+    curve.update_lengths()
+    assert len(calls) == n_calls + 1
+    assert curve.length < length
+    assert curve(1) == pytest.approx([1.0, 1.0, 0.0])
+
+
+@pytest.mark.parametrize(
+    "curve",
+    [
+        crv.LineCurve(ORIGIN, 2 * RIGHT + UP),
+        crv.ArcCurve(radius=1.5, angle=2.0),
+        crv.InvoluteCurve(r=2.0, t0=0.1, t1=1.0),
+        crv.OctoidCurve(t0=0.1, t1=0.6, c_sphere=0.5),
+        crv.InvoluteCurve(r=2.0, t0=0.1, t1=1.0).transformed(
+            crv.AffineTransform.scaling(2.0)
+        ),
+        crv.CurveChain(crv.LineCurve(ORIGIN, RIGHT), crv.LineCurve(RIGHT, UP)),
+    ],
+    ids=lambda curve: type(curve).__name__,
+)
+def test_trimmed(curve):
+    """trimmed() returns a trimmed copy and leaves the original alone."""
+    length, points = curve.length, curve(np.linspace(0, 1, 5))
+    for trimmed, s0, s1 in (
+        (curve.trimmed(0.2, 0.7), 0.2, 0.7),
+        (curve.trimmed(s0=0.2), 0.2, 1.0),
+        (curve.trimmed(s1=0.7), 0.0, 0.7),
+    ):
+        assert trimmed(0) == pytest.approx(curve(s0), abs=1e-12)
+        assert trimmed(1) == pytest.approx(curve(s1), abs=1e-12)
+        assert trimmed.length == pytest.approx((s1 - s0) * length, rel=2e-3)
+    assert curve.length == length
+    assert np.array_equal(curve(np.linspace(0, 1, 5)), points)
+
+
+def test_bezier_length_follows_transform():
+    """Scaling a Bezier, copied or in place, scales its length, computed or not."""
+    scaling = crv.AffineTransform.scaling(3.0)
+    points = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [2.0, 0.0, 0.0]])
+    fresh = crv.RationalBezier(points, np.ones(3))
+    used = crv.RationalBezier(points, np.ones(3))
+    length = used.length
+    assert used.transformed(scaling).length == pytest.approx(3 * length)
+    for curve in (fresh, used):
+        curve.transform(scaling)
+        assert curve.length == pytest.approx(3 * length)
+
+
 if __name__ == "__main__":
     test_curve_chain()
 

@@ -19,10 +19,13 @@ from py_gearworks.output import cad
 from py_gearworks.pairs import (
     BevelGearPair,
     CycloidGearPair,
+    CycloidRingPair,
     HelicalGearPair,
     HelicalRackPair,
+    HelicalRingPair,
     SpurGearPair,
     SpurRackPair,
+    SpurRingPair,
 )
 from py_gearworks.paramaps import crowning_paramap
 from py_gearworks.presets import (
@@ -47,6 +50,13 @@ PAIRS = {
     "cycloid": lambda **kw: CycloidGearPair(
         (17, 31), 2, 5, rolling_radius=(4, 1.6), helix_angle=0.3, **kw
     ),
+    "spur ring": lambda **kw: SpurRingPair((17, 50), 2, 5, rim_thickness=2, **kw),
+    "helical ring": lambda **kw: HelicalRingPair(
+        (17, 50), 2, 10, helix_angle=BETA, **kw
+    ),
+    "cycloid ring": lambda **kw: CycloidRingPair(
+        (17, 50), 2, 5, rolling_radius=(4, 1.6), helix_angle=0.3, **kw
+    ),
     "bevel": lambda **kw: BevelGearPair(
         (17, 31),
         2,
@@ -57,6 +67,7 @@ PAIRS = {
         **kw,
     ),
 }
+INVOLUTE = ("spur", "helical")
 every_pair = pytest.mark.parametrize("make", PAIRS.values(), ids=PAIRS.keys())
 
 
@@ -155,7 +166,7 @@ def test_play_of_one_degree(make):
 
 
 @pytest.mark.parametrize("backlash_type", ["line_of_action", "normal", "angle1"])
-@pytest.mark.parametrize("name", ["spur", "helical", "spur rack", "helical rack"])
+@pytest.mark.parametrize("name", [n for n in PAIRS if n.split()[0] in INVOLUTE])
 @pytest.mark.parametrize("extra", [None, 0.0, 0.4])
 def test_involute_backlash(name, backlash_type, extra):
     """With the center distance free, or fixed (extra: above the reference one)."""
@@ -164,6 +175,8 @@ def test_involute_backlash(name, backlash_type, extra):
     reference = pair.mesh().backlash.reference_center_distance
     pair.backlash, pair.backlash_type = value, backlash_type
     if extra is not None:
+        # a ring gets its backlash from less center distance
+        extra = -extra if "ring" in name else extra
         pair.center_distance = reference + extra
     backlash = pair.mesh().backlash
     assert getattr(backlash, backlash_type) == pytest.approx(value)
@@ -195,7 +208,7 @@ def test_matches_old_mesh_to():
     assert x == pytest.approx(old2.center[0], abs=1e-6)
 
 
-@pytest.mark.parametrize("name", ["cycloid", "bevel"])
+@pytest.mark.parametrize("name", ["cycloid", "cycloid ring", "bevel"])
 def test_backlash_from_thinning(name):
     """On top of the thinning, which stays the difference of the two gears."""
     pair = PAIRS[name](thinning=(0.0, 0.02), backlash=None)
@@ -332,7 +345,9 @@ def test_bevel_warns_once():
 # --- solids -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["spur", "cycloid", "spur rack"])
+@pytest.mark.parametrize(
+    "name", ["spur", "cycloid", "spur rack", "spur ring", "cycloid ring"]
+)
 def test_build_parts(name):
     parts = PAIRS[name](backlash=0.1).build_parts()
     assert all(cad.is_valid(part) for part in parts)

@@ -1,6 +1,7 @@
-"""CycloidGear: external cylindrical gears with cycloid teeth."""
+"""CycloidGear and CycloidRingGear: cylindrical gears with cycloid teeth."""
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 
@@ -12,7 +13,12 @@ from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.section import GearSection
 from py_gearworks.mesh import CylindricalMesh
 from py_gearworks.paramaps import PitchSurface, crowning_paramap, helical_paramap
-from py_gearworks.presets.common import HelixNominal, PresetGear, tooth_mods
+from py_gearworks.presets.common import (
+    HelixNominal,
+    PresetGear,
+    RingNominal,
+    tooth_mods,
+)
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,9 @@ class CycloidNominal(HelixNominal):
     rolling_radius_d: float = 2.0
     root_fillet: float = 0.0
 
+    INNER_CIRCLE: ClassVar[str] = "rolling_radius_d"
+    """The rolling circle that is inside the pitch circle."""
+
     def __post_init__(self):
         super().__post_init__()
         if self.root_fillet is None or self.root_fillet < 0:
@@ -53,15 +62,87 @@ class CycloidNominal(HelixNominal):
                 f"{self.rolling_radius_a}, {self.rolling_radius_d}."
             )
         pitch_radius = self.number_of_teeth / 2 / np.cos(self.helix_angle)
-        if self.rolling_radius_d >= pitch_radius:
+        inner_radius = getattr(self, self.INNER_CIRCLE)
+        if inner_radius >= pitch_radius:
             raise ValueError(
-                f"The dedendum circle rolls inside the pitch circle: rolling_radius_d "
-                f"({self.rolling_radius_d}) has to be smaller than the pitch radius "
-                f"({pitch_radius:.4g} modules)."
+                f"{self.INNER_CIRCLE} ({inner_radius}) has to be smaller than the "
+                f"pitch radius ({pitch_radius:.4g} modules), the circle rolls inside "
+                "the pitch circle."
             )
 
 
-class CycloidGear(PresetGear):
+@dataclass(frozen=True)
+class CycloidRingNominal(RingNominal, CycloidNominal):
+    """Nominal parameters of a CycloidRingGear.
+
+    On a ring, the addendum circle is the one that rolls inside the pitch circle, and
+    the dedendum circle rolls on the outside.
+
+    See Also
+    --------
+    ToothNominal, HelixNominal, RingNominal, CycloidNominal : The attributes.
+    """
+
+    INNER_CIRCLE: ClassVar[str] = "rolling_radius_a"
+
+
+class CylindricalCycloidGear(PresetGear):
+    """Translates a CycloidNominal into the parts of a Gear.
+
+    Shared by CycloidGear and CycloidRingGear, which differ in the domain of their
+    nominal parameters.
+    """
+
+    def __init__(self, nominal: CycloidNominal, placement: Placement | None):
+        beta = nominal.helix_angle
+        scale = nominal.transverse_module
+        domain = nominal.domain
+        pitch = PitchSurface.cylinder(
+            domain.bend.kappa, nominal.width / scale, nominal.anchor
+        )
+        side = CycloidToothSide(
+            bgm.transverse_coefficient(nominal.rolling_radius_a, beta),
+            bgm.transverse_coefficient(nominal.rolling_radius_d, beta),
+            half_thickness=PI / 4 - nominal.thinning,
+        )
+        mods = tooth_mods(nominal, unit=np.cos(beta))
+        section = GearSection(domain=domain, primary_side=side, mods=mods)
+        law = (
+            pitch.gen_paramap()
+            + helical_paramap(nominal.trace_angle, pitch, nominal.herringbone)
+            # the pressure angle is 0 on the pitch circle
+            + crowning_paramap(nominal.crowning, 0.0, pitch)
+        )
+        super().__init__(nominal, pitch, section, law, scale, placement)
+
+    def mesh_to(
+        self,
+        other: Gear,
+        direction: np.ndarray = RIGHT,
+        bias: float = 0.0,
+        axial_offset: float = 0.0,
+    ) -> None:
+        """Move this gear into mesh with another cycloid gear, which stays in place.
+
+        A shortcut for a `CylindricalMesh`. The center distance is fixed, so the
+        backlash comes from the thinning of the gears only.
+
+        Parameters
+        ----------
+        other : Gear
+        direction : np.ndarray
+            Shape (3,). From the center of the other gear to this one, world
+            coordinates.
+        bias : float
+            Where this gear is turned within the backlash, -1 to 1.
+        axial_offset : float
+            Height of the reference section of this gear above that of the other.
+        """
+        mesh = CylindricalMesh(other, self)
+        self.placement = mesh.mating_placement(direction, bias, axial_offset)
+
+
+class CycloidGear(CylindricalCycloidGear):
     """External cycloid gear with straight, helical or herringbone teeth.
 
     The parameters are described in CycloidNominal and the classes it is based on, they
@@ -120,45 +201,68 @@ class CycloidGear(PresetGear):
             crowning=crowning,
             anchor=anchor,
         )
-        scale = nominal.transverse_module
-        domain = nominal.domain
-        pitch = PitchSurface.cylinder(domain.bend.kappa, width / scale, anchor)
-        side = CycloidToothSide(
-            bgm.transverse_coefficient(rolling_radius_a, helix_angle),
-            bgm.transverse_coefficient(rolling_radius_d, helix_angle),
-            half_thickness=PI / 4 - thinning,
-        )
-        mods = tooth_mods(nominal, unit=np.cos(helix_angle))
-        section = GearSection(domain=domain, primary_side=side, mods=mods)
-        law = (
-            pitch.gen_paramap()
-            + helical_paramap(helix_angle, pitch, herringbone)
-            # the pressure angle is 0 on the pitch circle
-            + crowning_paramap(crowning, 0.0, pitch)
-        )
-        super().__init__(nominal, pitch, section, law, scale, placement)
+        super().__init__(nominal, placement)
 
-    def mesh_to(
+
+class CycloidRingGear(CylindricalCycloidGear):
+    """Cycloid ring gear (internal teeth), straight, helical or herringbone.
+
+    The parameters are described in CycloidRingNominal and the classes it is based on,
+    they are kept in ``nominal``. Lengths are coefficients of the normal module, except
+    the width.
+
+    The rolling circles have to match those of the pinion, a `CycloidRingPair` takes
+    care of that.
+
+    Examples
+    --------
+    >>> pinion = CycloidGear(12, module=2, width=10, rolling_radius_d=3)
+    >>> ring = CycloidRingGear(40, module=2, width=10, rolling_radius_a=3)
+    >>> pinion.mesh_to(ring)
+    >>> round(float(pinion.placement.x), 6)
+    28.0
+    >>> part = ring.build_part()  # doctest: +SKIP
+    """
+
+    def __init__(
         self,
-        other: Gear,
-        direction: np.ndarray = RIGHT,
-        bias: float = 0.0,
-        axial_offset: float = 0.0,
-    ) -> None:
-        """Move this gear into mesh with another cycloid gear, which stays in place.
-
-        A shortcut for a `CylindricalMesh`. The center distance is fixed, so the
-        backlash comes from the thinning of the gears only.
-
-        Parameters
-        ----------
-        other : Gear
-        direction : np.ndarray
-            Shape (3,). From the other gear to this one, world coordinates.
-        bias : float
-            Where this gear is turned within the backlash, -1 to 1.
-        axial_offset : float
-            Height of the reference section of this gear above that of the other.
-        """
-        mesh = CylindricalMesh(other, self)
-        self.placement = mesh.mating_placement(direction, bias, axial_offset)
+        number_of_teeth: int,
+        module: float = 1.0,
+        width: float = 1.0,
+        *,
+        rolling_radius_a: float = 2.0,
+        rolling_radius_d: float = 2.0,
+        helix_angle: float = 0.0,
+        herringbone: bool = False,
+        addendum_coefficient: float = 1.0,
+        dedendum_coefficient: float = 1.2,
+        rim_thickness: float = 1.0,
+        thinning: float = 0.0,
+        root_fillet: float = 0.0,
+        tip_fillet: float = 0.0,
+        tip_chamfer: float = 0.0,
+        tip_reduction: float = 0.1,
+        crowning: float = 0.0,
+        anchor: float = 0.0,
+        placement: Placement | None = None,
+    ):
+        nominal = CycloidRingNominal(
+            number_of_teeth=number_of_teeth,
+            module=module,
+            width=width,
+            rolling_radius_a=rolling_radius_a,
+            rolling_radius_d=rolling_radius_d,
+            helix_angle=helix_angle,
+            herringbone=herringbone,
+            addendum_coefficient=addendum_coefficient,
+            dedendum_coefficient=dedendum_coefficient,
+            rim_thickness=rim_thickness,
+            thinning=thinning,
+            root_fillet=root_fillet,
+            tip_fillet=tip_fillet,
+            tip_chamfer=tip_chamfer,
+            tip_reduction=tip_reduction,
+            crowning=crowning,
+            anchor=anchor,
+        )
+        super().__init__(nominal, placement)

@@ -12,10 +12,13 @@
 
 from dataclasses import dataclass
 from enum import Enum
+
 import numpy as np
 
-# planetary base equation (willis)
-# w_ring * n_ring = w_carry * (n_ring + n_sun) - w_sun * n_sun
+import py_gearworks.gearmath.planetary as plm
+
+# Tooth-count helper for the old gear classes. The calculations are in
+# gearmath/planetary.py. Sets on the new engine: pairs/planetary.py.
 
 
 @dataclass
@@ -76,15 +79,7 @@ class PlanetaryGearset:
         np.ndarray
             Equally spaced angles for the ``n_sun + n_ring`` valid tooth phases.
         """
-        # w_ring * n_ring = w_carry * (n_ring + n_sun) - w_sun * n_sun
-        # 1 tooth up for ring, sun is stationary
-        # w_ring = 2pi=   w_carry * (n_ring + n_sun)
-        # w_carry = 2pi / (n_ring + n_sun)
-
-        angles = (
-            np.linspace(0, 1, (self.n_sun + self.n_ring), endpoint=False) * 2 * np.pi
-        )
-        return angles
+        return plm.planet_positions(self.n_sun, self.n_ring)
 
     def min_sun_ratio_from_planets(self):
         """Return the minimum sun-to-ring pitch-radius ratio for planet clearance.
@@ -116,10 +111,11 @@ class PlanetaryGearset:
         int
             Largest whole number of evenly distributed planet gears that fit.
         """
-        R_poly = (self.n_planet * 2) / (self.n_ring + self.n_sun)
-        R_poly *= (self.n_planet + addendum_ratio * 2) / self.n_planet
-        num_planets = np.pi / np.arcsin(R_poly)
-        return int(np.floor(num_planets))
+        # at unit module, with the reference pitch circles touching
+        return plm.max_number_of_planets(
+            center_distance=(self.n_ring + self.n_sun) / 4,
+            tip_radius=self.n_planet / 2 + addendum_ratio,
+        )
 
     def get_planet_angles_distributed(self):
         """
@@ -127,12 +123,7 @@ class PlanetaryGearset:
         gear, given the number of planets. If even distribution is not possible, the
         closest possible valid distribution is returned. The angles are in radians.
         """
-        angles_normalized = self.get_planet_position_angles() / np.pi / 2
-        pos_ref = np.linspace(0, 1, self.num_planets, endpoint=False)
-        increment = angles_normalized[1] - angles_normalized[0]
-
-        angles = np.round(pos_ref / increment) * increment
-        return angles * np.pi * 2
+        return plm.planet_angles(self.n_sun, self.n_ring, self.num_planets)
 
     def get_planet_directions_distributed(self):
         """
@@ -145,15 +136,6 @@ class PlanetaryGearset:
             (np.cos(angles), np.sin(angles), np.zeros_like(angles))
         )
         return directions
-
-    def __willis_equation(self, w_ring, w_carry, w_sun):
-        """Willis equation rearranged to zero. Returns zero if the given speeds satisfy
-        the equation, otherwise returns the difference."""
-        return (
-            -w_ring * self.n_ring
-            + w_carry * (self.n_ring + self.n_sun)
-            - w_sun * self.n_sun,
-        )
 
     def get_ratio(
         self, w=1, driven=PlanetaryGearType.SUN, stationary=PlanetaryGearType.CARRY
@@ -179,59 +161,24 @@ class PlanetaryGearset:
         ValueError
             If the driven/stationary combination is not supported.
         """
-        if driven == PlanetaryGearType.SUN:
-            if stationary == PlanetaryGearType.CARRY:
-                w_sun = w
-                w_carry = 0
-                w_ring = (
-                    w_carry * (self.n_ring + self.n_sun) - w_sun * self.n_sun
-                ) / self.n_ring
-            elif stationary == PlanetaryGearType.RING:
-                w_sun = w
-                w_ring = 0
-                w_carry = (w_ring * self.n_ring + w_sun * self.n_sun) / (
-                    self.n_ring + self.n_sun
-                )
-            else:
-                raise ValueError("Invalid stationary gear type for driven SUN.")
-        elif driven == PlanetaryGearType.RING:
-            if stationary == PlanetaryGearType.CARRY:
-                w_ring = w
-                w_carry = 0
-                w_sun = (
-                    w_carry * (self.n_ring + self.n_sun) - w_ring * self.n_ring
-                ) / (-self.n_sun)
-            elif stationary == PlanetaryGearType.SUN:
-                w_ring = w
-                w_sun = 0
-                w_carry = (w_ring * self.n_ring + w_sun * self.n_sun) / (
-                    self.n_ring + self.n_sun
-                )
-            else:
-                raise ValueError("Invalid stationary gear type for driven RING.")
-        elif driven == PlanetaryGearType.CARRY:
-            if stationary == PlanetaryGearType.SUN:
-                w_carry = w
-                w_sun = 0
-                w_ring = (
-                    w_carry * (self.n_ring + self.n_sun) - w_sun * self.n_sun
-                ) / self.n_ring
-            elif stationary == PlanetaryGearType.RING:
-                w_carry = w
-                w_ring = 0
-                w_sun = (
-                    w_carry * (self.n_ring + self.n_sun) - w_ring * self.n_ring
-                ) / (-self.n_sun)
-            else:
-                raise ValueError("Invalid stationary gear type for driven CARRY.")
-        else:
+        members = {
+            PlanetaryGearType.SUN: "sun",
+            PlanetaryGearType.RING: "ring",
+            PlanetaryGearType.CARRY: "carrier",
+        }
+        if driven not in members:
             raise ValueError("Invalid driven gear type.")
-
-        # Calculate planet speed based on the other speeds and the Willis equation.
-        # Using the fact that the planet speed is the average of the sun and ring speeds.
-        # This is a simplification and may not hold in all cases, but it is a common assumption in planetary gear analysis.
-        w_planet = (w_sun + w_ring) / 2
-
+        if stationary not in members or stationary == driven:
+            raise ValueError(f"Invalid stationary gear type for driven {driven.name}.")
+        speeds = plm.planetary_speeds(
+            self.n_sun,
+            self.n_planet,
+            self.n_ring,
+            **{members[driven]: w, members[stationary]: 0},
+        )
         return PlanetaryRotations(
-            sun=w_sun, ring=w_ring, carry=w_carry, planet=w_planet
+            sun=speeds.sun,
+            ring=speeds.ring,
+            carry=speeds.carrier,
+            planet=speeds.planet,
         )

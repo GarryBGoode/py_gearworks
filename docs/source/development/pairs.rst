@@ -1,5 +1,5 @@
-Gear pairs
-==========
+Gear pairs and planetary sets
+=============================
 
 A pair in :py:mod:`py_gearworks.pairs` holds the *parameters* of two mating gears, and
 generates both gears from them::
@@ -9,7 +9,8 @@ generates both gears from them::
     GearPair                       mesh(), gears(), build_parts(), from_gears()
      ├─ SpurGearPair, HelicalGearPair
      ├─ SpurRackPair, HelicalRackPair
-     ├─ CycloidGearPair
+     ├─ SpurRingPair, HelicalRingPair
+     ├─ CycloidGearPair, CycloidRingPair
      └─ BevelGearPair
 
 Using a pair
@@ -88,6 +89,78 @@ With a fixed center distance the teeth get thinner for it:
 Cycloid and bevel gears have only one correct position. Their pairs have no
 ``center_distance``, and reach the backlash with thinner teeth.
 
+Ring gears
+----------
+
+The ring presets are ``SpurRingGear``, ``HelicalRingGear`` and ``CycloidRingGear``. Their
+parameters are seen from the teeth of the ring, so they mean the same as on other gears:
+
+- The addendum points inwards, the dedendum outwards. ``rim_thickness`` is the material
+  outside of the dedendum.
+- A positive ``profile_shift`` moves the teeth inwards and makes them thicker. Shifts that
+  add up to 0 keep the center distance of a pair. The old ring gears have the opposite
+  sign.
+- ``helix_angle`` is the hand of the teeth: a ring and its pinion have the same.
+
+In a ring pair the pinion is gear 1. ``direction`` points from its center to the center of
+the ring, so the teeth meet on the other side. The backlash grows when the center distance
+gets *smaller*:
+
+>>> from py_gearworks.pairs import SpurRingPair
+>>> pair = SpurRingPair((20, 60), module=2, width=10, backlash=None)
+>>> distances = []
+>>> for pair.backlash in (0, 0.05, 0.1):
+...     distances.append(round(pair.mesh().backlash.center_distance, 2))
+>>> distances
+[40.0, 39.86, 39.72]
+
+With few teeth of difference, the tips of the pinion hit the tips of the ring beside the
+mesh. This gives a warning. For cycloids the limit is exact: the two rolling radii can add
+up to at most the center distance.
+
+Planetary sets
+--------------
+
+A set works like a pair, with the parameters of three gears: sun, planet, ring::
+
+    PlanetarySet                   mesh(), gears(), build_parts(), speeds(), ratio()
+     ├─ SpurPlanetarySet, HelicalPlanetarySet
+     └─ CycloidPlanetarySet
+
+>>> from py_gearworks.pairs import SpurPlanetarySet
+>>> planetary = SpurPlanetarySet((20, 20, 60), module=2, width=10, number_of_planets=4)
+>>> planetary.profile_shift = (0.2, 0, -0.2)
+>>> sun, planets, ring = planetary.gears()
+>>> len(planets)
+4
+
+A planet only fits at ``z_sun + z_ring`` places around the sun. The planets go to the ones
+closest to even spacing:
+
+>>> np.degrees(planetary.planet_angles()).round(2).tolist()
+[0.0, 90.0, 180.0, 270.0]
+>>> planetary.number_of_planets = 3
+>>> np.degrees(planetary.planet_angles()).round(2).tolist()
+[0.0, 121.5, 238.5]
+
+``speeds`` calculates all speeds from two of them, ``ratio`` is the short form for a fixed
+member. Speeds are signed:
+
+>>> planetary.speeds(sun=1000, ring=0).carrier
+250.0
+>>> planetary.ratio(driver="sun", driven="ring", fixed="carrier")
+-3.0
+
+Both meshes share one center distance, so it can't set the backlash of both. By default it
+is where the two are equal, and the teeth of all gears get thinner for ``backlash``. If the
+tooth counts don't add up (``z_ring = z_sun + 2 z_planet``), involute gears need profile
+shifts to make up for it: ``x_sun + 2 x_planet + x_ring`` has to be about
+``(z_ring - z_sun) / 2 - z_planet``. A cycloid set needs the exact tooth counts.
+
+The mesh of a set is a ``PlanetaryMesh``. It has two ``CylindricalMesh`` objects,
+``sun_planet`` and ``planet_ring``, with their backlash. The formulas for speeds and
+positions are in :py:mod:`py_gearworks.gearmath.planetary`.
+
 From existing gears
 -------------------
 
@@ -112,9 +185,11 @@ never changes or moves them. The pairs and ``mesh_to`` are built on it, and it c
 directly for gears made from engine parts::
 
     GearMesh                       gear1, gear2, backlash
-     ├─ CylindricalMesh            mating_placement()
+     ├─ CylindricalMesh            mating_placement(), also with a ring
      ├─ RackMesh                   mating_rack_placement(), mating_pinion_placement()
      └─ BevelMesh                  mating_placement()
+
+    PlanetaryMesh                  planet_placements(), ring_placement()
 
     Backlash                       any tooth form, read-only
      └─ InvoluteBacklash           adjustable with the center distance
@@ -128,6 +203,9 @@ that roll on each other. ``Backlash`` calculates it from the tooth thickness, an
 angles from that. The rest needs a straight line of action, which only involutes have:
 ``InvoluteBacklash`` adds the gap along the line of action, the normal gap, and setters
 that solve for the center distance.
+
+Rings have a negative pitch radius (and tooth pitch angle) in the calculations, as in the
+engine. With that, most formulas are the same as for external gears.
 
 Adding a pair
 -------------

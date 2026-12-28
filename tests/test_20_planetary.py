@@ -1,0 +1,344 @@
+"""Ring gear presets, planetary sets and their calculations."""
+
+import copy
+import warnings
+
+import numpy as np
+import pytest
+from test_17_mesh import placed, polygon
+
+import py_gearworks.gearmath.planetary as plm
+import py_gearworks.wrapper as old
+from py_gearworks.defs import PI, UP
+from py_gearworks.engine import Placement
+from py_gearworks.mesh import PlanetaryMesh
+from py_gearworks.output import cad
+from py_gearworks.pairs import (
+    CycloidPlanetarySet,
+    HelicalPlanetarySet,
+    SpurPlanetarySet,
+)
+from py_gearworks.planetary_gearset import PlanetaryGearset, PlanetaryGearType
+from py_gearworks.presets import (
+    CycloidRingGear,
+    HelicalRingGear,
+    SpurGear,
+    SpurRingGear,
+)
+
+BETA = np.radians(20)
+TILT = Placement(1, 2, 3, roll=0.5, pitch=-0.8, yaw=0.2)
+
+SETS = {
+    # even spacing is not possible with 82 / 3
+    "spur": lambda **kw: SpurPlanetarySet((21, 20, 61), 2, 5, **kw),
+    # a planet with one tooth less, made up with profile shifts
+    "shifted": lambda **kw: SpurPlanetarySet(
+        (18, 20, 60),
+        2,
+        5,
+        profile_shift=(0.4, 0.4, -0.2),
+        number_of_planets=4,
+        **kw,
+    ),
+    "helical": lambda **kw: HelicalPlanetarySet(
+        (20, 21, 62), 2, (10, 8, 12), helix_angle=BETA, anchor=0.5, **kw
+    ),
+    "cycloid": lambda **kw: CycloidPlanetarySet(
+        (12, 18, 48),
+        2,
+        5,
+        rolling_radius_planet=4.5,
+        rolling_radius_sun=2.5,
+        **kw,
+    ),
+}
+every_set = pytest.mark.parametrize("make", SETS.values(), ids=SETS.keys())
+
+
+# --- ring presets -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.3, -0.3, 1.2])
+def test_ring_dimensions(shift):
+    """Addendum inwards, dedendum and rim outwards, positive shift inwards."""
+    ring = SpurRingGear(60, 2, 5, profile_shift=shift, rim_thickness=1.1)
+    for w in (0, 1):
+        limits = ring.section_at(w).domain.h_limits
+        assert limits.h_a == pytest.approx(1 + shift)
+        assert limits.h_d == pytest.approx(-1.2 + shift)
+        assert limits.h_o == pytest.approx(-1.2 + shift - 1.1)
+
+
+@pytest.mark.parametrize("beta", [0.0, BETA])
+def test_ring_matches_old_ring(beta):
+    """The old profile shift is the opposite, its depths are swapped."""
+    shift, z, module = 0.2, 60, 2
+    helix = {"helix_angle": beta} if beta else {}
+    old_ring = (old.HelicalRingGear if beta else old.SpurRingGear)(
+        number_of_teeth=z,
+        module=module,
+        height=10,
+        profile_shift=-shift,
+        root_fillet=0,
+        tip_truncation=0,
+        addendum_coefficient=1.2,
+        dedendum_coefficient=1.0,
+        **helix,
+    )
+    ring = (HelicalRingGear if beta else SpurRingGear)(
+        z, module, 10, profile_shift=shift, **helix
+    )
+    hole, old_hole = (
+        PI * r_o**2 * 10 - part.volume
+        for r_o, part in (
+            (part.bounding_box().max.X, part)
+            for part in (ring.build_part(), old_ring.build_part())
+        )
+    )
+    assert hole == pytest.approx(old_hole, rel=1e-5)
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        SpurRingGear(50, 2, 8, end_chamfer=0.2, tip_fillet=0.1, root_fillet=0.2),
+        SpurRingGear(50, 2, 8, crowning=0.02, profile_shift=0.2),
+        HelicalRingGear(50, 2, 10, helix_angle=BETA, herringbone=True),
+        CycloidRingGear(40, 2, 8, root_fillet=0.2, tip_chamfer=0.1),
+        CycloidRingGear(40, 2, 8, helix_angle=BETA, crowning=0.01),
+    ],
+    ids=["chamfer", "crowning", "herringbone", "cycloid", "helical cycloid"],
+)
+def test_ring_solids(ring):
+    part = ring.build_part()
+    assert cad.is_valid(part)
+    assert len(part.solids()) == 1
+    r_o = -(ring.section.domain.r + ring.section_at(0.5).domain.h_limits.h_o)
+    assert part.bounding_box().max.X == pytest.approx(r_o * ring.scale, rel=1e-5)
+
+
+def test_ring_validation():
+    with pytest.raises(NotImplementedError, match="generated root"):
+        SpurRingGear(60, root_fillet=None)
+    with pytest.raises(ValueError, match="rim_thickness"):
+        SpurRingGear(60, rim_thickness=0)
+    with pytest.raises(ValueError, match="center"):
+        SpurRingGear(2)
+    with pytest.raises(ValueError, match="rolling_radius_a"):
+        CycloidRingGear(20, rolling_radius_a=10)
+    # rolls on the outside, any size works
+    CycloidRingGear(20, rolling_radius_d=10)
+
+
+# --- speeds and positions ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "driver, driven, fixed, expected",
+    [
+        ("sun", "carrier", "ring", 1 + 60 / 20),
+        ("carrier", "sun", "ring", 1 / (1 + 60 / 20)),
+        ("ring", "carrier", "sun", 1 + 20 / 60),
+        ("carrier", "ring", "sun", 1 / (1 + 20 / 60)),
+        ("sun", "ring", "carrier", -60 / 20),
+        ("ring", "sun", "carrier", -20 / 60),
+        ("sun", "planet", "carrier", -20 / 20),
+        ("ring", "planet", "carrier", 20 / 60),
+    ],
+)
+def test_ratios(driver, driven, fixed, expected):
+    """Textbook ratios."""
+    ratio = plm.planetary_ratio(20, 20, 60, driver, driven, fixed)
+    assert ratio == pytest.approx(expected)
+
+
+def test_speeds():
+    speeds = plm.planetary_speeds(18, 20, 60, sun=3.0, ring=-1.0)
+    # rolling at both pitch points, seen from the carrier
+    sun, planet, ring = (
+        speed - speeds.carrier for speed in (speeds.sun, speeds.planet, speeds.ring)
+    )
+    assert 18 * sun == pytest.approx(-20 * planet)
+    assert 60 * ring == pytest.approx(20 * planet)
+    same = plm.planetary_speeds(18, 20, 60, sun=3.0, carrier=speeds.carrier)
+    assert same.ring == pytest.approx(-1)
+    for given in ({"sun": 1}, {"sun": 1, "ring": 0, "carrier": 1}):
+        with pytest.raises(ValueError, match="exactly two"):
+            plm.planetary_speeds(18, 20, 60, **given)
+    for names in (("sun", "sun", "ring"), ("sun", "carrier", "planet")):
+        with pytest.raises(ValueError, match="different ones"):
+            plm.planetary_ratio(18, 20, 60, *names)
+
+
+def test_old_gearset_uses_the_same_calculations():
+    gearset = PlanetaryGearset(n_sun=20, n_ring=60, n_planet=20, num_planets=3)
+    sun, ring, carry = (PlanetaryGearType[n] for n in ("SUN", "RING", "CARRY"))
+    assert gearset.get_ratio(1, sun, ring).carry == pytest.approx(0.25)
+    assert gearset.get_ratio(1, carry, ring).sun == pytest.approx(4)
+    assert gearset.get_ratio(1, ring, carry).sun == pytest.approx(-3)
+    assert gearset.max_num_planets() == 5
+    np.testing.assert_allclose(
+        gearset.get_planet_angles_distributed(), plm.planet_angles(20, 60, 3)
+    )
+
+
+# --- sets -------------------------------------------------------------------------
+
+
+@every_set
+def test_every_planet_meshes(make):
+    """No overlap anywhere, and contact on both sides after turning a planet."""
+    planetary = make(direction=(0.6, 0.8, 0), placement=Placement(3, -2, 0, yaw=0.3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mesh = planetary.mesh()
+    height = 1.0
+    outlines = {
+        id(gear): polygon(gear, height)
+        for gear in (mesh.sun, mesh.planets[0], mesh.ring)
+    }
+    sun, ring = (placed(outlines[id(g)], g.placement) for g in (mesh.sun, mesh.ring))
+    np.testing.assert_allclose(
+        mesh.ring.placement.translation, mesh.sun.placement.translation, atol=1e-9
+    )
+    half_play = (
+        mesh.sun_planet.backlash.angle2 / 2,
+        mesh.planet_ring.backlash.angle1 / 2,
+    )
+    for planet in mesh.planets:
+        p = planet.placement
+        for mate, play in zip((sun, ring), half_play, strict=True):
+
+            def turned(angle, p=p):
+                moved = Placement(p.x, p.y, p.z, yaw=p.yaw + angle)
+                return placed(outlines[id(mesh.planets[0])], moved)
+
+            assert turned(0).distance(mate) > 0.04
+            for side in (-1, 1):
+                touching = turned(side * play)
+                assert touching.distance(mate) < 5e-4
+                assert touching.intersection(mate).area < 5e-5
+                assert turned(1.1 * side * play).intersection(mate).area > 2e-4
+
+
+@every_set
+def test_set_backlash(make):
+    """The same in both meshes, at one center distance."""
+    planetary = make()
+    mesh = planetary.mesh()
+    for pair in (mesh.sun_planet, mesh.planet_ring):
+        assert pair.backlash.coefficient == pytest.approx(0.1)
+        assert pair.backlash.center_distance == pytest.approx(mesh.center_distance)
+    planetary.backlash, planetary.backlash_type = 0.3, "circumferential"
+    mesh = planetary.mesh()
+    assert mesh.sun_planet.backlash.circumferential == pytest.approx(0.3)
+    assert mesh.planet_ring.backlash.circumferential == pytest.approx(0.3)
+    planetary.backlash_type = "angle1"
+    with pytest.raises(ValueError, match="play angles"):
+        planetary.gears()
+
+
+def test_center_distance():
+    planetary = SpurPlanetarySet((20, 20, 60), 2, 5, backlash=None)
+    mesh = planetary.mesh()
+    assert mesh.center_distance == pytest.approx(40)
+    assert mesh.sun_planet.backlash.coefficient == pytest.approx(0, abs=1e-9)
+    # equal thinning on all gears
+    planetary.backlash = 0.1
+    mesh = planetary.mesh()
+    thinning = [g.nominal.thinning for g in (mesh.sun, *mesh.planets, mesh.ring)]
+    np.testing.assert_allclose(thinning, 0.05 / 2)
+    # a given distance, the thinning makes up for it
+    planetary.center_distance = 40.1
+    mesh = planetary.mesh()
+    assert mesh.center_distance == 40.1
+    for pair in (mesh.sun_planet, mesh.planet_ring):
+        assert pair.backlash.coefficient == pytest.approx(0.1)
+    assert mesh.sun.nominal.thinning < mesh.ring.nominal.thinning
+    planetary.backlash = None
+    mesh = planetary.mesh()
+    assert mesh.sun_planet.backlash.coefficient > 0
+    assert mesh.planet_ring.backlash.coefficient < 0
+
+
+def test_planet_positions():
+    planetary = SpurPlanetarySet((20, 20, 60), 2, 5, number_of_planets=4, direction=UP)
+    _, planets, _ = planetary.gears()
+    np.testing.assert_allclose(
+        [planet.placement.translation for planet in planets],
+        [[0, 40, 0], [-40, 0, 0], [0, -40, 0], [40, 0, 0]],
+        atol=1e-9,
+    )
+    planetary.number_of_planets = 3
+    np.testing.assert_allclose(
+        np.degrees(planetary.planet_angles()), [0, 121.5, 238.5], atol=1e-9
+    )
+
+
+def test_follows_a_tilted_sun():
+    flat = HelicalPlanetarySet((20, 21, 62), 2, 10, helix_angle=BETA)
+    tilted = copy.copy(flat)
+    tilted.placement = TILT
+    tilted.direction = TILT.rotation_matrix() @ flat.direction
+    for a, b in zip(
+        (flat.mesh().ring, *flat.gears()[1]),
+        (tilted.mesh().ring, *tilted.gears()[1]),
+        strict=True,
+    ):
+        expected = TILT * a.placement
+        np.testing.assert_allclose(b.placement.Tm(), expected.Tm(), atol=1e-9)
+
+
+def test_collisions_warn():
+    planetary = SpurPlanetarySet((20, 20, 60), 2, 5, number_of_planets=6)
+    with pytest.warns(UserWarning, match="At most 5"):
+        planetary.gears()
+    # one tooth too many, without profile shifts
+    with pytest.warns(UserWarning, match="about -1"):
+        SpurPlanetarySet((20, 21, 60), 2, 5).gears()
+
+
+def test_sets_that_dont_fit():
+    with pytest.raises(ValueError, match="need about 20 teeth, got 10"):
+        SpurPlanetarySet((20, 10, 60))
+    with pytest.raises(ValueError, match="= 48 teeth, got 50"):
+        CycloidPlanetarySet((12, 18, 50))
+    with pytest.raises(ValueError, match="three values, got 2"):
+        SpurPlanetarySet((20, 60))
+    with pytest.raises(ValueError, match="number_of_planets"):
+        SpurPlanetarySet((20, 20, 60), number_of_planets=2.5)
+    gears = [SpurGear(z) for z in (20, 20, 60)]
+    with pytest.raises(ValueError, match="and a ring"):
+        PlanetaryMesh(gears[0], [gears[1]], gears[2])
+
+
+def test_set_parameters():
+    planetary = SETS["helical"](profile_shift=(0.1, -0.05, 0))
+    sun, planets, ring = planetary.gears()
+    assert len({id(planet) for planet in planets}) == 3
+    helix = [gear.nominal.helix_angle for gear in (sun, planets[0], ring)]
+    assert helix == [BETA, -BETA, -BETA]
+    planetary.profile_shift[2] = 0.05
+    assert planetary.gears()[2].nominal.profile_shift == 0.05
+    assert planetary.ratio() == pytest.approx(1 + 62 / 20)
+    assert planetary.speeds(carrier=0, ring=1).sun == pytest.approx(-62 / 20)
+    with pytest.raises(AttributeError, match="planets"):
+        planetary.planets = 4
+
+
+@pytest.mark.parametrize("name", ["spur", "cycloid"])
+def test_set_parts(name):
+    planetary = SETS[name](placement=TILT)
+    sun, planets, ring = planetary.build_parts()
+    parts = [sun, *planets, ring]
+    assert all(cad.is_valid(part) for part in parts)
+    for planet, gear in zip(planets, planetary.gears()[1], strict=True):
+        center = planet.center(center_of=cad.bd.CenterOf.MASS)
+        axis = gear.placement.rotation_matrix() @ [0, 0, 2.5]
+        np.testing.assert_allclose(
+            tuple(center), gear.placement.translation + axis, atol=1e-3
+        )
+        for mate in (sun, ring):
+            common = planet & mate
+            assert common is None or sum(s.volume for s in common.solids()) < 1e-3

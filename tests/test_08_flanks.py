@@ -8,6 +8,7 @@ from scipy.optimize import brentq, minimize_scalar
 from scipy.spatial.transform import Rotation
 
 import py_gearworks.curves as crv
+import py_gearworks.functions as fn
 from py_gearworks.base_classes import ToothLimitParam
 from py_gearworks.defs import (
     LABEL_INVOLUTE_FLANK,
@@ -61,6 +62,41 @@ def make_domain(curvature, gamma, limits=LIMITS):
 @pytest.fixture(params=DOMAINS.values(), ids=DOMAINS.keys())
 def domain(request):
     return make_domain(*request.param)
+
+
+def test_s_at_h_array(domain):
+    """An array of heights gives the same as one by one, beyond the ends too."""
+    side = InvoluteToothSide(ALPHA, half_thickness=0.7).gen_tooth_curve(domain)
+    h_ends = domain.h_of_s(side, np.array([0.0, 1.0]))
+    # a ring's involute ends at its base circle, above the tip: extend the other end
+    beyond = h_ends[0] - 0.1 if domain.bend.kappa < 0 else h_ends[1] + 0.1
+    h = np.concatenate([np.linspace(-1.2, 1.0, 9), h_ends, [beyond]])
+    s = domain.s_at_h(side, h)
+    assert s == pytest.approx([domain.s_at_h(side, x) for x in h], abs=1e-10)
+    assert domain.h_of_s(side, s) == pytest.approx(h, abs=1e-10)
+
+
+def test_s_at_h_array_out_of_reach():
+    """One height out of reach raises, like the scalar call."""
+    domain = make_domain(0.0, 0.0)
+    side = crv.LineCurve([0.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    with pytest.raises(ValueError, match="does not reach"):
+        domain.s_at_h(side, np.array([0.0, 0.5]))
+
+
+def test_bracketed_roots():
+    """Batch root finder against known roots: smooth, steep, exact at an end."""
+    c = np.linspace(0.0, 1.0, 21)
+    a, b = np.zeros(c.shape), np.ones(c.shape)
+    for func in (
+        lambda x: x**3 - c**3,
+        lambda x: np.tanh(20 * (x - c)),
+        lambda x: np.sign(x - c) * np.sqrt(np.abs(x - c)),
+    ):
+        roots = fn.bracketed_roots(func, a, b, func(a), func(b))
+        assert roots == pytest.approx(c, abs=1e-11)
+    with pytest.raises(ValueError, match="opposite signs"):
+        fn.bracketed_roots(lambda x: x + 1, a, b, a + 1, b + 1)
 
 
 def test_pitch_crossing_and_pressure_angle(domain):

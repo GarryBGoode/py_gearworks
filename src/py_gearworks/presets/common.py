@@ -6,7 +6,14 @@ import numpy as np
 
 import py_gearworks.gearmath.basic_gearmath as bgm
 from py_gearworks.defs import PI
-from py_gearworks.engine.domain import GearDomain, Placement, default_h_o
+from py_gearworks.engine.domain import (
+    Bend,
+    GearDomain,
+    HLimits,
+    Placement,
+    ToothRange,
+    default_h_o,
+)
 from py_gearworks.engine.gear import Gear, WidthLaw
 from py_gearworks.engine.profile import ProfileMods, ProfileSlot, ToothSideGen
 from py_gearworks.engine.profile_mods import Chamfer, Fillet, TipReduction
@@ -140,7 +147,8 @@ class HelixNominal(ToothNominal):
     ----------
     helix_angle : float
         Helix angle at the pitch circle, radians. The sign is the hand: mating
-        external gears have opposite signs. 0 is a spur gear.
+        external gears have opposite signs, a ring has the sign of its pinion. 0 is a
+        spur gear.
     herringbone : bool
         The helix turns back at the middle of the width.
     anchor : float
@@ -173,9 +181,76 @@ class HelixNominal(ToothNominal):
         return bgm.transverse_module(self.module, self.helix_angle)
 
     @property
+    def trace_angle(self) -> float:
+        """Slant of the teeth towards +p, along the width. Opposite on mating gears."""
+        return self.helix_angle
+
+    @property
     def domain(self) -> GearDomain:
         """Domain of the transverse section, before the profile shift."""
         return gear_domain(self, unit=np.cos(self.helix_angle))
+
+
+@dataclass(frozen=True)
+class RingNominal(HelixNominal):
+    """Nominal parameters of ring gears (internal teeth), for any tooth form.
+
+    The other parameters mean the same as on an external gear, seen from the teeth of
+    the ring: the addendum points inwards, to the tips of the ring, the dedendum
+    outwards. The reference section has a tooth centered on the X axis, on the -X side:
+    it points to +X.
+
+    Attributes
+    ----------
+    rim_thickness : float
+        Material outside of the dedendum, module coefficient.
+
+    See Also
+    --------
+    ToothNominal, HelixNominal : The other attributes.
+    """
+
+    rim_thickness: float = 1.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        end_chamfer = getattr(self, "end_chamfer", 0.0)
+        if self.rim_thickness <= end_chamfer:
+            raise ValueError(
+                "rim_thickness has to be positive and larger than end_chamfer: "
+                f"{self.rim_thickness}, {end_chamfer}."
+            )
+        tip_radius = self.number_of_teeth / 2 / np.cos(self.helix_angle)
+        tip_radius -= self.addendum_coefficient + getattr(self, "profile_shift", 0.0)
+        if tip_radius <= 0:
+            raise ValueError(
+                f"The teeth of a ring with {self.number_of_teeth} teeth would reach "
+                "its center. Use more teeth or a smaller addendum."
+            )
+
+    @property
+    def trace_angle(self) -> float:
+        """Slant of the teeth towards +p, which is clockwise on a ring."""
+        return -self.helix_angle
+
+    @property
+    def domain(self) -> GearDomain:
+        """Domain of the transverse section, before the profile shift."""
+        z = self.number_of_teeth
+        unit = np.cos(self.helix_angle)
+        h_d = -self.dedendum_coefficient * unit
+        # the shift moves the dedendum later, h_o has to stay below it
+        shift = min(getattr(self, "profile_shift", 0.0), 0.0)
+        return GearDomain(
+            range=ToothRange(-0.5, z),
+            bend=Bend(-2 / z),
+            gamma=0.0,
+            h_limits=HLimits(
+                h_a=self.addendum_coefficient * unit,
+                h_d=h_d,
+                h_o=h_d + (shift - self.rim_thickness) * unit,
+            ),
+        )
 
 
 def _check_not_negative(nominal: ToothNominal, name: str) -> None:

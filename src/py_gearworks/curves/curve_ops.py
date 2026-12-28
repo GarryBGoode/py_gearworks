@@ -734,8 +734,7 @@ def _sub_members(curve: Curve, s0: float, s1: float) -> list[Curve]:
     """
     if (s1 - s0) * curve.length < DELTA / 100:
         return []
-    piece = curve.copy()
-    piece.set_start_and_end_on(s0, s1)
+    piece = curve.trimmed(s0, s1)
     if isinstance(piece, CurveChain):
         return list(piece.curves)
     return [piece]
@@ -746,7 +745,6 @@ def _chain_like(curve: Curve, members: list[Curve]) -> CurveChain:
     if isinstance(curve, CurveChain):
         out = copy.copy(curve)
         out.curves = members
-        out.update_lengths()
         return out
     return CurveChain(*members)
 

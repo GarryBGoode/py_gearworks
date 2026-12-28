@@ -53,8 +53,8 @@ class CylindricalNominal(InvoluteNominal, HelixNominal):
 class CylindricalGear(PresetGear):
     """Translates a CylindricalNominal into the parts of a Gear.
 
-    Shared by the cylindrical gears and the racks, which differ in the domain of their
-    nominal parameters.
+    Shared by the cylindrical gears, ring gears and racks, which differ in the domain of
+    their nominal parameters.
     """
 
     def __init__(self, nominal: CylindricalNominal, placement: Placement | None):
@@ -79,7 +79,7 @@ class CylindricalGear(PresetGear):
         undercut = nominal.generated_root
         law = (
             pitch.gen_paramap()
-            + helical_paramap(beta, pitch, nominal.herringbone)
+            + helical_paramap(nominal.trace_angle, pitch, nominal.herringbone)
             + profile_shift_paramap(shift_t, alpha_t, undercut)
             # normal values on purpose: crowning / cos(alpha_n) is an arc length on
             # the pitch circle, whose coefficient is the same in the transverse section
@@ -118,14 +118,15 @@ class CylindricalGear(PresetGear):
         """Move this gear into mesh with another gear, which stays in place.
 
         A shortcut for a `CylindricalMesh`, see there for what the gears need. To design
-        two gears together, use a `SpurGearPair` or `HelicalGearPair`.
+        two gears together, use one of the pairs, e.g. a `SpurGearPair`.
 
         Parameters
         ----------
         other : Gear
             Not a rack: use the `mesh_to` of the rack, or a `SpurRackPair`.
         direction : np.ndarray
-            Shape (3,). From the other gear to this one, world coordinates.
+            Shape (3,). From the center of the other gear to this one, world
+            coordinates.
         backlash : float or None
             Distance between the inactive flanks along the line of action, a real length
             (not a module coefficient). None: what the thinning of the gears gives.

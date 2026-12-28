@@ -105,9 +105,8 @@ The diagnosis the architecture has to answer. Grounded in the code as of the
    this has been a bottleneck. Mutable curves forced eager updates, because there was
    no safe point to invalidate a cache.
    *Partly addressed in M2:* most named curves now have closed-form lengths
-   (`AnalyticCurve`), so the update is cheap for them. Updates are still eager, and
-   the engine still trims by `copy()` + `set_start_on` / `set_end_on` (open, M3
-   cleanup).
+   (`AnalyticCurve`), so the update is cheap for them.
+   *Done 2026-12-28:* the lookup is lazy, see 2.4 item 3.
 
 ---
 
@@ -361,13 +360,14 @@ recomputing everything. The answer has four parts.
    functions, not global state. Today `GearSection.profile_unit()` recomputes on every
    call (TODO.md "Review findings, engine split").
 3. **Lazy evaluation.** Nothing is computed at construction. Curves compute their
-   length lookup on first use (`functools.cached_property`), not in `__init__`.
+   length lookup on first use, not in `__init__`.
    Trimming returns a new curve (`trimmed()`, CODING_CONVENTIONS 4.1) whose lookup is
    again computed only if needed. Closed-form lengths are used where they exist.
    Status: closed-form lengths done in M2 (line, arc, involute, spherical involute,
-   octoid, cycloids). Lazy lookup and `trimmed()` are not done: the engine trims by
-   `copy()` + `set_start_on` / `set_end_on` (`trim_sides`, `GearProfile.with_corner`),
-   so the copies are safe but eager. Open in M3 cleanup.
+   octoid, cycloids). Lazy lookup and `trimmed()` done 2026-12-28. Curves stay
+   mutable, so it is not a `cached_property`: `update_lengths()` marks the lookup as
+   outdated, trims and reverses do that on their own. The curve ends (s = 0, 1) don't
+   need the lookup. The engine trims with `trimmed()`.
 4. **Design loops run on the cheap levels.** A profile-shift optimizer evaluates
    nominal formulas thousands of times and never touches curves. Geometry-based
    analysis checks the chosen result once at the end. The architecture should make this
@@ -384,8 +384,8 @@ new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
   geometry), so they can't be out of date. They are methods and not attributes on
   purpose: `pair.gear1.width_law += ...` would look like it changes the pair.
 - **One class per kind of gears, with the signature of the presets**: `SpurGearPair`,
-  `HelicalGearPair`, `SpurRackPair`, `HelicalRackPair`, `CycloidGearPair`,
-  `BevelGearPair`. Parameters that can differ take one value or two:
+  `HelicalGearPair`, `SpurRackPair`, `HelicalRackPair`, `SpurRingPair`,
+  `HelicalRingPair`, `CycloidGearPair`, `CycloidRingPair`, `BevelGearPair`. Parameters that can differ take one value or two:
   `profile_shift=(0.3, 0)`, and later `pair.profile_shift[0] = 0.4` (`PerGear`).
 - **Mate-dependent geometry** is solved by this: the parameter is on the pair. The rolling
   circles of cycloids (`rolling_radius`: per gear, the circle inside its pitch circle),
@@ -406,8 +406,8 @@ new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
 **`mesh/` does the calculations on two finished gears** of any origin (it is the former
 `pairs/`), for the pairs, `mesh_to`, and gears made from engine parts.
 
-- **One small class per arrangement** [replaces `PairKind`]: `CylindricalMesh` (external;
-  inside rings once a ring preset exists), `RackMesh`, `BevelMesh`. Crossed (crossed
+- **One small class per arrangement** [replaces `PairKind`]: `CylindricalMesh` (external,
+  or a pinion and an inside ring), `RackMesh`, `BevelMesh`. Crossed (crossed
   helical, worm) and offset (hypoid) ones come later. Unsupported combinations raise
   `NotImplementedError` in gear terms (CODING_CONVENTIONS 6).
 - **The tooth form is not a second set of mesh classes.** It is read from the tooth sides
@@ -416,13 +416,24 @@ new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
 - The reference width position is the `anchor` of each gear [replaces a pair setting
   `w_ref`; ENGINE_DESIGN 3.4].
 
-**More than two gears** [proposed].
+**Ring presets** [implemented and conventions decided 2026-12-28]. `SpurRingGear`,
+`HelicalRingGear`, `CycloidRingGear`. Parameters are seen from the ring's own teeth, as in
+the engine: addendum inwards, positive profile shift inwards (thicker teeth, so
+`x1 + x2 = 0` keeps the center distance as for external gears; opposite to the old rings).
+The helix angle is the hand, a ring and its pinion have the same sign. No generated root.
 
-- *Planetary set*: works like a pair with three gears. One object with the shared
-  parameters, per-gear values for sun, planet and ring, plus the planet options (count,
-  distribution). It generates the sun, the ring and all planets in their places, with a
-  `mesh()` for sun-planet and planet-ring. Needs first: a ring preset, and inside rings in
-  `mesh/` (backlash, placement). `PerGear` has to allow three values.
+**More than two gears.**
+
+- *Planetary set* [implemented 2026-12-28]: works like a pair with three gears.
+  `SpurPlanetarySet`, `HelicalPlanetarySet`, `CycloidPlanetarySet`. What it shares with
+  `GearPair` is in the common base `GearParameters`; `PerGear` takes as many values as the
+  class has `GEARS`.
+  - Both meshes share one center distance. For involutes the default is where the two
+    backlashes are equal, and all gears are thinned for `backlash`. If they differ (given
+    distance), the planet gets half of the mean of both meshes, sun and ring the rest.
+  - Planets go to the valid places closest to even spacing.
+  - Speeds and ratios are formulas on tooth counts (`gearmath/planetary.py`). The old
+    `PlanetaryGearset` uses them too.
 - *Multi-stage drives*: pairs stacked on each other, by coupling a gear of one to a gear of
   the next. Left open. `placement` and `direction` are what a stack would set.
 
@@ -430,17 +441,20 @@ new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
 
 ```
 gearmath/backlash.py     pure formulas: general ones, and involute_... ones
-mesh/                    two finished gears
+gearmath/planetary.py    speeds, ratios, places of the planets
+mesh/                    finished gears
   base.py                GearMesh: gear1, gear2, ratio, shared checks, phase formula
   backlash.py            Backlash (any tooth form), InvoluteBacklash(Backlash)
   tooth_form.py          mate checks per tooth form, choice of the backlash class
   cylindrical.py         CylindricalMesh, RackMesh
+  planetary.py           PlanetaryMesh: sun-planet and planet-ring at one distance
   bevel.py               BevelMesh
 pairs/                   parameters that generate gears
-  base.py                GearPair, PerGear
-  involute.py            SpurGearPair, HelicalGearPair, SpurRackPair, HelicalRackPair
-  cycloid.py             CycloidGearPair
+  base.py                GearParameters, GearPair, PerGear
+  involute.py            Spur and Helical: ...GearPair, ...RackPair, ...RingPair
+  cycloid.py             CycloidGearPair, CycloidRingPair
   bevel.py               BevelGearPair
+  planetary.py           PlanetarySet: SpurPlanetarySet, HelicalPlanetarySet, ...
 ```
 
 Imports go one way: `mesh/` <- `presets/` <- `pairs/`.
@@ -491,8 +505,8 @@ that solve for the center distance, so the values can't contradict each other.
 - Checked on engine profiles (2026-12-27): involute spur and helical gears and racks,
   cycloid gears and racks. The flanks touch at `bias = +-1` and overlap just beyond. For
   cycloids this held at every phase tried, and 0.05 of extra distance (module 2) made
-  the play uneven. Bevels too, since step 4. Not checked:
-  inside rings.
+  the play uneven. Bevels too, since step 4, and
+  inside rings since step 7. Rings have negative radii in the formulas.
 - Thickness comes from the base section plus the nominal profile shift, not from the
   section at the anchor: crowning and end chamfers don't count, so the backlash is the
   one at the crown.
@@ -531,10 +545,11 @@ that solve for the center distance, so the values can't contradict each other.
 6. [done 2026-12-27] Pairs as parameter sets, `CycloidGear` preset, `from_gears`. Tests in
    test_19, `examples/gear_pairs_demo.py`, developer docs (`development/pairs.rst`). User
    docs follow when the presets are exported from the top level (M5).
-7. [open] Inside rings: preset, `mesh/`, pair. Then the planetary set. Cycloid racks and
-   bevels work in `mesh/`, but have no preset or pair.
+7. [done 2026-12-28] Inside rings: presets, `mesh/`, pairs. Then the planetary set. Tests
+   in test_16, test_17, test_20, `examples/planetary_set_demo.py`.
+8. [open] Cycloid racks and bevels work in `mesh/`, but have no preset or pair.
 
-**`GearTrain`**: a many-gear system. Planetary first (today's `planetary_gearset.py`),
+**`GearTrain`**: a many-gear system. The simple planetary set is done without it (above),
 later compound trains, differentials, split-ring planetaries.
 
 - A **graph**: gears are nodes. Edges are either *meshes* (a `GearPair`) or *shaft
@@ -765,9 +780,8 @@ Every milestone has a definition of done that includes documentation (section 6.
     arithmetic removed. Fit rework (5.2) landed alongside.
   - Behaviour changed, accepted: fit quality improved, snapshots regenerated
     (107038c, 4637529).
-  - Carried into M3: lazy length lookup and non-mutating `trimmed()`. The engine
-    replaced the `core.py` / `gearteeth.py` trimming but still trims by copy +
-    `set_start_on` (M3 cleanup).
+  - Carried into M3: lazy length lookup and non-mutating `trimmed()`. [done
+    2026-12-28, see 2.4 item 3]
   - Left open: the curve items in TODO.md "Curve engine", the curve library docs
     page (TODO.md "Docs"). Star imports inside `curves/` are gone (ecc4b54); only
     `curves/__init__.py` re-exports with `*`.
@@ -822,15 +836,15 @@ Every milestone has a definition of done that includes documentation (section 6.
     - Check: the symmetric spur cases of `tests/gear_cases.py` built on the new path
       against the snapshots and fit metrics (section 7).
   - **M3f. `SpurGear` preset.** [done 2026-12-27, with `HelicalGear` and `BevelGear`
-    from M5, and `SpurRack` and `HelicalRack`; `CycloidGear` too; ring presets are open] In `py_gearworks.presets` (not exported from
+    from M5, and `SpurRack` and `HelicalRack`; `CycloidGear` and the ring presets too] In `py_gearworks.presets` (not exported from
     the top level until M5), thin subclass (2.3): `InvoluteNominal` → domain,
     involute or undercut side (undercut when needed, as today), mods,
     `straight_extrusion(b / m)`, scale. `build_part()` through M3e.
   - **M3 cleanup.** [open] Before the review.
     - Ruff test in the default pytest run; `engine/` has 27 pydocstyle findings
       (TODO.md "Tooling").
-    - Lazy length lookup and `trimmed()` (M2 carry-over, 2.4 item 3): the engine
-      still trims by `copy()` + `set_start_on`.
+    - Lazy length lookup and `trimmed()` (M2 carry-over, 2.4 item 3). [done
+      2026-12-28]
     - `profile_unit()` recomputed per call: at least reuse it within one
       `boundary()` / adapter run; real caching stays later (2.4 item 2).
     - Labels: the engine reuses `defs` labels (`LABEL_UNDERCUT` on a generated root

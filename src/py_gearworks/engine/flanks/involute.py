@@ -797,8 +797,7 @@ class _CrownGeneratedSide(DomainToothSideGen):
         trochoid = crv.SphericalInvoluteCurve(
             r=r, c_sphere=c_sphere, v_offs=v_offs, t0=t_turn, t1=t_join
         )
-        flank = flank.copy()
-        flank.set_start_and_end_on(
+        flank = flank.trimmed(
             domain.s_at_h(flank, h_join), domain.s_at_h(flank, h_high)
         )
         to_unit = domain.bend.transform_to_unit().to_affine_transform()

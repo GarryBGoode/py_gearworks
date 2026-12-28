@@ -23,13 +23,15 @@ from py_gearworks.mesh import (
     InvoluteBacklash,
     RackMesh,
 )
-from py_gearworks.pairs import CycloidGearPair
+from py_gearworks.pairs import CycloidGearPair, CycloidRingPair
 from py_gearworks.presets import (
     BevelGear,
     HelicalGear,
     HelicalRack,
+    HelicalRingGear,
     SpurGear,
     SpurRack,
+    SpurRingGear,
 )
 
 BETA = np.radians(25)
@@ -84,6 +86,35 @@ CASES = {
         5,
     ),
     "cycloid": lambda: (cycloid_gear(17, 2.0, 1.6), cycloid_gear(31, 1.6, 2.0), 0),
+    "ring": lambda: (
+        SpurGear(17, 2, 5, profile_shift=0.3),
+        SpurRingGear(50, 2, 5, profile_shift=0.1, addendum_coefficient=0.9),
+        0,
+    ),
+    "ring first": lambda: (SpurRingGear(51, 2, 5), SpurGear(22, 2, 5), 0),
+    "helical ring": lambda: (
+        helical(22, BETA, width=10, anchor=0.5),
+        HelicalRingGear(51, 2, 6, helix_angle=BETA, anchor=0.2),
+        2.5,
+    ),
+    "herringbone ring first": lambda: (
+        HelicalRingGear(50, 2, 10, helix_angle=BETA, herringbone=True),
+        helical(22, BETA, width=6, herringbone=True, anchor=0.5),
+        5,
+    ),
+    "cycloid ring": lambda: (
+        *CycloidRingPair(
+            (17, 50),
+            2,
+            10,
+            rolling_radius=(4.25, 1.6),
+            helix_angle=BETA,
+            thinning=(0.02, 0.01),
+            root_fillet=0.2,
+            backlash=None,
+        ).gears(),
+        3,
+    ),
     "cycloid preset": lambda: (
         *CycloidGearPair(
             (17, 31),
@@ -113,7 +144,11 @@ def polygon(gear, height):
         if np.linalg.norm(segment(1) - segment(0)) > 1e-7
         for t in np.linspace(0, 1, 40, endpoint=False)
     ]
-    return Polygon(points)
+    outline = Polygon(points)
+    if gear.section.domain.bend.kappa < 0:
+        # the material of a ring is around its teeth
+        return outline.buffer(2 * gear.scale).minimum_rotated_rectangle - outline
+    return outline
 
 
 def placed(outline, placement):
@@ -267,6 +302,7 @@ def test_pairs_that_dont_mesh():
         (cycloid_gear(20), NotImplementedError, "both cycloid"),
         (linear, NotImplementedError, "both cycloid"),
         (HelicalGear(20, 2), NotImplementedError, "helix"),
+        (SpurRingGear(20, 2), ValueError, "smaller than its ring"),
     ):
         with pytest.raises(error, match=match):
             CylindricalMesh(spur, mate)
@@ -277,6 +313,27 @@ def test_pairs_that_dont_mesh():
         mesh.mating_placement(axial_offset=10)
     with pytest.raises(ValueError, match="zero vector"):
         mesh.mating_placement(np.zeros(3))
+
+
+def test_rings_that_dont_mesh():
+    ring = HelicalRingGear(60, 2, helix_angle=BETA)
+    with pytest.raises(NotImplementedError, match="same helix"):
+        CylindricalMesh(helical(20, -BETA), ring)
+    with pytest.raises(ValueError, match="external gear"):
+        CylindricalMesh(ring, HelicalRingGear(80, 2, helix_angle=BETA))
+    with pytest.raises(ValueError, match="rack"):
+        RackMesh(SpurRingGear(60, 2), SpurRack(10, 2))
+
+
+def test_few_teeth_of_difference_warn():
+    with pytest.warns(UserWarning, match="collide"):
+        CylindricalMesh(SpurGear(30, 2), SpurRingGear(36, 2)).mating_placement()
+    with pytest.warns(UserWarning, match="rolling radii"):
+        CycloidRingPair((30, 36), rolling_radius=2).gears()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        CylindricalMesh(SpurGear(30, 2), SpurRingGear(40, 2)).mating_placement()
+        CycloidRingPair((30, 38), rolling_radius=2).gears()
 
 
 # --- RackMesh -------------------------------------------------------------------
@@ -423,9 +480,15 @@ def test_preset_mesh_to():
 @pytest.mark.parametrize(
     "module",
     ["gearmath.backlash", "gearmath.basic_gearmath"]
-    + [f"mesh.{name}" for name in ("backlash", "base", "bevel", "cylindrical")]
-    + [f"pairs.{name}" for name in ("base", "bevel", "cycloid", "involute")]
-    + ["presets.cycloid"],
+    + [
+        f"mesh.{name}"
+        for name in ("backlash", "base", "bevel", "cylindrical", "planetary")
+    ]
+    + [
+        f"pairs.{name}"
+        for name in ("base", "bevel", "cycloid", "involute", "planetary")
+    ]
+    + ["presets.cycloid", "presets.ring", "gearmath.planetary"],
 )
 def test_doctests(module):
     assert doctest.testmod(import_module(f"py_gearworks.{module}")).failed == 0
