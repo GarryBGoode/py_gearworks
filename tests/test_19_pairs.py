@@ -121,8 +121,8 @@ def test_typo_raises():
 
 
 def test_parameters_are_checked():
-    with pytest.raises(ValueError, match="thinning"):
-        SpurGearPair((20, 40), thinning=1)
+    with pytest.raises(ValueError, match="tip_fillet"):
+        SpurGearPair((20, 40), tip_fillet=-1)
     pair = SpurGearPair((20, 40))
     # not until the gears are needed: other parameters may change too
     pair.pressure_angle = 20
@@ -165,7 +165,7 @@ def test_play_of_one_degree(make):
 # --- backlash ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("backlash_type", ["line_of_action", "normal", "angle1"])
+@pytest.mark.parametrize("backlash_type", ["along_line_of_action", "normal", "angle1"])
 @pytest.mark.parametrize("name", [n for n in PAIRS if n.split()[0] in INVOLUTE])
 @pytest.mark.parametrize("extra", [None, 0.0, 0.4])
 def test_involute_backlash(name, backlash_type, extra):
@@ -203,7 +203,7 @@ def test_matches_old_mesh_to():
     old2 = old.SpurGear(40, module=2)
     old2.mesh_to(old1, backlash=0.05)  # in modules
     pair = SpurGearPair((20, 40), 2, profile_shift=(0.3, 0))
-    pair.backlash, pair.backlash_type = 0.1, "line_of_action"
+    pair.backlash, pair.backlash_type = 0.1, "along_line_of_action"
     x = pair.gears()[1].placement.x
     assert x == pytest.approx(old2.center[0], abs=1e-6)
 

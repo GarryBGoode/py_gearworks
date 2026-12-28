@@ -137,7 +137,7 @@ class CylindricalGear(PresetGear):
         """
         mesh = CylindricalMesh(other, self)
         if backlash is not None:
-            mesh.backlash.line_of_action = backlash
+            mesh.backlash.along_line_of_action = backlash
         self.placement = mesh.mating_placement(direction, bias, axial_offset)
 
 

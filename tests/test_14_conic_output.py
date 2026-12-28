@@ -463,8 +463,8 @@ def test_anchor_doesnt_move_the_end_chamfers():
 
 
 def test_anchor_checks():
-    with pytest.raises(ValueError, match="anchor"):
-        PitchSurface.cylinder(0.1, 4.0, 1.1)
+    # the reference section can be outside of the gear
+    assert PitchSurface.cylinder(0.1, 4.0, 1.5).z_at_w(1.0) == pytest.approx(-2.0)
     # the bottom end reaches past the apex of a cone that opens upwards
     with pytest.raises(ValueError, match="apex"):
         PitchSurface.cone(0.1, -PI / 4, 15.0, anchor=1.0)

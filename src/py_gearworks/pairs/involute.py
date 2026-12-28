@@ -43,7 +43,7 @@ class InvolutePair(GearPair):
     center_distance : float or None
         Real length. For a rack, from the axis of the gear to the pitch line.
     backlash_type : str
-        "line_of_action" (distance between the inactive flanks, in the transverse
+        "along_line_of_action" (distance between the inactive flanks, in the transverse
         section, real length) or "normal" (the same perpendicular to the teeth, what a
         feeler gauge measures), besides the ones of GearPair.
     axial_offset : float

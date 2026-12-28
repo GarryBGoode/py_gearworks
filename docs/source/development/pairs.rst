@@ -67,7 +67,7 @@ with many views. All of them can be read:
 >>> backlash = pair.mesh().backlash
 >>> round(backlash.coefficient, 6), round(backlash.circumferential, 6)
 (0.1, 0.2)
->>> round(float(np.degrees(backlash.angle1)), 4), round(backlash.line_of_action, 4)
+>>> round(float(np.degrees(backlash.angle1)), 4), round(backlash.along_line_of_action, 4)
 (0.5704, 0.1871)
 
 ``backlash_type`` selects the one that ``backlash`` prescribes, e.g. 1 degree of play on
@@ -88,6 +88,51 @@ With a fixed center distance the teeth get thinner for it:
 
 Cycloid and bevel gears have only one correct position. Their pairs have no
 ``center_distance``, and reach the backlash with thinner teeth.
+
+Contact
+-------
+
+``transverse_contact_ratio`` is the average number of tooth pairs in contact, in one
+section: the angle the gears turn while two teeth touch, over the angle of one tooth. This
+works for every tooth form.
+
+>>> pair = SpurGearPair((20, 40), module=2, backlash=None)
+>>> round(pair.transverse_contact_ratio(), 3)
+1.635
+>>> from py_gearworks.pairs import BevelGearPair, CycloidGearPair
+>>> round(BevelGearPair((20, 40), module=2, width=8).transverse_contact_ratio(), 3)
+1.707
+>>> cycloid = CycloidGearPair((20, 40), module=2, rolling_radius=5)
+>>> round(cycloid.transverse_contact_ratio(), 3)
+1.777
+
+The flanks are measured on the finished profile, so fillets, chamfers and undercut count.
+The teeth are taken as rigid and aligned: crowning along the width doesn't lower it. The
+overlap of helical teeth along the width is not included yet.
+
+Two curves describe where the teeth touch, one for each side of the teeth. Both are on the
+object that ``mesh()`` returns:
+
+- ``path_of_contact()`` is where they really touch.
+- ``line_of_action()`` is the theoretical line of involute teeth, from one base circle to
+  the other. The path of contact is a part of it.
+
+================== ============================ =======================================
+tooth form         path of contact              contact ratio
+================== ============================ =======================================
+involute           line                         length / base pitch
+cycloid            arcs of both rolling circles length / circular pitch
+octoid             figure-eight on the sphere   roll angle / tooth pitch angle
+spherical involute great circle arc             length / base pitch, on the sphere
+================== ============================ =======================================
+
+(*Line of contact* is something else: the line along the width where two flanks touch at
+one moment. The old ``generate_line_of_contact`` is the path of contact.)
+
+``build_contact_curves()`` makes labelled build123d curves of them, together with the tip,
+pitch, root and base circles of both gears:
+
+>>> show(pair.build_contact_curves(w=1), *pair.build_parts())  # doctest: +SKIP
 
 Ring gears
 ----------
@@ -184,7 +229,9 @@ How it works: ``mesh/``
 never changes or moves them. The pairs and ``mesh_to`` are built on it, and it can be used
 directly for gears made from engine parts::
 
-    GearMesh                       gear1, gear2, backlash
+    GearMesh                       gear1, gear2, backlash,
+     │                             transverse_contact_ratio(), path_of_contact(),
+     │                             line_of_action()
      ├─ CylindricalMesh            mating_placement(), also with a ring
      ├─ RackMesh                   mating_rack_placement(), mating_pinion_placement()
      └─ BevelMesh                  mating_placement()
@@ -203,6 +250,11 @@ that roll on each other. ``Backlash`` calculates it from the tooth thickness, an
 angles from that. The rest needs a straight line of action, which only involutes have:
 ``InvoluteBacklash`` adds the gap along the line of action, the normal gap, and setters
 that solve for the center distance.
+
+``mesh/contact.py`` finds the path of contact. Every tooth form has a theoretical path,
+long enough for any flank. It is trimmed where the flank of either gear ends, by height, so
+fillets and undercut need no special treatment. The gears have to be in their places.
+A wrong center distance gives a warning, and the contact at the distance of the mesh.
 
 Rings have a negative pitch radius (and tooth pitch angle) in the calculations, as in the
 engine. With that, most formulas are the same as for external gears.
@@ -226,7 +278,8 @@ the gears can't mesh. Its placement builds on ``mesh/base.py``:
 - ``aligned_traces`` finds how far helical or spiral teeth have turned where the gears
   meet, and warns if they don't follow each other along the width.
 
-A new tooth form is a branch in ``mesh/tooth_form.py``, with its own mate check.
+A new tooth form is a branch in ``mesh/tooth_form.py``, with its own mate check, and a
+theoretical path in ``mesh/contact.py``.
 
 Test new meshes by contact, like ``tests/test_17_mesh.py``: the actual profiles have to
 touch at a ``bias`` of 1 and -1, and be apart between.

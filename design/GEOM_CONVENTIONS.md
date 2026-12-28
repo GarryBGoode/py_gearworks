@@ -42,6 +42,7 @@ Gears in 3D are described as GearSections (2-dimensional gear surfaces) lofted o
 The running variable 'w' is used for expressing functions of parameter-variation along the loft.
 'w' is derived from 'width' or 'width-law'. For example, helical gears modify yaw angle as a function of 'w'.
 However, 'w' is not the actual width of a gear, 'w' is in the range of [0,1].
+The range is nominal and not enforced: sections and anchors outside of it continue the gear past its end faces.
 w=0 is the -Z end of the gear.
 
 

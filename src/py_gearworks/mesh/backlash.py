@@ -205,7 +205,7 @@ class InvoluteBacklash(Backlash):
     >>> backlash = InvoluteBacklash(
     ...     2.0, 20.0, 40.0, np.pi / 4, np.pi / 4, pressure_angle=np.radians(20)
     ... )
-    >>> backlash.line_of_action = 0.1
+    >>> backlash.along_line_of_action = 0.1
     >>> round(backlash.center_distance, 4)
     60.1449
     >>> round(backlash.angle1, 6)  # line of action / base radius
@@ -216,7 +216,11 @@ class InvoluteBacklash(Backlash):
     helix_angle: float = field(default=0.0, kw_only=True)
     _center_distance: float = field(init=False, repr=False)
 
-    TYPES: ClassVar[tuple[str, ...]] = (*Backlash.TYPES, "line_of_action", "normal")
+    TYPES: ClassVar[tuple[str, ...]] = (
+        *Backlash.TYPES,
+        "along_line_of_action",
+        "normal",
+    )
 
     def __post_init__(self):
         super().__post_init__()
@@ -296,7 +300,7 @@ class InvoluteBacklash(Backlash):
         return float(self.module * ratio)
 
     @property
-    def line_of_action(self) -> float:
+    def along_line_of_action(self) -> float:
         """Distance between the inactive flanks along the transverse line of action."""
         if self.has_rack:
             offset = self.center_distance - self.reference_center_distance
@@ -312,31 +316,32 @@ class InvoluteBacklash(Backlash):
             )
         return float(value)
 
-    @line_of_action.setter
-    def line_of_action(self, value: float):
+    @along_line_of_action.setter
+    def along_line_of_action(self, value: float):
         self.center_distance = self._distance_for(value)
 
     @property
     def normal(self) -> float:
         """Distance between the inactive flanks, as a feeler gauge measures it.
 
-        Perpendicular to the teeth, so smaller than `line_of_action` on helical gears.
+        Perpendicular to the teeth, so smaller than `along_line_of_action` on helical
+        gears.
         """
-        return self.line_of_action * self._cos_base_helix
+        return self.along_line_of_action * self._cos_base_helix
 
     @normal.setter
     def normal(self, value: float):
-        self.line_of_action = value / self._cos_base_helix
+        self.along_line_of_action = value / self._cos_base_helix
 
     @property
     def circumferential(self) -> float:
         """Arc gap on the operating pitch circles. For a rack, how far it can travel."""
-        return float(self.line_of_action / np.cos(self.working_pressure_angle))
+        return float(self.along_line_of_action / np.cos(self.working_pressure_angle))
 
     @circumferential.setter
     def circumferential(self, value: float):
         if self.has_rack:
-            self.line_of_action = value * np.cos(self.pressure_angle)
+            self.along_line_of_action = value * np.cos(self.pressure_angle)
         else:
             distance = blm.involute_center_distance_from_circumferential(
                 value,
@@ -361,7 +366,7 @@ class InvoluteBacklash(Backlash):
     @property
     def angle1(self) -> float:
         """Angle gear 1 can turn while gear 2 is held. 0 for a rack."""
-        return self.line_of_action / abs(self._base_radius(self.radius1))
+        return self.along_line_of_action / abs(self._base_radius(self.radius1))
 
     @angle1.setter
     def angle1(self, value: float):
@@ -370,7 +375,7 @@ class InvoluteBacklash(Backlash):
     @property
     def angle2(self) -> float:
         """Angle gear 2 can turn while gear 1 is held. 0 for a rack."""
-        return self.line_of_action / abs(self._base_radius(self.radius2))
+        return self.along_line_of_action / abs(self._base_radius(self.radius2))
 
     @angle2.setter
     def angle2(self, value: float):
@@ -386,7 +391,7 @@ class InvoluteBacklash(Backlash):
 
     def _per_circumferential(self, backlash_type: str) -> float:
         cos_alpha = float(np.cos(self.working_pressure_angle))
-        if backlash_type == "line_of_action":
+        if backlash_type == "along_line_of_action":
             return cos_alpha
         if backlash_type == "normal":
             return cos_alpha * self._cos_base_helix
@@ -395,7 +400,7 @@ class InvoluteBacklash(Backlash):
     def _set_angle(self, value: float, radius: float):
         if np.isinf(radius):
             raise ValueError("A rack doesn't turn, set circumferential instead.")
-        self.line_of_action = value * abs(self._base_radius(radius))
+        self.along_line_of_action = value * abs(self._base_radius(radius))
 
     def _distance_for(self, line_of_action: float) -> float:
         """Center distance for a backlash along the line of action."""
@@ -465,8 +470,13 @@ def reference_half_thickness(gear: Gear) -> float:
 
 
 def _pair_data(gear1: Gear, gear2: Gear) -> dict[str, float]:
-    """Fields of Backlash from two gears."""
-    if not np.isclose(gear1.scale, gear2.scale, rtol=1e-9, atol=0):
+    """Fields of Backlash from two gears.
+
+    Bevel gears of different sizes have different modules, each at its own reference
+    circle. Theirs is the backlash at the reference circle of gear 1.
+    """
+    conic = gear1.section.domain.gamma != 0
+    if not conic and not np.isclose(gear1.scale, gear2.scale, rtol=1e-9, atol=0):
         raise ValueError(
             "Gears need the same transverse module to mesh, got "
             f"{gear1.scale} and {gear2.scale}."
@@ -474,7 +484,7 @@ def _pair_data(gear1: Gear, gear2: Gear) -> dict[str, float]:
     return {
         "module": float(gear1.scale),
         "radius1": float(gear1.scale * gear1.section.domain.bend.radius),
-        "radius2": float(gear2.scale * gear2.section.domain.bend.radius),
+        "radius2": float(gear1.scale * gear2.section.domain.bend.radius),
         "half_thickness1": reference_half_thickness(gear1),
         "half_thickness2": reference_half_thickness(gear2),
     }

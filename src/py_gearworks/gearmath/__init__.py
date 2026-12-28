@@ -6,10 +6,11 @@ Modules:
   transverse values, cone angles).
 - meshing: gear pairs (mesh distance, backlash, placement).
 - backlash: backlash of gear pairs for the new engine.
+- contact: base circles and limits of contact.
 - planetary: speeds, ratios and planet positions of planetary sets.
 
 The names below are also exported from the top level of py_gearworks. The rest of
-basic_gearmath, backlash and planetary are imported from their modules.
+basic_gearmath, backlash, contact and planetary are imported from their modules.
 """
 
 from py_gearworks.gearmath.basic_gearmath import cone_angle_from_teeth

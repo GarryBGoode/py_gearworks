@@ -9,7 +9,7 @@ from typing import Protocol
 import numpy as np
 
 import py_gearworks.curves as crv
-from py_gearworks.defs import DELTA
+from py_gearworks.defs import DELTA, PI
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.profile import GearProfile
 from py_gearworks.engine.section import GearSection
@@ -293,6 +293,23 @@ class Gear:
     def profile_at(self, w: float) -> GearProfile:
         """Profile of the reference tooth at w, in world coordinates."""
         return self.section_at(w).profile().transformed(self.transform())
+
+    def height_curve_at(self, h: float, w: float) -> crv.Curve:
+        """Line of constant height h over the pitch curve at w, in world coordinates.
+
+        A full circle, from the middle of tooth 0. On a rack a straight line along its
+        teeth.
+        """
+        section = self.section_at(w)
+        domain = section.domain
+        if domain.bend.kappa == 0:
+            ends = np.array([domain.range.start, domain.range.end]) * PI
+            p0, p1 = (domain.hpv_to_xyz_unit(np.array([h, p, 0.0])) for p in ends)
+            curve = domain.h_curve_unit(p0, p1)
+        else:
+            curve = domain.h_circle_unit(h)
+        to_center = domain.bend.transform_to_center().to_affine_transform()
+        return curve.transformed(self.transform() @ section.transform() @ to_center)
 
     def boundary_at(self, w: float) -> list[crv.CurveChain]:
         """Return the closed outline at w, in world coordinates."""

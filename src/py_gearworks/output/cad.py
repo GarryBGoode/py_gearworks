@@ -30,6 +30,8 @@ from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.section import GearSection
 from py_gearworks.fit_defs import recommend_n_points
+from py_gearworks.mesh import GearMesh, reference_curves
+from py_gearworks.mesh.tooth_form import INVOLUTE_SIDES
 from py_gearworks.output.spline import GearSplineData, WidthSampling, fit_gear
 
 PRISMATIC_TOL = 1e-9
@@ -407,6 +409,57 @@ def boundary_edges(gear: Gear, w: float, curve_options=None) -> list[list[bd.Edg
         [_edge(curve, curve_options) for curve in _active_members(loop)]
         for loop in gear.boundary_at(w)
     ]
+
+
+def curve_edges(curve: crv.Curve, curve_options=None) -> list[bd.Edge]:
+    """Return a curve as edges, one for each member of a chain.
+
+    Lines, arcs and circles stay what they are, see `boundary_edges()`.
+    """
+    return [_edge(member, curve_options) for member in _active_members(curve)]
+
+
+def contact_curves(mesh: GearMesh, w: float | None = None) -> bd.Compound:
+    """Curves that show the contact of two gears in one section, world frame.
+
+    For viewing or as construction lines in CAD.
+
+    Parameters
+    ----------
+    mesh : GearMesh
+        With gears in their places.
+    w : float or None
+        Position along the width of gear 1, 0 to 1. None: middle of the common width.
+        Slightly below 0 or above 1 puts the curves next to the gears, easier to see.
+
+    Returns
+    -------
+    bd.Compound
+        One child for each curve, with a label and a color: the path of contact and the
+        line of action (involute teeth only) of both flank sides, then the reference
+        curves of both gears, see `mesh.reference_curves`.
+    """
+    sides = ("primary", "secondary")
+    curves = {}
+    if isinstance(mesh.gear1.section.primary_side, INVOLUTE_SIDES):
+        for side, curve in zip(sides, mesh.line_of_action(w), strict=True):
+            curves[f"line_of_action_{side}"] = (curve, "orange")
+    for side, curve in zip(sides, mesh.path_of_contact(w), strict=True):
+        curves[f"path_of_contact_{side}"] = (curve, "red")
+    colors = {"tip": "blue", "pitch": "gray", "root": "green", "base": "purple"}
+    gears = (mesh.gear1, mesh.gear2)
+    for number, (gear, w_gear) in enumerate(
+        zip(gears, mesh.section_positions(w), strict=True), start=1
+    ):
+        for name, curve in reference_curves(gear, w_gear).items():
+            curves[f"{name}_{number}"] = (curve, colors[name])
+
+    children = []
+    for label, (curve, color) in curves.items():
+        child = bd.Compound(curve_edges(curve))
+        child.label, child.color = label, bd.Color(color)
+        children.append(child)
+    return bd.Compound(label="contact", children=children)
 
 
 def _active_members(curve: crv.Curve) -> list[crv.Curve]:

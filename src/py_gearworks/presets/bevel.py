@@ -28,8 +28,9 @@ from py_gearworks.presets.common import (
 class BevelNominal(InvoluteNominal):
     """Nominal parameters of a BevelGear, see also InvoluteNominal.
 
-    The module is the transverse one at the large end, which is at the bottom (w = 0).
-    All coefficients are relative to it. The width is measured along the pitch cone.
+    The module is the transverse one at the bottom (w = 0): the large end, or the small
+    end with a negative cone angle. All coefficients are relative to it. The width is
+    measured along the pitch cone.
     The pressure angle is the normal one, at the middle of the width: it only differs
     from the transverse one with a spiral angle.
 
@@ -37,7 +38,8 @@ class BevelNominal(InvoluteNominal):
     ----------
     cone_angle : float
         Full angle of the pitch cone, radians. The cone angles of a pair add up to
-        twice the shaft angle. PI is a crown gear.
+        twice the shaft angle. PI is a crown gear. Negative: the cone points down, with
+        the apex below the gear. `BevelMesh` doesn't support that yet.
     spiral_angle : float
         Spiral angle at the middle of the width, radians. A mating gear has the
         opposite sign.
@@ -54,11 +56,11 @@ class BevelNominal(InvoluteNominal):
 
     def __post_init__(self):
         super().__post_init__()
-        if not 0 < self.cone_angle <= PI:
+        if not 0 < abs(self.cone_angle) <= PI:
             raise NotImplementedError(
-                f"Cone angles are supported above 0, up to 180 deg (in radians), got "
-                f"{self.cone_angle}. For a cone that points down, turn the gear over "
-                "with its placement. 0 is a SpurGear."
+                "Cone angles are supported up to +-180 deg (in radians), without 0, "
+                f"got {self.cone_angle}. 0 is a SpurGear. Above 180 deg the teeth "
+                "would be inside of the cone, which is not supported yet."
             )
         if not abs(self.spiral_angle) < PI / 2:
             raise ValueError(

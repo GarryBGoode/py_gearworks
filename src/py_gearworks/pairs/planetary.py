@@ -189,7 +189,7 @@ class InvolutePlanetarySet(PlanetarySet):
         From the sun to the planets, real length. None: where both meshes have the same
         backlash before the teeth get thinner for `backlash`.
     backlash_type : str
-        "line_of_action" or "normal", see InvolutePair, besides the ones of
+        "along_line_of_action" or "normal", see InvolutePair, besides the ones of
         GearParameters.
 
     See Also

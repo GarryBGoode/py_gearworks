@@ -93,7 +93,7 @@ def test_inverse_involute_function():
 def test_distance_matches_old_code(pair, j):
     gears = pair()
     backlash = InvoluteBacklash.from_gears(*gears)
-    backlash.line_of_action = j
+    backlash.along_line_of_action = j
 
     alpha = backlash.pressure_angle
     radii = np.array([backlash.radius1, backlash.radius2])
@@ -110,7 +110,7 @@ def test_rack_is_a_large_gear():
     to_rack = InvoluteBacklash.from_gears(gear, rack)
     to_gear = InvoluteBacklash.from_gears(gear, SpurGear(10**6, 2, thinning=0.01))
     for backlash in (to_rack, to_gear):
-        backlash.line_of_action = 0.12
+        backlash.along_line_of_action = 0.12
     offsets = [
         b.center_distance - b.reference_center_distance for b in (to_rack, to_gear)
     ]
@@ -125,7 +125,14 @@ def test_rack_is_a_large_gear():
 @pytest.mark.parametrize("pair", PAIRS)
 @pytest.mark.parametrize(
     "name",
-    ["line_of_action", "normal", "circumferential", "coefficient", "angle1", "angle2"],
+    [
+        "along_line_of_action",
+        "normal",
+        "circumferential",
+        "coefficient",
+        "angle1",
+        "angle2",
+    ],
 )
 @pytest.mark.parametrize("value", [0.0, 0.004, 0.1, -0.003])
 def test_setters(pair, name, value):
@@ -149,7 +156,7 @@ def test_setters(pair, name, value):
 def test_views_agree(pair):
     """One backlash, seen as arcs on the operating pitch circles."""
     backlash = InvoluteBacklash.from_gears(*pair())
-    backlash.line_of_action = 0.12
+    backlash.along_line_of_action = 0.12
     scale = backlash.operating_module / backlash.module
     arcs = [
         angle * abs(radius) * scale
@@ -169,7 +176,7 @@ def test_views_agree(pair):
 
 def test_normal_backlash():
     backlash = InvoluteBacklash.from_gears(*helical_pair())
-    backlash.line_of_action = 0.12
+    backlash.along_line_of_action = 0.12
     # base helix angle from the normal pressure angle, another textbook formula
     beta_b = np.arcsin(np.sin(BETA) * np.cos(np.radians(20)))
     assert backlash.normal == pytest.approx(0.12 * np.cos(beta_b))
@@ -177,10 +184,10 @@ def test_normal_backlash():
 
 def test_moving_apart_adds_backlash():
     backlash = InvoluteBacklash.from_gears(*spur_pair())
-    backlash.line_of_action = 0.0
+    backlash.along_line_of_action = 0.0
     tight = backlash.center_distance
     backlash.center_distance = tight + 0.1
-    assert backlash.line_of_action > 0
+    assert backlash.along_line_of_action > 0
     assert backlash.radial == pytest.approx(0.1)
 
 
@@ -189,7 +196,7 @@ def test_impossible_distance():
     before = backlash.center_distance
     for name, value in (
         ("center_distance", 0.9 * before),
-        ("line_of_action", -10.0),
+        ("along_line_of_action", -10.0),
         ("circumferential", -10.0),
     ):
         with pytest.raises(ValueError, match="base circles"):
@@ -214,7 +221,7 @@ def test_to_circumferential(pair, backlash_type):
 def test_unknown_type():
     backlash = Backlash.from_gears(*spur_pair())
     with pytest.raises(ValueError, match="only as one of circumferential"):
-        backlash.to_circumferential("line_of_action", 0.1)
+        backlash.to_circumferential("along_line_of_action", 0.1)
 
 
 # --- thickness --------------------------------------------------------------------
@@ -300,7 +307,7 @@ def test_ring_moves_the_other_way():
     backlash.center_distance -= 0.1
     assert backlash.circumferential > before
     assert backlash.working_pressure_angle < backlash.pressure_angle
-    for name, value in (("line_of_action", 100.0), ("circumferential", 100.0)):
+    for name, value in (("along_line_of_action", 100.0), ("circumferential", 100.0)):
         with pytest.raises(ValueError, match="thinner teeth"):
             setattr(backlash, name, value)
 

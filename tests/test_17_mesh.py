@@ -173,7 +173,7 @@ def test_contact_at_both_ends_of_the_backlash(name):
     gear1.placement = Placement(x=3, y=-2, z=1, yaw=0.4)
     mesh = CylindricalMesh(gear1, gear2)
     if isinstance(mesh.backlash, InvoluteBacklash):
-        mesh.backlash.line_of_action = 0.12
+        mesh.backlash.along_line_of_action = 0.12
 
     def place(bias):
         gear2.placement = mesh.mating_placement(DIRECTION, bias, offset)
@@ -225,7 +225,7 @@ def test_matches_old_mesh_to(beta, offset, bias):
         helical(17, beta, width=10, profile_shift=0.3), helical(31, -beta, width=10)
     )
     # the old module of this is the one in the inputparam
-    mesh.backlash.line_of_action = j_module * old2.inputparam.module
+    mesh.backlash.along_line_of_action = j_module * old2.inputparam.module
     placement = mesh.mating_placement(DIRECTION, bias, offset)
 
     np.testing.assert_allclose(placement.translation, old2.center, atol=1e-6)
@@ -268,7 +268,7 @@ def test_moves_nothing():
 def test_default_backlash():
     """Only the thinning counts, the center distance follows the profile shift."""
     shifted = CylindricalMesh(SpurGear(17, 2, profile_shift=0.5), SpurGear(31, 2))
-    assert shifted.backlash.line_of_action == pytest.approx(0, abs=1e-12)
+    assert shifted.backlash.along_line_of_action == pytest.approx(0, abs=1e-12)
     assert shifted.backlash.center_distance > 48.9
     thinned = CylindricalMesh(SpurGear(17, 2, thinning=0.03), SpurGear(31, 2))
     assert thinned.backlash.center_distance == pytest.approx(48)
@@ -309,10 +309,23 @@ def test_pairs_that_dont_mesh():
     with pytest.raises(ValueError, match="rolling radius"):
         CylindricalMesh(cycloid_gear(20, 2.0, 1.6), cycloid_gear(20, 2.0, 1.6))
     mesh = CylindricalMesh(spur, SpurGear(20, 2, 10))
-    with pytest.raises(ValueError, match="common width"):
-        mesh.mating_placement(axial_offset=10)
     with pytest.raises(ValueError, match="zero vector"):
         mesh.mating_placement(np.zeros(3))
+
+
+def test_gears_without_common_width():
+    """The teeth line up as if both gears continued to the middle of the gap."""
+    gears = [HelicalGear(z, 2, 10, helix_angle=b) for z, b in ((20, BETA), (30, -BETA))]
+    mesh = CylindricalMesh(*gears)
+    near, far = (mesh.mating_placement(axial_offset=h) for h in (0, 15))
+    assert far.z == pytest.approx(15)
+    # the teeth of gear 2 at the same height point the same way in both places
+    twist = np.tan(-BETA) * 15 / mesh.backlash.radius2
+    pitch_angle = 2 * PI / 30
+    turn = (near.yaw + twist - far.yaw) / pitch_angle
+    assert turn == pytest.approx(round(turn), abs=1e-9)
+    gears[1].placement = far
+    assert mesh.transverse_contact_ratio() > 1
 
 
 def test_rings_that_dont_mesh():
@@ -361,7 +374,7 @@ def test_rack_contact(name, moving):
     pinion, rack, offset = RACK_CASES[name]()
     mesh = RackMesh(pinion, rack)
     if isinstance(mesh.backlash, InvoluteBacklash):
-        mesh.backlash.line_of_action = 0.12
+        mesh.backlash.along_line_of_action = 0.12
     fixed = Placement(x=3, y=-2, z=1, yaw=0.4)
     if moving == "rack":
         pinion.placement = fixed
@@ -425,7 +438,7 @@ def test_rack_matches_old_mesh_to(beta, bias):
         helical(17, beta, width=10, profile_shift=0.3),
         HelicalRack(12, 2, 10, helix_angle=-beta),
     )
-    mesh.backlash.line_of_action = 0.05 * old_gear.module
+    mesh.backlash.along_line_of_action = 0.05 * old_gear.module
     placement = mesh.mating_rack_placement(DIRECTION, -bias)
     # The old build_part moves the teeth by `offset` on top of the position.
     # Along the rack only up to whole teeth.
@@ -465,12 +478,12 @@ def test_preset_mesh_to():
     assert mate.placement == CylindricalMesh(gear, mate).mating_placement()
     mate.mesh_to(gear, DIRECTION, 0.1, 0.5, 2)
     mesh = CylindricalMesh(gear, mate)
-    mesh.backlash.line_of_action = 0.1
+    mesh.backlash.along_line_of_action = 0.1
     assert mate.placement == mesh.mating_placement(DIRECTION, 0.5, 2)
 
     rack.mesh_to(gear, DIRECTION, 0.1, 0.5, 2, teeth=1)
     mesh = RackMesh(gear, rack)
-    mesh.backlash.line_of_action = 0.1
+    mesh.backlash.along_line_of_action = 0.1
     assert rack.placement == mesh.mating_rack_placement(DIRECTION, 0.5, 2, 1)
     assert gear.placement == fixed
     with pytest.raises(ValueError, match="RackMesh"):

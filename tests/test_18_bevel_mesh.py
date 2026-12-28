@@ -228,6 +228,37 @@ def test_warnings():
         mesh.mating_placement(bias=2)
 
 
+@pytest.mark.parametrize("larger", [0, 1])
+@pytest.mark.parametrize("bias", [0.0, 1.0])
+def test_different_sizes(larger, bias):
+    """One gear reaches further from the common apex, and has a larger module there."""
+    cones = cone_angle_from_teeth(17, 31)
+    modules, widths = [2.0, 2.0], [8.0, 6.0]
+    modules[larger] = 2.2
+    gear1, gear2 = (
+        BevelGear(z, m, b, cone_angle=cone, thinning=0.02)
+        for z, m, b, cone in zip((17, 31), modules, widths, cones, strict=True)
+    )
+    mesh = BevelMesh(gear1, gear2)
+    gear2.placement = mesh.mating_placement(DIRECTION, bias)
+    apex2 = gear2.section.domain.apex_height * gear2.scale
+    assert gear2.placement(np.array([0, 0, apex2])) == pytest.approx(mesh.apex)
+    # the sections that touch are on the same sphere, where the modules are equal
+    w1, w2 = mesh.section_positions()
+    scales = [g.section_at(w).scale * g.scale for g, w in ((gear1, w1), (gear2, w2))]
+    assert scales[0] == pytest.approx(scales[1])
+
+    same = bevels(thinning=(0.02, 0.02))
+    reference = BevelMesh(*same)
+    same[1].placement = reference.mating_placement(DIRECTION, bias)
+    assert mesh.transverse_contact_ratio() == pytest.approx(
+        reference.transverse_contact_ratio()
+    )
+    assert mesh.backlash.angle2 == pytest.approx(reference.backlash.angle2)
+    yaws = [p.rotation_matrix() for p in (gear2.placement, same[1].placement)]
+    assert yaws[0] == pytest.approx(yaws[1])
+
+
 def test_pairs_that_dont_mesh():
     gear1, gear2 = bevels()
     spiral1, _ = bevels(spiral=0.6, curvature=0.07)

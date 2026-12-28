@@ -1,4 +1,4 @@
-"""Gears in mesh, two or a planetary set: checks, backlash and relative placement.
+"""Gears in mesh, two or a planetary set: checks, backlash, placement, contact.
 
 Works on finished gears of any origin, and never changes them. The pairs (pairs/) and
 the `mesh_to` of the presets are built on it. Use it directly for gears that are made
@@ -8,6 +8,7 @@ from engine parts.
 from py_gearworks.mesh.backlash import Backlash, InvoluteBacklash
 from py_gearworks.mesh.base import GearMesh
 from py_gearworks.mesh.bevel import BevelMesh
+from py_gearworks.mesh.contact import reference_curves
 from py_gearworks.mesh.cylindrical import CylindricalMesh, RackMesh
 from py_gearworks.mesh.planetary import PlanetaryMesh
 
@@ -19,4 +20,5 @@ __all__ = [
     "InvoluteBacklash",
     "PlanetaryMesh",
     "RackMesh",
+    "reference_curves",
 ]

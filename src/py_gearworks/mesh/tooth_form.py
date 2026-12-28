@@ -55,7 +55,7 @@ def cylindrical_backlash(gear1: Gear, gear2: Gear) -> Backlash:
             section_half_thickness(gear1),
             section_half_thickness(gear2),
         )
-        backlash.line_of_action = from_thinning * np.cos(backlash.pressure_angle)
+        backlash.along_line_of_action = from_thinning * np.cos(backlash.pressure_angle)
         return backlash
     if all(isinstance(side, CycloidToothSide) for side in sides):
         _check_centered_teeth(gear1, gear2)

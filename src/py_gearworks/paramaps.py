@@ -41,6 +41,7 @@ class PitchSurface:
         Half-cone angle, 0 for a cylinder.
     anchor : float
         Width parameter w of the reference section: 0 is the bottom end, 1 the top.
+        Nominally between them, but it can be outside of the gear.
         On a cone, the unit module and kappa belong to this section.
 
     Examples
@@ -60,8 +61,6 @@ class PitchSurface:
     def __post_init__(self):
         if self.unit_width <= 0:
             raise ValueError(f"unit_width has to be positive: {self.unit_width}.")
-        if not 0 <= self.anchor <= 1:
-            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
         if min(self.scale_at_w(0.0), self.scale_at_w(1.0)) <= 0:
             raise ValueError(
                 f"The face width ({self.unit_width} at unit module, anchor "
@@ -318,7 +317,8 @@ def end_chamfer_paramap(
         # distances from the end faces, independent of the anchor
         depth_bottom = chamfer_size - w * PS.unit_width if bottom else 0.0
         depth_top = chamfer_size - (1 - w) * PS.unit_width if top else 0.0
-        return np.maximum(np.maximum(depth_bottom, depth_top), 0.0)
+        # past the end faces it stays what it is there
+        return np.clip(np.maximum(depth_bottom, depth_top), 0.0, chamfer_size)
 
     w_chamfer = chamfer_size / PS.unit_width
     stations = [0.0, 1.0]

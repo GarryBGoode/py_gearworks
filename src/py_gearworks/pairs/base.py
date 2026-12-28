@@ -271,6 +271,32 @@ class GearPair(GearParameters):
             for gear in self.gears()
         )
 
+    def transverse_contact_ratio(self, w: float | None = None) -> float:
+        """How many pairs of teeth are in contact on average, in one section.
+
+        The overlap of helical and spiral teeth along the width is not included. See
+        `GearMesh.transverse_contact_ratio`. `mesh()` has more about the contact.
+        """
+        return self.mesh().transverse_contact_ratio(w)
+
+    def build_contact_curves(self, w: float | None = None):
+        """Build the path of contact and the circles of the gears as build123d curves.
+
+        In the places of the gears. A Compound with a labelled child for each curve, see
+        `output.cad.contact_curves`.
+
+        Parameters
+        ----------
+        w : float or None
+            Position along the width of gear 1, 0 to 1. None: middle of the common
+            width. Slightly below 0 or above 1 puts the curves next to the gears,
+            easier to see.
+        """
+        # local import: build123d / OCP only when building
+        from py_gearworks.output.cad import contact_curves
+
+        return contact_curves(self.mesh(), w)
+
     @abstractmethod
     def _place(self, mesh: GearMesh) -> None:
         """Assign the placements of the two gears of a mesh."""

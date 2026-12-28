@@ -5,6 +5,7 @@ ProfileMods. Corner mods follow the half rule (ENGINE_DESIGN 2.7): each corner m
 into at most half of each neighbouring curve, as it was before any corner mod ran.
 """
 
+import warnings
 from dataclasses import dataclass
 
 import py_gearworks.curves as crv
@@ -32,7 +33,8 @@ class TipReduction(ProfileMod):
     Attributes
     ----------
     tip_reduction : float
-        Height below the crossing of the sides, at unit module. >= 0.
+        Height below the crossing of the sides, at unit module. Negative
+        values do nothing, with a warning.
     target : ProfileSlot
         Always ProfileSlot.ADDENDUM.
     """
@@ -44,10 +46,16 @@ class TipReduction(ProfileMod):
         if self.target is not ProfileSlot.ADDENDUM:
             raise ValueError(f"TipReduction acts on the addendum, got {self.target}.")
         if self.tip_reduction < 0:
-            raise ValueError(f"tip_reduction can't be negative: {self.tip_reduction}.")
+            # not an error: it would stop an optimizer that passes through here
+            warnings.warn(
+                f"A negative tip_reduction has no effect: {self.tip_reduction}.",
+                stacklevel=3,
+            )
 
     def apply(self, profile: GearProfile, ctx: ModContext) -> GearProfile:
         """Return the profile, trimmed again at the reduced tip if it applies."""
+        if self.tip_reduction <= 0:
+            return profile
         domain = ctx.domain
         h_a, h_d = domain.h_limits.h_a, domain.h_limits.h_d
         # a crossing more than tip_reduction above h_a doesn't lower the tip

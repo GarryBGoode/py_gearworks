@@ -483,7 +483,7 @@ that solve for the center distance, so the values can't contradict each other.
 
 | Member | Meaning | Setter |
 |---|---|---|
-| `line_of_action` (`j`) | gap between the inactive flanks along the line of action, the old definition | yes |
+| `along_line_of_action` (`j`) | gap between the inactive flanks along the line of action, the old definition | yes |
 | `normal` | `j cos(beta_b)`, what a feeler gauge measures on helical teeth | yes |
 | `circumferential`, `coefficient`, `angle1`, `angle2` | inherited; `circumferential = j / cos(alpha_w)` | yes |
 | `working_pressure_angle` | `alpha_w` | no |
@@ -498,9 +498,9 @@ that solve for the center distance, so the values can't contradict each other.
 |---|---|---|---|
 | Class | `InvoluteBacklash` | `Backlash` | `Backlash`, at the large end |
 | Set by | center distance or thinning | thinning | thinning |
-| Mate check | normal module, pressure angle, opposite helix | module, opposite helix, `rolling_radius_a` = the mate's `rolling_radius_d` and vice versa | module, cone distance, opposite spiral and trace curvature, plus the form's own |
+| Mate check | normal module, pressure angle, opposite helix | module, opposite helix, `rolling_radius_a` = the mate's `rolling_radius_d` and vice versa | cone distance in modules, opposite spiral and trace curvature, plus the form's own |
 
-- Cycloids have no `line_of_action` or `normal`: their pressure angle changes through the
+- Cycloids have no `along_line_of_action` or `normal`: their pressure angle changes through the
   mesh. Their center distance has to be exact.
 - Checked on engine profiles (2026-12-27): involute spur and helical gears and racks,
   cycloid gears and racks. The flanks touch at `bias = +-1` and overlap just beyond. For
@@ -518,14 +518,16 @@ that solve for the center distance, so the values can't contradict each other.
 - A new mesh starts with the backlash its thinning gives, for involutes at the center
   distance that follows from the profile shifts.
 - The tooth traces of both gears are compared along the common width, with a warning if
-  they don't match (e.g. herringbone apexes at different heights).
+  they don't match (e.g. herringbone apexes at different heights). Gears without a common
+  width are allowed, they are matched in the middle of the gap.
 - `RackMesh(pinion, rack)`: `mating_rack_placement(direction, bias, axial_offset, teeth)`,
   or `mating_pinion_placement(travel, bias, axial_offset)`, which also rolls the pinion.
   `axial_offset` is the height of the moved part above the other. The length of the rack
   is not checked. The rack pairs select with `fixed="pinion"` or `"rack"`; their
   `axial_offset` is always the height of the rack above the pinion.
 - `BevelMesh.mating_placement(direction, bias=0)`: common apex, shaft angle
-  `gamma_1 + gamma_2`. Warns if `x_1 + x_2 != 0`.
+  `gamma_1 + gamma_2`. Warns if `x_1 + x_2 != 0`. The gears can have different widths
+  and sizes (modules), the sections at the same distance from the apex touch.
 - Phase, with tooth pitch angles `tau` and the contact direction `phi` in the frame of
   gear 1: `yaw_2 = phi + pi - tau_2 (1/2 - phi / tau_1) + bias * angle2 / 2`.
 
@@ -548,6 +550,14 @@ that solve for the center distance, so the values can't contradict each other.
 7. [done 2026-12-28] Inside rings: presets, `mesh/`, pairs. Then the planetary set. Tests
    in test_16, test_17, test_20, `examples/planetary_set_demo.py`.
 8. [open] Cycloid racks and bevels work in `mesh/`, but have no preset or pair.
+9. [done 2026-12-28] Contact in the transverse section, all tooth forms: contact ratio,
+   path of contact, line of action, CAD curves (`mesh/contact.py`, methods of `GearMesh`,
+   `GearPair.build_contact_curves`). Tests in test_21, `examples/contact_curves_demo.py`.
+   Decided: no `analysis/` registry yet, it comes with the first real analysis (2.6).
+   Naming: *line of action* is base circle to base circle, *path of contact* is the
+   part where the teeth touch (the old `generate_line_of_contact`).
+10. [open] Overlap ratio along the width. The old `get_contact_ratio` has it, needed for
+    parity.
 
 **`GearTrain`**: a many-gear system. The simple planetary set is done without it (above),
 later compound trains, differentials, split-ring planetaries.
@@ -853,7 +863,7 @@ Every milestone has a definition of done that includes documentation (section 6.
     - Developer docs: architecture page for the engine (6.3), replacing
       `docs/source/development/architecture.rst`.
   - **Architecture review** after M3f and the cleanup, before widening.
-  - **M3g. Pair and analysis.** [pairs done 2026-12-27, contact ratio open, see
+  - **M3g. Pair and analysis.** [pairs done 2026-12-27, transverse contact ratio 2026-12-28, see
     M3.5] `GearPair` and `mesh/` (2.5),
     positioning by meshing two `GearSection`s at their anchors (2.5, ENGINE_DESIGN 5),
     `mesh_to` on the preset, `contact_ratio` in the registry reading

@@ -8,11 +8,13 @@ from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
 from py_gearworks.mesh.base import (
+    PLACEMENT_TOLERANCE,
     GearMesh,
     aligned_traces,
     check_bias,
     direction_angle,
     mesh_yaw,
+    not_in_mesh,
 )
 from py_gearworks.mesh.tooth_form import bevel_backlash
 
@@ -22,7 +24,7 @@ class BevelMesh(GearMesh):
 
     The gears roll on their pitch cones, so the cone angles set the shaft angle, and the
     gears have only one correct position. The backlash comes from the thinning alone. It
-    is the one at the large end; the play angles hold for the whole width. Its
+    is the one at the large end of gear 1; the play angles hold for the whole width. Its
     `center_distance` has no meaning for a bevel pair.
 
     The profile shifts should add up to 0. Otherwise they change the backlash, and
@@ -31,8 +33,11 @@ class BevelMesh(GearMesh):
     Parameters
     ----------
     gear1, gear2 : Gear
-        Same module, cone distance and matching tooth sides, opposite spiral angles and
-        trace curvatures. For the cone angles see `cone_angle_from_teeth`.
+        Same cone distance in modules and matching tooth sides, opposite spiral angles
+        and trace curvatures. For the cone angles see `cone_angle_from_teeth`.
+
+        The widths can be different. So can the modules, that makes one gear larger: its
+        teeth start further from the common apex.
 
     Examples
     --------
@@ -92,7 +97,7 @@ class BevelMesh(GearMesh):
             the teeth of gear 1 after turning in the positive or negative direction.
         """
         check_bias(bias)
-        trace1, trace2 = aligned_traces(self.gear1, self.gear2)
+        trace1, trace2 = aligned_traces(self.gear1, self.gear2, self._width_offset)
         twist1 = trace1 / self.backlash.radius1
         twist2 = trace2 / self.backlash.radius2
 
@@ -104,7 +109,8 @@ class BevelMesh(GearMesh):
         # With both apexes in one point and parallel axes, gear 2 is tilted about the
         # apex, away from the pitch point, until the pitch cones touch.
         apex1, apex2 = (
-            d.apex_height * self.backlash.module for d in (domain1, domain2)
+            gear.section.domain.apex_height * gear.scale
+            for gear in (self.gear1, self.gear2)
         )
         return (
             self.gear1.placement
@@ -112,6 +118,36 @@ class BevelMesh(GearMesh):
             * Placement(pitch=-self.shaft_angle)
             * Placement(z=float(-apex2), yaw=float(yaw - phi))
         )
+
+    @property
+    def _width_offset(self) -> float:
+        distance1, distance2 = (
+            gear.section.domain.radius_sphere * gear.scale
+            for gear in (self.gear1, self.gear2)
+        )
+        return float(distance1 - distance2)
+
+    def _mesh_frame(self) -> tuple[Placement, Placement]:
+        apex1, apex2 = (
+            float(gear.section.domain.apex_height * gear.scale)
+            for gear in (self.gear1, self.gear2)
+        )
+        relative = self.gear1.placement.invert() * self.gear2.placement
+        axis = relative.rotation_matrix()[:, 2]
+        error = np.linalg.norm(relative(np.array([0, 0, apex2])) - [0, 0, apex1])
+        if error > PLACEMENT_TOLERANCE * self.backlash.module or not np.isclose(
+            axis[2], np.cos(self.shaft_angle), rtol=0, atol=1e-9
+        ):
+            raise not_in_mesh()
+        # the axis of gear 2 points from the pitch point side to the apex
+        phi = float(np.arctan2(-axis[1], -axis[0]))
+        frame = self.gear1.placement * Placement(yaw=phi)
+        gear2 = (
+            Placement(z=apex1)
+            * Placement(pitch=-self.shaft_angle)
+            * Placement(z=-apex2, yaw=PI)
+        )
+        return frame, gear2
 
 
 def _check_bevels(gear1: Gear, gear2: Gear) -> None:
@@ -132,14 +168,13 @@ def _check_bevels(gear1: Gear, gear2: Gear) -> None:
     if domains[0].gamma + domains[1].gamma > PI - 1e-9:
         raise ValueError("Two crown gears can't roll on each other.")
 
-    distance1, distance2 = (
-        domain.radius_sphere * gear.scale
-        for domain, gear in zip(domains, (gear1, gear2), strict=True)
-    )
+    # in modules: the teeth of gears of different sizes fit at every distance from the
+    # apex if this is the same
+    distance1, distance2 = (domain.radius_sphere for domain in domains)
     if not np.isclose(distance1, distance2, rtol=1e-6, atol=0):
         raise ValueError(
             "Bevel gears need the same cone distance (pitch radius / sin(half-cone "
-            f"angle)) to mesh, got {distance1} and {distance2}. See "
+            f"angle)) in modules to mesh, got {distance1} and {distance2}. See "
             "cone_angle_from_teeth for matching cone angles."
         )
     nominals = [getattr(gear, "nominal", None) for gear in (gear1, gear2)]

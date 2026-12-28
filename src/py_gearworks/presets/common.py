@@ -48,13 +48,14 @@ class ToothNominal:
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for
         backlash: the half thickness is pi / 4 - thinning. Negative makes the teeth
-        thicker.
+        thicker. The sides cross lower on thinner teeth, so they get shorter too.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none.
     tip_chamfer : float
         Chamfer length at the tip corners, 0 for none. Not together with tip_fillet.
     tip_reduction : float
-        Lowers the tip of pointed teeth this much below where the sides cross.
+        Lowers the tip of pointed teeth this much below where the sides cross. Negative
+        values do nothing, with a warning.
     crowning : float
         Lead crowning: how much each flank recedes at both ends of the width, along
         its normal.
@@ -82,16 +83,11 @@ class ToothNominal:
             raise ValueError(
                 f"module and width have to be positive: {self.module}, {self.width}."
             )
-        for name in ("tip_fillet", "tip_chamfer", "tip_reduction"):
+        for name in ("tip_fillet", "tip_chamfer"):
             _check_not_negative(self, name)
         if self.tip_fillet and self.tip_chamfer:
             raise ValueError(
                 "The tip can have a tip_fillet or a tip_chamfer, not both."
-            )
-        if self.thinning >= PI / 4:
-            raise ValueError(
-                f"thinning of {self.thinning} leaves nothing of the tooth, it has to "
-                "be below pi / 4 on each side."
             )
 
     @property
@@ -153,7 +149,8 @@ class HelixNominal(ToothNominal):
         The helix turns back at the middle of the width.
     anchor : float
         Where the reference section is along the width: 0 is the bottom face, 0.5 the
-        middle, 1 the top face. The reference section lies in the XY plane of the gear,
+        middle, 1 the top face. Values outside of 0 to 1 put it next to the gear. The
+        reference section lies in the XY plane of the gear,
         with a tooth centered on the X axis. It is meant to be the one to mesh with.
 
     See Also
@@ -172,8 +169,6 @@ class HelixNominal(ToothNominal):
                 f"helix_angle has to be within +-90 deg (in radians): "
                 f"{self.helix_angle}."
             )
-        if not 0 <= self.anchor <= 1:
-            raise ValueError(f"anchor has to be between 0 and 1: {self.anchor}.")
 
     @property
     def transverse_module(self) -> float:

@@ -155,8 +155,6 @@ def test_tip_reduction_varies_along_width():
 def test_mods_validation():
     with pytest.raises(ValueError, match="acts on the addendum"):
         TipReduction(0.1, target=ProfileSlot.DEDENDUM)
-    with pytest.raises(ValueError, match="negative"):
-        TipReduction(-0.1)
     with pytest.raises(ValueError, match="sits in slot"):
         ProfileMods(dedendum=TipReduction(0.1))
     with pytest.raises(NotImplementedError):

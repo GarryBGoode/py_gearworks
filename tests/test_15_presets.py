@@ -96,7 +96,6 @@ def test_crowning_is_normal_to_the_flank():
         (SpurGear, dict(tip_fillet=0.1, tip_chamfer=0.1), ValueError),
         (SpurGear, dict(root_fillet=-0.1), ValueError),
         (SpurGear, dict(pressure_angle=20), ValueError),
-        (SpurGear, dict(thinning=1.0), ValueError),
         (SpurGear, dict(end_chamfer=0.6), ValueError),
         (HelicalGear, dict(helix_angle=PI / 2), ValueError),
         (BevelGear, dict(cone_angle=0), NotImplementedError),
@@ -279,7 +278,7 @@ OLD_CASES = {
 }
 
 
-@pytest.mark.parametrize("anchor", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("anchor", [-0.5, 0.0, 0.5, 1.0, 1.5])
 def test_anchor(anchor):
     """Solids lie on the anchor, which is also the origin of the placement."""
     kwargs = {"module": 2, "width": 10, "anchor": anchor}
@@ -299,10 +298,35 @@ def test_anchor(anchor):
     assert box.max.X == pytest.approx(5 + 10 * (1 - anchor), abs=1e-4)
 
 
-@pytest.mark.parametrize("anchor", [-0.1, 1.1])
-def test_anchor_range(anchor):
-    with pytest.raises(ValueError, match="anchor"):
-        SpurGear(12, anchor=anchor)
+def test_thinning_past_the_pitch_point():
+    """More than pi / 4: short teeth that end below the pitch circle."""
+    gear = SpurGear(20, 1, 4, thinning=1.0)
+    assert gear.section_at(0).heights().h_tip < 0
+    part = gear.build_part()
+    assert part.is_valid
+    assert part.volume < SpurGear(20, 1, 4, thinning=0.7).build_part().volume
+
+
+def test_negative_tip_reduction_does_nothing():
+    pointed = dict(module=1, width=2, profile_shift=0.8)
+    with pytest.warns(UserWarning, match="tip_reduction"):
+        gear = SpurGear(10, **pointed, tip_reduction=-0.1)
+    expected = SpurGear(10, **pointed, tip_reduction=0)
+    t = np.linspace(0, 1, 501)
+    for loop1, loop2 in zip(gear.boundary_at(0), expected.boundary_at(0), strict=True):
+        assert loop1(t) == pytest.approx(loop2(t))
+
+
+@pytest.mark.parametrize("spiral_angle", [0.0, 0.5])
+def test_negative_cone_angle(spiral_angle):
+    """Points down: the bottom is the small end, the hand of the spiral stays."""
+    gear = BevelGear(20, 1, 3, cone_angle=-PI / 2, spiral_angle=spiral_angle)
+    assert gear.section_at(1).scale > 1
+    assert gear.build_part().is_valid
+    low, high = (gear.section_at(w) for w in (0.49, 0.51))
+    # width along the cone and turn of the teeth around the axis
+    turn = (high.placement.yaw - low.placement.yaw) * 10 * gear.section_at(0.5).scale
+    assert turn / (0.02 * 3) == pytest.approx(np.tan(spiral_angle), abs=1e-3)
 
 
 @pytest.mark.parametrize("gear, ref, tol", OLD_CASES.values(), ids=OLD_CASES.keys())

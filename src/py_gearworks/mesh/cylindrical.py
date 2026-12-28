@@ -13,8 +13,10 @@ from py_gearworks.mesh.base import (
     GearMesh,
     aligned_traces,
     check_bias,
+    check_distance,
     direction_angle,
     mesh_yaw,
+    not_in_mesh,
 )
 from py_gearworks.mesh.tooth_form import cylindrical_backlash
 
@@ -98,6 +100,18 @@ class CylindricalMesh(GearMesh):
         x, y = distance * np.cos(phi), distance * np.sin(phi)
         relative = Placement(x=float(x), y=float(y), z=axial_offset, yaw=float(yaw))
         return self.gear1.placement * relative
+
+    def _mesh_frame(self) -> tuple[Placement, Placement]:
+        relative = _relative_placement(self.gear1, self.gear2)
+        distance = self.backlash.center_distance
+        actual = float(np.hypot(relative.x, relative.y))
+        check_distance(actual, distance, self.backlash.module)
+        phi = float(np.arctan2(relative.y, relative.x))
+        if self.backlash.has_ring:
+            # both centers are on the same side of the pitch point
+            phi, distance = phi + PI, -distance
+        frame = self.gear1.placement * Placement(yaw=phi)
+        return frame, Placement(x=distance, z=relative.z, yaw=PI)
 
     def _warn_ring_interference(self) -> None:
         """Warn if the pinion hits the teeth of the ring beside the mesh."""
@@ -256,6 +270,25 @@ class RackMesh(GearMesh):
             x=backlash.center_distance, y=travel, z=axial_offset, yaw=float(yaw)
         )
         return self.rack.placement * relative
+
+    def _mesh_frame(self) -> tuple[Placement, Placement]:
+        relative = _relative_placement(self.pinion, self.rack)
+        # the teeth of the rack point towards the pinion
+        to_rack = -relative.rotation_matrix()[:, 0]
+        distance = self.backlash.center_distance
+        actual = float(np.dot(relative.translation, to_rack))
+        check_distance(actual, distance, self.backlash.module)
+        phi = float(np.arctan2(to_rack[1], to_rack[0]))
+        frame = self.pinion.placement * Placement(yaw=phi)
+        return frame, Placement(x=distance, z=relative.z, yaw=PI)
+
+
+def _relative_placement(gear1: Gear, gear2: Gear) -> Placement:
+    """Placement of gear 2 in the frame of gear 1. Raises if it is tilted there."""
+    relative = gear1.placement.invert() * gear2.placement
+    if not np.isclose(relative.rotation_matrix()[2, 2], 1, rtol=0, atol=1e-9):
+        raise not_in_mesh()
+    return relative
 
 
 def _check_cylindrical(gear1: Gear, gear2: Gear) -> None:
