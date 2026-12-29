@@ -678,7 +678,10 @@ class AnalyticCurve(Curve):
                         lambda x: self.arc_length_at(x) - target[todo],
                         t[todo],
                         fprime=self.speed,
-                        tol=1e-14,
+                        # Above roundoff: if no element gets below it, the array
+                        # version raises even with disp=False. The last step is
+                        # quadratic, so the error is a lot smaller.
+                        tol=1e-12,
                         maxiter=100,
                         disp=False,
                     )

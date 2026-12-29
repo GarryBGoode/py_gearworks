@@ -82,7 +82,7 @@ write_to = "src/py_gearworks/_version.py"
 minversion = "6.0"
 addopts = "-ra -q --doctest-modules -m 'not slow'"
 markers = [
-    "slow: full cartesian parameter matrices, deselected by default; run manually with -m slow",
+    "slow: the matrix of gear pairs, deselected by default; run manually with -m slow",
 ]
 testpaths = ["tests"]
 pythonpath = "src"

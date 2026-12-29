@@ -368,6 +368,21 @@ def test_root_fillet_limited_to_what_fits(cls, z, params):
         assert cls(z, root_fillet=0.2, **params).nominal.root_fillet == 0.2
 
 
+@pytest.mark.parametrize("z", [30, 38, 45, 60, 65])
+@pytest.mark.parametrize("addendum", [0.5, 0.75, 0.8])
+def test_ring_with_short_teeth(z, addendum):
+    """The height past the tip is close to the base circle, where the flank turns."""
+    gear = SpurRingGear(z, width=3, addendum_coefficient=addendum)
+    assert gear.section_at(0.0).profile().profile().length > 0
+
+
+@pytest.mark.parametrize("z, gamma", [(34, 0.2686), (25, 0.2), (62, 0.3)])
+def test_bevel_with_small_cone_angle(z, gamma):
+    """The arc length of the root curve converges only down to roundoff."""
+    gear = BevelGear(z, width=2, cone_angle=2 * gamma)
+    assert gear.section_at(0.0).profile().profile().length > 0
+
+
 def test_only_tooth_count_is_positional():
     """The old gears had other parameters in second place."""
     with pytest.raises(TypeError, match="positional"):

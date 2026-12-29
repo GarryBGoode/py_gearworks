@@ -1,6 +1,7 @@
 """Tooth side generators of the engine (engine/flanks/)."""
 
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -75,6 +76,27 @@ def test_s_at_h_array_out_of_reach():
     side = crv.LineCurve([0.0, 0.0, 0.0], [0.0, 1.0, 0.0])
     with pytest.raises(ValueError, match="does not reach"):
         domain.s_at_h(side, np.array([0.0, 0.5]))
+
+
+@pytest.mark.parametrize("below_top", [1e-6, 0.01, 0.05, 0.5])
+def test_s_at_h_close_to_the_base_circle(below_top):
+    """The involute of a ring turns back at its base circle.
+
+    A flank that ends just below it reaches the heights in between, and nothing above.
+    """
+    ring = make_domain(-2 / 30, 0.0)
+    h_base = 15 * (1 - np.cos(ALPHA))
+    flank = InvoluteToothSide(ALPHA).gen_tooth_curve(
+        replace(ring, h_limits=replace(ring.h_limits, h_a=h_base - 0.16))
+    )
+    # generated a bit longer than the addendum
+    assert h_base - 0.07 < ring.h_of_s(flank, 1.0) < h_base - 0.05
+    h = h_base - below_top
+    s = ring.s_at_h(flank, h)
+    assert ring.h_of_s(flank, s) == pytest.approx(h, abs=1e-10)
+    assert ring.s_at_h(flank, np.array([0.0, h]))[1] == pytest.approx(s, abs=1e-6)
+    with pytest.raises(ValueError, match="does not reach"):
+        ring.s_at_h(flank, h_base + 1e-3)
 
 
 def test_bracketed_roots():

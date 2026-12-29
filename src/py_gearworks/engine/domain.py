@@ -7,7 +7,7 @@ depend on the tooth shape: hpv coordinates, phases, lines of constant h or p.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import brentq
+from scipy.optimize import brentq, minimize_scalar
 
 import py_gearworks.curves as crv
 import py_gearworks.functions as fn
@@ -445,7 +445,9 @@ class GearDomain:
 
         The curve is assumed monotone in h. If h is beyond the curve's ends, the
         bracket grows past [0, 1] and the result is an extension (s < 0 or s > 1),
-        using the curve's own extrapolation.
+        using the curve's own extrapolation. If the extension turns back before the
+        bracket closes (an involute at its base circle), the part up to the turning
+        point is searched.
 
         An end within `end_tol` of h counts as reaching it. A curve that ends at an h
         extremum (a trochoid at its lowest point) can't be extrapolated beyond it,
@@ -474,10 +476,18 @@ class GearDomain:
             # monotone: the target lies past the end that is closer to it
             if abs(fa) < abs(fb):
                 a -= width
-                fa = f(a)
+                f_old, fa = fa, f(a)
+                turned, outer, inner = abs(fa) > abs(f_old), a, 0.0
             else:
                 b += width
-                fb = f(b)
+                f_old, fb = fb, f(b)
+                turned, outer, inner = abs(fb) > abs(f_old), b, 1.0
+            if turned and fa * fb > 0:
+                # it went away again: there is a turning point in between
+                s_turn = _turning_point(f, inner, outer)
+                if f(s_turn) * f(inner) <= 0:
+                    return float(brentq(f, *sorted((s_turn, inner))))
+                break
             width *= 2
         raise ValueError(f"Tooth side does not reach h={h} within its extrapolation.")
 
@@ -505,7 +515,11 @@ class GearDomain:
             up = is_open & ~down
             a[down] -= width
             b[up] += width
+            f_old = np.where(down, fa, fb)
             f_new = f(np.where(down, a, b))
+            if np.any(is_open & (f_new * f_old > 0) & (np.abs(f_new) > np.abs(f_old))):
+                # turned back, the scalar search handles that
+                return np.array([self.s_at_h(curve, x, max_expand) for x in h])
             fa[down], fb[up] = f_new[down], f_new[up]
             width *= 2
         raise ValueError(
@@ -567,3 +581,19 @@ class GearDomain:
         if self.bend.kappa == 0 or self.gamma == 0:
             return crv.LineCurve(p0, p1)
         return crv.ArcCurve.from_2_point_center(p0=p0, p1=p1, center=self.center_sphere)
+
+
+def _turning_point(f, start, end) -> float:
+    """Where f gets closest to zero, or furthest past it, between start and end.
+
+    For an f that goes towards zero from start and turns back once. Good to about 1e-8,
+    the limit of a minimum search.
+    """
+    sign = 1 if f(start) > 0 else -1
+    result = minimize_scalar(
+        lambda s: sign * f(s),
+        bounds=sorted((start, end)),
+        method="bounded",
+        options={"xatol": 1e-10},
+    )
+    return float(result.x)

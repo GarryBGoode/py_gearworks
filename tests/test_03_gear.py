@@ -9,10 +9,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Parameter matrices of the presets: do pairs mesh, are solids valid.
+"""A quick selection of gears: do pairs mesh, are solids valid.
 
-The full matrices are marked slow, the curated subsets run by default. Cycloid bevels
-and inside bevels have no preset, they are put together from engine parts
+The full matrix is in test_26, for everything that has a preset. Cycloid bevels and
+inside bevels don't have one, they are only here, put together from engine parts
 (`engine_bevel`).
 """
 
@@ -70,47 +70,9 @@ def engine_bevel(nominal, cone_angle, spiral_angle=0.0):
 # --- do pairs mesh ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "num_teeth", [8, 13, 25, 62, 121]
-)  # range of teeth from low end to high-ish
-@pytest.mark.parametrize("module", [0.5, 2])  # test if module is used correctly
-@pytest.mark.parametrize("angle_ref", np.linspace(0, 1, 5))  # angle progression
-@pytest.mark.parametrize(
-    "root_fillet",
-    [-1, 0, 0.1, 0.4],  # negative value for undercut, only for this test though
-)
-@pytest.mark.parametrize("tip_fillet", [0, 0.1, 0.4])
-@pytest.mark.parametrize("conic", [False, True])
-@pytest.mark.parametrize("cycloid", [False, True])
-@pytest.mark.parametrize("profile_shift", [0, 0.3])
-@pytest.mark.slow
-def test_gear_intersect(
-    num_teeth,
-    module,
-    angle_ref,
-    root_fillet,
-    tip_fillet,
-    conic,
-    cycloid,
-    profile_shift,
-):
-    """Full cartesian matrix of check_gear_intersect()."""
-    check_gear_intersect(
-        num_teeth,
-        module,
-        angle_ref,
-        root_fillet,
-        tip_fillet,
-        conic,
-        cycloid,
-        profile_shift,
-    )
-
-
-# Curated subset of the test_gear_intersect matrix: every parameter value appears at
-# least once, plus the hard combinations (small z with undercut, bevel, cycloid).
+# Mostly the hard combinations: small z with undercut, bevel, cycloid.
 # fmt: off
-_INTERSECT_CURATED = [
+_PAIRS = [
     # num_teeth, module, angle_ref, root_fillet, tip_fillet, conic, cycloid, shift
     pytest.param(8, 2, 0.0, -1, 0.0, False, False, 0.3, id="inv-z8-undercut-shift"),
     pytest.param(13, 0.5, 0.25, 0.1, 0.1, False, False, 0, id="inv-z13-fillets"),
@@ -126,33 +88,6 @@ _INTERSECT_CURATED = [
     pytest.param(121, 0.5, 0.5, 0.4, 0.0, True, True, 0, id="cycbevel-z121-rootfillet"),
 ]
 # fmt: on
-
-
-@pytest.mark.parametrize(
-    "num_teeth, module, angle_ref, root_fillet, tip_fillet, conic, cycloid, "
-    "profile_shift",
-    _INTERSECT_CURATED,
-)
-def test_gear_intersect_curated(
-    num_teeth,
-    module,
-    angle_ref,
-    root_fillet,
-    tip_fillet,
-    conic,
-    cycloid,
-    profile_shift,
-):
-    check_gear_intersect(
-        num_teeth,
-        module,
-        angle_ref,
-        root_fillet,
-        tip_fillet,
-        conic,
-        cycloid,
-        profile_shift,
-    )
 
 
 def meshing_pair(
@@ -219,7 +154,12 @@ def teeth_towards(gear, target, n_teeth=5):
     return np.concatenate(points)
 
 
-def check_gear_intersect(
+@pytest.mark.parametrize(
+    "num_teeth, module, angle_ref, root_fillet, tip_fillet, conic, cycloid, "
+    "profile_shift",
+    _PAIRS,
+)
+def test_gear_intersect(
     num_teeth,
     module,
     angle_ref,
@@ -269,47 +209,10 @@ def check_gear_intersect(
 # --- solids -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("num_teeth", [8, 21, 55, 104])
-@pytest.mark.parametrize("module", [0.5, 2])  # test if module is used correctly
-@pytest.mark.parametrize("beta", [0, PI / 6])  # spiral angle
-# negative value for undercut, only for this test though
-@pytest.mark.parametrize("root_fillet", [-1, 0, 0.3])
-@pytest.mark.parametrize("height", [0.5, 1.5])
-@pytest.mark.parametrize("tip_fillet", [0, 0.25])
-@pytest.mark.parametrize("conic", [False, True])
-@pytest.mark.parametrize("cycloid", [False, True])
-@pytest.mark.parametrize("inside_ring", [False, True])
-@pytest.mark.slow
-def test_CAD(
-    num_teeth,
-    module,
-    beta,
-    height,
-    root_fillet,
-    tip_fillet,
-    conic,
-    cycloid,
-    inside_ring,
-):
-    """Full cartesian matrix of check_CAD()."""
-    check_CAD(
-        num_teeth,
-        module,
-        beta,
-        height,
-        root_fillet,
-        tip_fillet,
-        conic,
-        cycloid,
-        inside_ring,
-    )
-
-
-# Curated subset of the test_CAD matrix: every parameter value appears at least once,
-# with emphasis on combinations the gear cases (gear_cases.py) don't cover: helical
-# and cycloid rings, spiral bevels, cycloid bevels.
+# Mostly combinations the gear cases (gear_cases.py) don't cover: helical and cycloid
+# rings, spiral bevels, cycloid bevels.
 # fmt: off
-_CAD_CURATED = [
+_SOLIDS = [
     # num_teeth, module, beta, height, root_fillet, tip_fillet, conic, cycloid, ring
     pytest.param(8, 0.5, 0, 0.5, -1, 0, False, False, False, id="inv-z8-undercut"),
     pytest.param(21, 2, PI / 6, 1.5, 0.3, 0.25, False, False, False, id="helical-z21-fillets"),
@@ -325,35 +228,6 @@ _CAD_CURATED = [
 # fmt: on
 
 
-@pytest.mark.parametrize(
-    "num_teeth, module, beta, height, root_fillet, tip_fillet, conic, cycloid, "
-    "inside_ring",
-    _CAD_CURATED,
-)
-def test_CAD_curated(
-    num_teeth,
-    module,
-    beta,
-    height,
-    root_fillet,
-    tip_fillet,
-    conic,
-    cycloid,
-    inside_ring,
-):
-    check_CAD(
-        num_teeth,
-        module,
-        beta,
-        height,
-        root_fillet,
-        tip_fillet,
-        conic,
-        cycloid,
-        inside_ring,
-    )
-
-
 def make_gear(
     num_teeth,
     module,
@@ -365,7 +239,7 @@ def make_gear(
     cycloid,
     inside_ring,
 ):
-    """One gear of the test_CAD matrix."""
+    """One gear of test_CAD."""
     kwargs = dict(module=module, width=height, tip_fillet=tip_fillet)
     cone_angle = PI / 2
     if cycloid:
@@ -394,7 +268,12 @@ def make_gear(
     return HelicalGear(num_teeth, helix_angle=beta, **kwargs)
 
 
-def check_CAD(
+@pytest.mark.parametrize(
+    "num_teeth, module, beta, height, root_fillet, tip_fillet, conic, cycloid, "
+    "inside_ring",
+    _SOLIDS,
+)
+def test_CAD(
     num_teeth,
     module,
     beta,

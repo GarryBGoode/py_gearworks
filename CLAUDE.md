@@ -58,16 +58,19 @@ test content.
 Examples use `ocp_vscode` for viewing.
 
 ## Testing
-The default run deselects the `slow` marker: the full cartesian matrices in
-`test_03_gear.py` and `test_04_cr.py` (~6500 tests, 20~30 min locally). Curated
-subsets of them and the geometry snapshots run by default.
+The default run deselects the `slow` marker: the matrix of gear pairs in
+`test_26_pair_matrix.py` (~2100 pairs, 13 min locally). A small selection of gears
+(`test_03_gear.py`) and the geometry snapshots run by default.
 
-- Default (curated matrices, snapshots, examples, doctests; ~1 min): `pytest -n auto`.
+- Default (selected gears, snapshots, examples, doctests; ~1 min): `pytest -n auto`.
   Fine as a routine check after a change.
 - Targeted: run only the file or test for the area touched, e.g.
   `pytest tests/test_06_snapshot.py -n auto` (geometry snapshots, ~35 s).
-- Slow matrices: `pytest -m slow -x -n auto`. Manual only, when asked or before a
-  merge. Not run in CI for now.
+- Slow matrix: `pytest -m slow -n auto`. Manual only, when asked or before a merge. Not
+  run in CI for now. Every pair turns through one pitch, the overlap or gap between the
+  flanks is measured (`tests/pair_checks.py`) on the exact profiles and on the solids.
+  A failure says in words what is wrong and prints the pair to reproduce it.
+  Documented limits of the library skip.
 - Representative gears live in `tests/gear_cases.py`; reuse them instead of defining
   gears inline. Run it directly to view all cases in ocp_vscode.
 - Snapshots (`tests/snapshots/`): regenerate with
