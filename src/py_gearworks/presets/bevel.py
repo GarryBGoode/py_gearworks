@@ -15,6 +15,7 @@ from py_gearworks.paramaps import (
     crowning_paramap,
     profile_shift_paramap,
     spiral_bevel_paramap,
+    constant_height_paramap,
 )
 from py_gearworks.presets.common import (
     InvoluteNominal,
@@ -33,26 +34,27 @@ class BevelNominal(InvoluteNominal):
     measured along the pitch cone.
     The pressure angle is the normal one, at the middle of the width: it only differs
     from the transverse one with a spiral angle.
-
-    Attributes
-    ----------
-    cone_angle : float
-        Full angle of the pitch cone, radians. The cone angles of a pair add up to
-        twice the shaft angle. PI is a crown gear. Negative: the cone points down, with
-        the apex below the gear. `BevelMesh` doesn't support that yet.
-    spiral_angle : float
-        Spiral angle at the middle of the width, radians. A mating gear has the
-        opposite sign.
-    trace_curvature : float
-        Curvature of the tooth trace on the unrolled pitch cone, module / radius. 0 is
-        a straight line: a straight bevel, or a skew bevel with a spiral angle. Spiral
-        bevels normally have it with the sign of the spiral angle, a mating gear has
-        the opposite sign.
     """
 
     cone_angle: float = PI / 2
+    """Full angle of the pitch cone, radians.
+
+    The cone angles of a pair add up to twice the shaft angle. PI is a crown gear.
+    Negative: the cone points down, with the apex below the gear. `BevelMesh` doesn't
+    support that yet.
+    """
     spiral_angle: float = 0.0
+    """Spiral angle at the middle of the width, radians.
+
+    A mating gear has the opposite sign.
+    """
     trace_curvature: float = 0.0
+    """Curvature of the tooth trace on the unrolled pitch cone, module / radius.
+
+    0 is a straight line: a straight bevel, or a skew bevel with a spiral angle. Spiral
+    bevels normally have it with the sign of the spiral angle, a mating gear has the
+    opposite sign.
+    """
 
     def __post_init__(self):
         super().__post_init__()
@@ -77,9 +79,69 @@ class BevelNominal(InvoluteNominal):
 class BevelGear(PresetGear):
     """Bevel gear with straight, skew or circular spiral teeth, octoid flanks.
 
-    The parameters are described in InvoluteNominal and BevelNominal, they are kept in
-    ``nominal``. Lengths are module coefficients, except the width. The teeth taper
-    towards the apex, and the end faces are spherical.
+    The parameters are kept in ``nominal``. Lengths are module coefficients, except the
+    width. The teeth taper towards the apex, and the end faces are spherical.
+
+    Parameters
+    ----------
+    number_of_teeth : int
+        Whole number, at least 1.
+    module : float
+        Size of the teeth, a real length. The transverse module at the bottom (w = 0):
+        the large end, or the small end with a negative cone angle.
+    width : float
+        Face width along the pitch cone, a real length (not a module coefficient).
+    cone_angle : float
+        Full angle of the pitch cone, radians. The cone angles of a pair add up to twice
+        the shaft angle. PI is a crown gear. Negative: the cone points down, with the
+        apex below the gear. `BevelMesh` doesn't support that yet.
+    spiral_angle : float
+        Spiral angle at the middle of the width, radians. A mating gear has the opposite
+        sign.
+    trace_curvature : float
+        Curvature of the tooth trace on the unrolled pitch cone, module / radius. 0 is a
+        straight line: a straight bevel, or a skew bevel with a spiral angle. Spiral
+        bevels normally have it with the sign of the spiral angle, a mating gear has the
+        opposite sign.
+    pressure_angle : float
+        Normal pressure angle at the middle of the width, radians. It only differs from
+        the transverse one with a spiral angle.
+    profile_shift : float
+        Profile shift coefficient x. Positive moves the teeth outwards and makes them
+        thicker, which also reduces undercut. The shifts of a pair should add up to 0.
+    addendum_coefficient : float
+        Tooth height above the pitch circle, before any profile shift. Module
+        coefficient.
+    dedendum_coefficient : float
+        Tooth depth below the pitch circle, before any profile shift. Module
+        coefficient.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for backlash.
+        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too.
+    root_fillet : float or None
+        None: the root a rack cutter generates, with undercut on small gears. A radius
+        (module coefficient): a plain flank down to the root with a fillet, 0 leaves the
+        corner sharp. No undercut then, small gears may interfere with their mate.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none. Module coefficient.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
+        with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross. Module
+        coefficient. Negative values do nothing, with a warning.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width. Measured
+        along its normal. Module coefficient.
+    constant_height : bool
+        True: the teeth have the same height along the whole width, instead of getting
+        lower towards the apex. Experimental: the surface fit isn't reliable yet, the
+        solid can deviate visibly.
+    placement : Placement or None
+        Position and orientation of the gear. None: at the origin, with its axis along
+        Z.
 
     Examples
     --------
@@ -92,9 +154,9 @@ class BevelGear(PresetGear):
     def __init__(
         self,
         number_of_teeth: int,
+        *,
         module: float = 1.0,
         width: float = 1.0,
-        *,
         cone_angle: float = PI / 2,
         spiral_angle: float = 0.0,
         trace_curvature: float = 0.0,
@@ -108,6 +170,7 @@ class BevelGear(PresetGear):
         tip_chamfer: float = 0.0,
         tip_reduction: float = 0.1,
         crowning: float = 0.0,
+        constant_height: bool = False,
         placement: Placement | None = None,
     ):
         nominal = BevelNominal(
@@ -130,7 +193,7 @@ class BevelGear(PresetGear):
         )
         beta = spiral_angle
         alpha_t = bgm.transverse_pressure_angle(pressure_angle, beta)
-        pitch = PitchSurface.cone(2 / number_of_teeth, nominal.gamma, width / module)
+        PS = PitchSurface.cone(2 / number_of_teeth, nominal.gamma, width / module)
         section = tooth_section(
             nominal,
             gear_domain(nominal, nominal.gamma),
@@ -139,14 +202,16 @@ class BevelGear(PresetGear):
             alpha=alpha_t,
         )
         law = (
-            pitch.gen_paramap()
-            + spiral_bevel_paramap(beta, pitch, trace_curvature)
+            PS.gen_paramap()
+            + spiral_bevel_paramap(beta, PS, trace_curvature)
             + profile_shift_paramap(profile_shift, alpha_t, nominal.generated_root)
             # crowning / cos(alpha_n) is an arc across the teeth, / cos(beta) puts it
             # on the pitch circle
-            + crowning_paramap(crowning / np.cos(beta), pressure_angle, pitch)
+            + crowning_paramap(crowning / np.cos(beta), pressure_angle, PS)
         )
-        super().__init__(nominal, pitch, section, law, module, placement)
+        if constant_height:
+            law += constant_height_paramap(PS)
+        super().__init__(nominal, PS, section, law, module, placement)
 
     def mesh_to(
         self, other: Gear, direction: np.ndarray = RIGHT, bias: float = 0.0
@@ -159,6 +224,7 @@ class BevelGear(PresetGear):
         Parameters
         ----------
         other : Gear
+            The bevel gear to mesh with.
         direction : np.ndarray
             Shape (3,). From the other gear to the pitch point, world coordinates.
         bias : float

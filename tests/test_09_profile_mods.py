@@ -243,27 +243,6 @@ def test_root_fillet_eats_base_circle_connector():
     assert profile.primary.length < plain.length - plain.curves[0].length
 
 
-@pytest.mark.parametrize("z", [20, 12])
-def test_fillets_match_old_core(z):
-    """Same fillets as the old SpurGear without undercut (dedendum 1.2)."""
-    from py_gearworks.wrapper import SpurGear
-
-    old = SpurGear(
-        number_of_teeth=z, enable_undercut=False, root_fillet=0.3, tip_fillet=0.1
-    )
-    old_tooth = old.gearcore.curve_gen_at_z(0).tooth_curve.get_segments()
-    old_root, old_tip = old_tooth[0], old_tooth[-1]
-
-    limits = HLimits(h_a=1.0, h_d=-1.2, h_o=-3.0)
-    mods = ProfileMods.symmetric(tip=Fillet(0.1, TIP), root=Fillet(0.3, ROOT))
-    section = make_section(2 / z, 0.0, limits=limits, mods=mods)
-    profile = section.profile()  # center frame, unit module
-    new_root = profile.primary_root.transformed(section.domain.bend.motion_center(-1))
-    for old_arc, new_arc in ((old_root, new_root), (old_tip, profile.primary_tip)):
-        np.testing.assert_allclose(old_arc(0), new_arc(0), atol=1e-7)
-        np.testing.assert_allclose(old_arc(1), new_arc(1), atol=1e-7)
-
-
 def test_half_rule():
     with pytest.raises(NotImplementedError, match="Up to half"):
         make_section(

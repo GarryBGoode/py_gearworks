@@ -375,6 +375,74 @@ recomputing everything. The answer has four parts.
 
 ### 2.5 Pairs, trains and positioning
 
+#### Targets and results  [decided 2026-12-29, implemented for all pairs and planetary sets]
+
+**A pair is the one object the user works with. Inputs are set in `pair.targets`,
+everything else on the pair is a result.** It connects the technical parts (geometry,
+backlash, contact, later strength and efficiency), and doesn't calculate itself.
+
+*Why:* pairs were first made from finished gears. When they became parameter sets, the
+first version stayed below as `mesh/`, and showed through: the center distance was at
+`pair.mesh().backlash.center_distance`, while `pair.center_distance` was an input, None by
+default.
+
+```python
+pair = SpurGearPair((12, 23), module=3, backlash=0.1)   # the inputs, kept in targets
+pair.targets.center_distance = 53
+pair.center_distance, pair.ratio, pair.thinning          # basic results
+pair.backlash.normal                                     # results by topic
+pair.contact.transverse_ratio()
+pair.gears(), pair.build_parts()
+pair.strength(load, materials)                           # later
+```
+
+- **All inputs are in `targets`**, not only those that can also be a result. Which ones
+  depend on each other will change (thinning, backlash and center distance now, profile
+  shift later). Asked and actual values can then have the same name.
+- **Results are grouped by topic**, not by type of data (numbers, curves, CAD): otherwise
+  the contact ratio, the path of contact and its CAD curve are in three places. What makes
+  build123d objects starts with `build_`, as on the gears.
+- **No `update()`.** Setting a target only stores it. Reading a result calculates again if
+  a target has changed since. The pair compares values for that, because
+  `targets.profile_shift[0] = 0.3` can't be noticed when it happens. Errors come when
+  reading, so several targets can be changed together. The constructor checks at once.
+- Slow calculations (CAD, later strength) are methods, and only run when called.
+- **Results that were read don't change**, so the ones before and after a change can be
+  compared. `gears()` makes new gears on every call.
+- **`mesh/` is the layer below**, for finished gears of any origin. The user only needs it
+  for modified gears, or gears made from engine parts.
+- Inputs are defined once, in the targets dataclass. The constructor of the pair takes its
+  signature from there (`inputs_of`), checked with pyright, which VS Code uses.
+- **Curves are found by name, in dataclasses**: `gear.circles(w).tip`,
+  `pair.contact.curves(w).circles[0].tip`, `.common.path_of_contact[0]`. The `build_`
+  versions (`gear.build_circles(w)`, `pair.build_contact_curves(w)`) have the same
+  structure with build123d objects, and `compound()` for all of them together. What
+  depends on both gears is in `common`, so also the operating pitch circles
+  (`.common.operating_pitch[0]`): they come from the center distance.
+- `GearStage` is the common base for pairs and planetary sets.
+
+Steps:
+
+1. [done 2026-12-29] `pairs/stage.py` (`GearStage`, `PairStage`), `pairs/results.py`,
+   `SpurGearTargets`. Tests in test_25.
+2. [done 2026-12-29] Try it out, then decide.
+3. [done 2026-12-29] The other pairs, one targets class each (`HelicalGearTargets`, ...).
+   `PairStage` is `GearPair` now. `InvolutePair` has the results that need a line of
+   action or a free center distance. Backlash of cycloids and bevels: `BacklashValues`,
+   the views that every tooth form has. `pair.mesh()` is gone.
+4. [done 2026-12-29] Planetary sets. What belongs to one mesh is in `sun_planet` and
+   `planet_ring`: `MeshResults` without targets, since the planet is in both. A pair is a
+   `GearStage` that has the `MeshResults` itself. `bias` turns the planets only, sun, ring
+   and carrier stay. At 1 a planet touches where it has less play.
+5. [open] Move `center_distance` and `working_pressure_angle` from `Backlash` to the mesh.
+   They describe the mesh, and `PlanetaryMesh` already has `center_distance`.
+6. [open] Where materials and loads go when strength comes: arguments, or targets.
+
+The rest of this section describes the pairs before this. It still holds for how gears are
+generated. For where inputs and results are, the list above replaces it.
+
+#### Pairs as parameter sets
+
 **A pair holds parameters and generates its gears** [decided 2026-12-27, implemented].
 Before, a pair was made from two finished gears, and iterating meant making new gears and
 new pairs. Now: parameters -> pair -> gears, backlash, CAD parts.
@@ -450,10 +518,12 @@ mesh/                    finished gears
   planetary.py           PlanetaryMesh: sun-planet and planet-ring at one distance
   bevel.py               BevelMesh
 pairs/                   parameters that generate gears
-  base.py                GearParameters, GearPair, PerGear
+  base.py                GearParameters, PairTargets, PerGear
+  stage.py               GearStage, GearPair: targets and results
+  results.py             MeshResults, and by topic: BacklashValues, Contact, ...
   involute.py            Spur and Helical: ...GearPair, ...RackPair, ...RingPair
   cycloid.py             CycloidGearPair, CycloidRingPair
-  bevel.py               BevelGearPair
+  bevel.py               BevelGearPair, each pair with its ...Targets
   planetary.py           PlanetarySet: SpurPlanetarySet, HelicalPlanetarySet, ...
 ```
 
@@ -556,8 +626,9 @@ that solve for the center distance, so the values can't contradict each other.
    Decided: no `analysis/` registry yet, it comes with the first real analysis (2.6).
    Naming: *line of action* is base circle to base circle, *path of contact* is the
    part where the teeth touch (the old `generate_line_of_contact`).
-10. [open] Overlap ratio along the width. The old `get_contact_ratio` has it, needed for
-    parity.
+10. [postponed 2026-12-28] Overlap ratio along the width. The old `get_contact_ratio` has
+    it. It is a 3D feature: not before the migration is done (TODO "3D contact
+    features").
 
 **`GearTrain`**: a many-gear system. The simple planetary set is done without it (above),
 later compound trains, differentials, split-ring planetaries.
@@ -878,6 +949,9 @@ Every milestone has a definition of done that includes documentation (section 6.
 - **M3.5. Finish the new API before strength.** [2026-12-27: the content is decided, the
   order is proposed] Includes what is left of M3 and M5. The old code is needed as the
   reference for speed and geometry, so it is retired after those are checked.
+  Steps 2 to 6 in detail, with the parity list and the open decisions:
+  [RETIREMENT_PLAN.md](RETIREMENT_PLAN.md) (2026-12-28, proposed). It puts the examples
+  and docs before the switch.
   1. *M3 cleanup and architecture review*, as listed in M3. Also the package list in
      `pyproject.toml` (TODO.md "Subpackages probably missing").
   2. *Parity.* What the old API can do and the new one can't yet: inside rings (preset,

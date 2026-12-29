@@ -1,7 +1,8 @@
 # Our surface fit vs. build123d / OCCT construction (2026-11-22)
 
-One experiment, so the numbers are indicative. Script:
-`scripts/cad_kernel_comparison.py`.
+One experiment, so the numbers are indicative. The script was written for the old engine
+and `OCP`, and was deleted on 2026-12-28. A new one will be made later. The old one is in
+the git history: `git show 2c1bf96:scripts/cad_kernel_comparison.py`.
 
 ## Setup
 - Gear: `spur_z6_sharp` parameters (z = 6, sharp rack, deep undercut), helical with

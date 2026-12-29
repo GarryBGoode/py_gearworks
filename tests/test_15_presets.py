@@ -7,15 +7,21 @@ import numpy as np
 import pytest
 
 import py_gearworks.gearmath.basic_gearmath as bgm
-import py_gearworks.wrapper as old
-from py_gearworks.conv_spline import fit_bezier_rows
 from py_gearworks.defs import PI
 from py_gearworks.engine import Chamfer, Fillet, GearDomain, Placement
 from py_gearworks.fit_defs import SurfaceFitOptions
 from py_gearworks.output import cad
+from py_gearworks.output.bezier_surface import fit_bezier_rows
 from py_gearworks.output.spline import WidthSampling, fit_gear
 from py_gearworks.paramaps import crowning_paramap
-from py_gearworks.presets import BevelGear, HelicalGear, SpurGear
+from py_gearworks.presets import (
+    BevelGear,
+    CycloidGear,
+    HelicalGear,
+    SpurGear,
+    SpurRack,
+    SpurRingGear,
+)
 from py_gearworks.presets.common import VARYING_PROFILE_FIT
 
 BETA = np.radians(30)
@@ -51,10 +57,10 @@ def test_external_domain_fits_small_gears(z, h_d):
 def test_thinning_is_arc_length():
     """Off each side, in modules: also in the normal section of helical teeth."""
     for cls in (SpurGear, HelicalGear, BevelGear):
-        full, thin = cls(20, 2), cls(20, 2, thinning=0.05)
+        full, thin = cls(20, module=2), cls(20, module=2, thinning=0.05)
         a, b = (g.section.primary_side.half_thickness for g in (full, thin))
         assert a - b == pytest.approx(0.05)
-    helical = HelicalGear(20, 2, helix_angle=BETA, thinning=0.05)
+    helical = HelicalGear(20, module=2, helix_angle=BETA, thinning=0.05)
     arc_t = 0.05 * helical.scale
     assert arc_t * np.cos(BETA) == pytest.approx(0.05 * 2)
 
@@ -80,8 +86,8 @@ def test_cutter_follows_dedendum(cls):
 
 def test_crowning_is_normal_to_the_flank():
     """The flank recedes by the crowning along the normal of the tilted flank."""
-    plain = HelicalGear(20, 2, 10, helix_angle=BETA)
-    gear = HelicalGear(20, 2, 10, helix_angle=BETA, crowning=0.01)
+    plain = HelicalGear(20, module=2, width=10, helix_angle=BETA)
+    gear = HelicalGear(20, module=2, width=10, helix_angle=BETA, crowning=0.01)
     a, b = (g.section_at(0).primary_side.half_thickness for g in (plain, gear))
     arc_t = (a - b) * gear.scale
     alpha_t = gear.pressure_angle_t
@@ -119,14 +125,20 @@ def test_non_integer_tooth_count_not_implemented():
 def test_sampling():
     assert SpurGear(20).width_sampling() == WidthSampling()
     assert SpurGear(20, crowning=0.01).width_sampling().n_points_vert == (3,)
-    chamfered = SpurGear(20, 2, 10, end_chamfer=0.25).width_sampling()
+    chamfered = SpurGear(20, module=2, width=10, end_chamfer=0.25).width_sampling()
     np.testing.assert_allclose(chamfered.stations, (0, 0.05, 0.95, 1))
     assert chamfered.n_points_vert == (2, 2, 2)
-    both = SpurGear(20, 2, 10, end_chamfer=0.25, crowning=0.01).width_sampling()
+    both = SpurGear(
+        20, module=2, width=10, end_chamfer=0.25, crowning=0.01
+    ).width_sampling()
     assert both.n_points_vert == (2, 3, 2)
     # on top of the rows the helix needs
-    helix = HelicalGear(20, 2, 10).width_sampling().n_points_vert
-    crowned = HelicalGear(20, 2, 10, crowning=0.01).width_sampling().n_points_vert
+    helix = HelicalGear(20, module=2, width=10).width_sampling().n_points_vert
+    crowned = (
+        HelicalGear(20, module=2, width=10, crowning=0.01)
+        .width_sampling()
+        .n_points_vert
+    )
     assert crowned == tuple(n + 1 for n in helix)
     herringbone = HelicalGear(20, width=10, herringbone=True).width_sampling()
     assert herringbone.stations == (0, 0.5, 1)
@@ -134,11 +146,11 @@ def test_sampling():
 
 def test_width_law_can_be_extended():
     """A paramap stacked on a finished gear is the same as the parameter."""
-    stacked = SpurGear(20, 2, 10)
+    stacked = SpurGear(20, module=2, width=10)
     stacked.width_law += crowning_paramap(
         0.01, stacked.pressure_angle_t, stacked.pitch_surface
     )
-    gear = SpurGear(20, 2, 10, crowning=0.01)
+    gear = SpurGear(20, module=2, width=10, crowning=0.01)
     for w in (0, 0.3, 0.5):
         a, b = stacked.section_at(w), gear.section_at(w)
         assert a.primary_side.half_thickness == pytest.approx(
@@ -152,12 +164,12 @@ def test_width_law_can_be_extended():
 
 SPIRAL = dict(spiral_angle=0.6, trace_curvature=0.07)
 SOLIDS = {
-    "spur_z6_shift": (SpurGear(6, 2, 10, profile_shift=0.4), 1e-4),
+    "spur_z6_shift": (SpurGear(6, module=2, width=10, profile_shift=0.4), 1e-4),
     "spur_tip_chamfer": (SpurGear(20, width=5, tip_chamfer=0.1, root_fillet=0), 1e-4),
     "spur_crowned": (SpurGear(20, width=5, crowning=0.02), 1e-4),
     # the chamfer segments miss the fit tolerance, see TODO.md. z=16 and z=30 didn't
     # sew with 3 rows in them.
-    "spur_end_chamfer": (SpurGear(16, 2, 10, end_chamfer=0.25), 1e-3),
+    "spur_end_chamfer": (SpurGear(16, module=2, width=10, end_chamfer=0.25), 1e-3),
     "helical_end_chamfer": (HelicalGear(30, width=5, end_chamfer=0.25), 1e-3),
     "helical_all": (
         HelicalGear(
@@ -206,7 +218,7 @@ def test_crowned_spiral_bevel():
     142% of its volume while still being valid.
     """
     spiral = dict(spiral_angle=np.radians(35), trace_curvature=0.1)
-    gear = BevelGear(16, 2, 6, crowning=0.1, **spiral)
+    gear = BevelGear(16, module=2, width=6, crowning=0.1, **spiral)
     data = fit_gear(gear, gear.width_sampling(), VARYING_PROFILE_FIT)
     # the undercut, primary[0], is trimmed a bit differently in each slice
     flank = data.loops[0].labels.index("primary[1]@0")
@@ -215,7 +227,7 @@ def test_crowned_spiral_bevel():
     assert np.ptp(weights, axis=0).max() < 1e-4
     solid = cad.gear_solid(data)
     plain = cad.gear_solid(
-        fit_gear(BevelGear(16, 2, 6, **spiral), gear.width_sampling())
+        fit_gear(BevelGear(16, module=2, width=6, **spiral), gear.width_sampling())
     )
     assert cad.is_valid(solid)
     assert 0.95 * plain.volume < solid.volume < plain.volume
@@ -235,47 +247,11 @@ def test_surface_fit_keeps_slices_apart(caplog):
 
 
 def test_placement():
-    gear = SpurGear(20, 2, 5, placement=Placement(x=100, z=3))
+    gear = SpurGear(20, module=2, width=5, placement=Placement(x=100, z=3))
     box = gear.build_part().bounding_box()
     assert box.min.Z == pytest.approx(3)
     assert box.max.Z == pytest.approx(8)
     assert box.max.X == pytest.approx(100 + 22, rel=1e-6)
-
-
-SHIFTED = dict(module=2, profile_shift=-0.2)
-HELIX = dict(module=2, helix_angle=0.4)
-OLD_CASES = {
-    "spur_shift": (
-        SpurGear(12, width=5, **SHIFTED),
-        lambda: old.SpurGear(12, height=5, **SHIFTED),
-        1e-6,
-    ),
-    "spur_fillets": (
-        SpurGear(20, width=5, root_fillet=0.3, tip_fillet=0.1),
-        lambda: old.SpurGear(
-            20, height=5, enable_undercut=False, root_fillet=0.3, tip_fillet=0.1
-        ),
-        1e-6,
-    ),
-    "helical_shift": (
-        HelicalGear(12, width=10, profile_shift=0.2, **HELIX),
-        lambda: old.HelicalGear(12, height=10, profile_shift=0.2, **HELIX),
-        1e-6,
-    ),
-    # the old fillet radius is a coefficient of the transverse module
-    "helical_fillet": (
-        HelicalGear(20, width=10, root_fillet=0.3, **HELIX),
-        lambda: old.HelicalGear(
-            20, height=10, enable_undercut=False, root_fillet=0.3 * np.cos(0.4), **HELIX
-        ),
-        1e-6,
-    ),
-    "bevel": (
-        BevelGear(30, 1.5, 3, root_fillet=0),
-        lambda: old.BevelGear(30, module=1.5, height=3, enable_undercut=False),
-        1e-4,
-    ),
-}
 
 
 @pytest.mark.parametrize("anchor", [-0.5, 0.0, 0.5, 1.0, 1.5])
@@ -300,11 +276,13 @@ def test_anchor(anchor):
 
 def test_thinning_past_the_pitch_point():
     """More than pi / 4: short teeth that end below the pitch circle."""
-    gear = SpurGear(20, 1, 4, thinning=1.0)
+    gear = SpurGear(20, module=1, width=4, thinning=1.0)
     assert gear.section_at(0).heights().h_tip < 0
     part = gear.build_part()
     assert part.is_valid
-    assert part.volume < SpurGear(20, 1, 4, thinning=0.7).build_part().volume
+    assert (
+        part.volume < SpurGear(20, module=1, width=4, thinning=0.7).build_part().volume
+    )
 
 
 def test_negative_tip_reduction_does_nothing():
@@ -320,7 +298,9 @@ def test_negative_tip_reduction_does_nothing():
 @pytest.mark.parametrize("spiral_angle", [0.0, 0.5])
 def test_negative_cone_angle(spiral_angle):
     """Points down: the bottom is the small end, the hand of the spiral stays."""
-    gear = BevelGear(20, 1, 3, cone_angle=-PI / 2, spiral_angle=spiral_angle)
+    gear = BevelGear(
+        20, module=1, width=3, cone_angle=-PI / 2, spiral_angle=spiral_angle
+    )
     assert gear.section_at(1).scale > 1
     assert gear.build_part().is_valid
     low, high = (gear.section_at(w) for w in (0.49, 0.51))
@@ -329,12 +309,66 @@ def test_negative_cone_angle(spiral_angle):
     assert turn / (0.02 * 3) == pytest.approx(np.tan(spiral_angle), abs=1e-3)
 
 
-@pytest.mark.parametrize("gear, ref, tol", OLD_CASES.values(), ids=OLD_CASES.keys())
-def test_matches_old_wrapper(gear, ref, tol):
+@pytest.mark.parametrize("cls", [SpurGear, HelicalGear])
+@pytest.mark.parametrize("params", [{}, {"profile_shift": 0.3, "thinning": 0.03}])
+def test_dedendum_limited_to_pointed_cutter(cls, params):
+    """A generated root is not deeper than the point of the cutter's teeth."""
+    limit = (PI / 4 + params.get("thinning", 0)) / np.tan(np.radians(20))
+    with pytest.warns(UserWarning, match="come to a point") as record:
+        gear = cls(8, dedendum_coefficient=limit + 0.2, **params)
+    assert record[0].filename.lower() == __file__.lower()
+    assert gear.nominal.dedendum_coefficient == pytest.approx(limit)
+    # the sides of the gap meet at the root
+    dedendum = gear.section_at(0).profile().dedendum
+    assert not dedendum.active or dedendum.length < 1e-6
+    assert gear.build_part().is_valid
+
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        part_old = ref().build_part()
-    part = gear.build_part()
-    assert part.volume == pytest.approx(part_old.volume, rel=tol)
-    difference = (part - part_old).volume + (part_old - part).volume
-    assert difference < tol * part.volume
+        warnings.simplefilter("error")
+        assert cls(8, dedendum_coefficient=2.1).nominal.dedendum_coefficient == 2.1
+        # no cutter without a generated root
+        plain = cls(30, dedendum_coefficient=limit + 0.2, root_fillet=0)
+    assert plain.nominal.dedendum_coefficient == limit + 0.2
+
+
+@pytest.mark.parametrize(
+    "cls, z, params",
+    [
+        (SpurGear, 20, {}),
+        (HelicalGear, 20, {"helix_angle": 0.4, "width": 4, "end_chamfer": 0.1}),
+        (SpurRingGear, 12, {}),
+        (SpurRack, 5, {}),
+        (BevelGear, 20, {"crowning": 0.02}),
+        (CycloidGear, 12, {}),
+    ],
+)
+def test_root_fillet_limited_to_what_fits(cls, z, params):
+    """A root fillet that is too large for the gap is reduced, with a warning."""
+    with pytest.warns(UserWarning, match="doesn't fit between the teeth") as record:
+        gear = cls(z, root_fillet=0.9, **params)
+    ours = [r for r in record if "doesn't fit" in str(r.message)]
+    assert len(ours) == 1
+    assert ours[0].filename.lower() == __file__.lower()
+
+    limit = gear.nominal.root_fillet
+    assert 0.2 < limit < 0.9
+    mods = gear.section.mods
+    unit = np.cos(params.get("helix_angle", 0))
+    assert mods.primary_root.radius == pytest.approx(limit * unit)
+    assert mods.secondary_root.radius == pytest.approx(limit * unit)
+    # next to nothing is left of the root land, but enough for a solid
+    lands = [gear.section_at(w).profile_unit().dedendum.length for w in (0, 0.5, 1)]
+    assert 0.01 <= min(lands) < 0.02
+    assert gear.build_part().is_valid
+
+    # the limited radius fits as it is
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*doesn't fit")
+        assert cls(z, root_fillet=limit, **params).nominal.root_fillet == limit
+        assert cls(z, root_fillet=0.2, **params).nominal.root_fillet == 0.2
+
+
+def test_only_tooth_count_is_positional():
+    """The old gears had other parameters in second place."""
+    with pytest.raises(TypeError, match="positional"):
+        SpurGear(20, 2)

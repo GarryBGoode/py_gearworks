@@ -139,19 +139,19 @@ CURVE_ABBREV = {
     "CycloidConicCurve": "ccyc",
     "ArcCurve": "arc",
 }
-TOOTH_ROLES = {"rd", "tooth", "ra", "mirror"}  # drawn in the profile views
+OTHER_SIDE = {"secondary", "secondary_tip", "secondary_root"}  # mirror images
 
 
 # --- data -------------------------------------------------------------------------
 
 
 def curve_type(label):
-    """'tooth[1].InvoluteCurve[undercut]' -> 'InvoluteCurve[undercut]'."""
+    """'primary[1].InvoluteCurve[undercut]' -> 'InvoluteCurve[undercut]'."""
     return label.split(".", 1)[1]
 
 
 def role(label):
-    """'tooth[1].InvoluteCurve' -> 'tooth'."""
+    """'primary[1].InvoluteCurve' -> 'primary'."""
     return label.split(".", 1)[0].split("[")[0]
 
 
@@ -196,15 +196,15 @@ def collect_gear(gear, name, purpose="", known_issue=""):
     Parameters
     ----------
     gear
-        A wrapper gear (``SpurGear``, ``BevelGear``, ...), not yet built.
+        A preset gear (``SpurGear``, ``BevelGear``, ...).
     name, purpose, known_issue : str
         Shown on the pages.
 
     Returns
     -------
     dict
-        ``fit_metrics.measure_builder`` output plus build information and the
-        shapes of z segment 0, first level.
+        ``fit_metrics.measure_fit`` output plus build information and the shapes at
+        the bottom, the first slice of width segment 0.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -212,21 +212,23 @@ def collect_gear(gear, name, purpose="", known_issue=""):
             start = time.perf_counter()
             gear.build_part()
             build_time = time.perf_counter() - start
-        report = fm.measure_builder(gear.builder)
-    b = gear.builder
+        data = rec.data
+        report = fm.measure_fit(gear, data)
     report.update(
         name=name,
         purpose=purpose,
         known_issue=known_issue,
         optimizer=rec.summary(),
         build_time=build_time,
-        n_points_vert=int(b.n_points_vert),
-        n_slices=int(b.n_z_tweens),
-        z_vals=[float(z) for z in b.z_vals],
-        z_levels=[[float(z) for z in zl] for zl in b.z_levels],
+        n_points_vert=list(data.sampling.n_points_vert),
+        n_slices=[len(levels) for levels in data.levels],
+        stations=list(data.sampling.stations),
+        levels=[levels.tolist() for levels in data.levels],
     )
-    segments = fm.paired_segments(b.gear_stacks[0][0], b.spline_profile_stacks[0][0])
-    sphere = fm.profile_sphere(b, 0, 0)
+    section = data.sections[0][0]
+    # without the first segment of the next tooth
+    segments = fm.paired_segments(section, data.loops[0], 0, 0)[:-1]
+    sphere = fm.profile_sphere(section)
     report["sphere"] = (
         None if sphere is None else (sphere[0].tolist(), float(sphere[1]))
     )
@@ -433,10 +435,10 @@ def fitted_rows(report):
 
 
 def tooth_points(report):
-    """'type n' for the fitted tooth side segments, z segment 0, e.g. 'inv 4, inv 4'."""
+    """'type n' for the fitted tooth side segments, at the bottom, e.g. 'inv 4, inv 4'."""
     out = []
     for sh in report["shapes"]:
-        if role(sh["label"]) == "tooth" and not sh["converted_exactly"]:
+        if role(sh["label"]) == "primary" and not sh["converted_exactly"]:
             name = curve_type(sh["label"]).split("[")[0]
             out.append(f"{CURVE_ABBREV.get(name, name)} {sh['n_ctrl']}")
     return ", ".join(out)
@@ -572,11 +574,11 @@ def page_cover(pdf, reports, ctx):
             y - 0.025,
             [
                 "Profile deviation: each fitted 2D segment (curves.fit_ratbezier_curve) against "
-                "its exact curve, at the first, middle and last fitted z level of each z "
+                "its exact curve, at the first, middle and last slice of each width "
                 "segment. Two-sided closest-point distance at points that are not the fit "
                 "samples.",
-                "Surface deviation: exact profile points at z levels between the fitted ones "
-                "against the side patches (conv_spline.fit_bezier_rows): the total error of the "
+                "Surface deviation: exact profile points at places between the slices "
+                "against the side patches (fit_bezier_rows): the total error of the "
                 "side faces. Measured against the segment's patch and its neighbours.",
                 "Tangent error: angle between exact and fitted tangent along each fitted "
                 "segment. Join angle: fitted end tangents where the exact curves are tangent "
@@ -595,7 +597,7 @@ def page_summary(pdf, reports, ctx):
         pdf,
         ctx,
         "Summary per gear",
-        "Worst value per gear over all measured z levels. Shaded: over the fit "
+        "Worst value per gear over all measured places. Shaded: over the fit "
         "target. Fit settings as chosen by the fit_defs rules.",
     ) as fig:
         header = [
@@ -619,8 +621,8 @@ def page_summary(pdf, reports, ctx):
                         else fmt_e(s[k])
                         for k, _, _ in METRICS
                     ),
-                    str(rep["n_points_vert"]),
-                    str(rep["n_slices"]),
+                    str(max(rep["n_points_vert"])),
+                    str(max(rep["n_slices"])),
                     tooth_points(rep),
                     f"{rep['build_time']:.1f}",
                 ]
@@ -794,7 +796,7 @@ def page_by_curve_type(pdf, reports, ctx):
             n_ctrl = {sh["label"]: sh["n_ctrl"] for sh in rep["shapes"]}
             worst = {}
             for r in fitted_rows(rep):
-                if role(r["label"]) == "mirror":
+                if role(r["label"]) in OTHER_SIDE:
                     continue
                 w = worst.setdefault(r["label"], {"dev": 0, "tan": 0})
                 w["dev"] = max(w["dev"], r["dev_max"])
@@ -1007,11 +1009,6 @@ def page_health(pdf, reports, ctx):
         )
 
 
-def tooth_shapes(rep):
-    """Shapes of one tooth period (root, flanks, tip), without the outer ring."""
-    return [sh for sh in rep["shapes"] if role(sh["label"]) in TOOTH_ROLES]
-
-
 def _view_2d(rep):
     """Projection of profile points to the page: top-down for cylindrical gears; for
     bevel gears a central projection from the sphere center onto the plane tangent
@@ -1024,10 +1021,10 @@ def _view_2d(rep):
         (k, 3) -> (k, 2).
     """
     # center on the flanks: the profile is symmetric about the tooth's center plane
-    flanks = [sh for sh in rep["shapes"] if role(sh["label"]) in ("tooth", "mirror")]
-    mean = np.concatenate([sh["exact_pts"] for sh in flanks or tooth_shapes(rep)]).mean(
-        axis=0
-    )
+    flanks = [
+        sh for sh in rep["shapes"] if role(sh["label"]) in ("primary", "secondary")
+    ]
+    mean = np.concatenate([sh["exact_pts"] for sh in flanks]).mean(axis=0)
     radial = np.array([mean[0], mean[1], 0.0]) / np.hypot(mean[0], mean[1])
     if rep["sphere"] is None:
         # top view: rotate the radial direction onto +y
@@ -1052,12 +1049,12 @@ def page_case(pdf, name, rep, ctx):
     view = "from the sphere center" if rep["sphere"] else "top view"
     with Page(pdf, ctx, name, short_label(rep["purpose"], 150)) as fig:
         s, shapes = rep["summary"], rep["shapes"]
-        drawn = tooth_shapes(rep)
+        drawn = shapes
         tr = _view_2d(rep)
         devs = {
             r["label"]: r["dev_max"]
             for r in rep["profile_segments"]
-            if r["z_seg"] == 0 and r["z_level"] == 0
+            if r["w_seg"] == 0 and r["w_level"] == 0
         }
 
         # left: profile colored by deviation
@@ -1130,7 +1127,7 @@ def page_case(pdf, name, rep, ctx):
         traced = [
             sh
             for sh in shapes
-            if sh["trace"] is not None and role(sh["label"]) != "mirror"
+            if sh["trace"] is not None and role(sh["label"]) not in OTHER_SIDE
         ][:8]
         ax1 = fig.add_axes([MARGIN_L + 0.03, 0.455, 0.35, 0.12])
         ax2 = fig.add_axes([0.57, 0.455, 0.35, 0.12])
@@ -1188,7 +1185,9 @@ def page_case(pdf, name, rep, ctx):
                 )
         n_ctrl = {sh["label"]: sh["n_ctrl"] for sh in shapes}
         rows = []
-        for lab in [sh["label"] for sh in shapes if role(sh["label"]) != "mirror"]:
+        for lab in [
+            sh["label"] for sh in shapes if role(sh["label"]) not in OTHER_SIDE
+        ]:
             if lab not in worst:
                 continue
             w = worst[lab]
@@ -1232,7 +1231,7 @@ def page_case(pdf, name, rep, ctx):
                 fmt_e(seams.get(lab)),
             ]
             for lab, a in joins.items()
-            if role(lab.split(" | ")[0]) != "mirror"
+            if role(lab.split(" | ")[0]) not in OTHER_SIDE
         ]
 
         rh, y = 0.0135, 0.36
@@ -1280,14 +1279,14 @@ def page_case(pdf, name, rep, ctx):
             )
             y -= (len(jrows) + 1) * rh + 0.012
         note = (
-            f"z segments: {len(rep['z_vals']) - 1}, n_points_vert "
-            f"{rep['n_points_vert']}, {rep['n_slices']} profile slices per segment. "
+            f"{len(rep['n_slices'])} width segments, up to {max(rep['n_points_vert'])} "
+            f"control rows and {max(rep['n_slices'])} profile slices each. "
             f"Totals: profile dev {fmt_e(s['profile_dev_max'])}, surface dev "
             f"{fmt_e(s['surface_dev_max'])}, join tan {fmt_e(s['join_tan_max'])} rad, "
             f"exact join gap {fmt_e(s['exact_join_gap_max'])}, fitted join gap "
             f"{fmt_e(s['join_gap_max'])}. Normal deviation is positive to the left of "
-            "the profile direction. Traces are one-sided (exact → fitted) at z "
-            "segment 0, first level; table values are two-sided and the worst over all "
+            "the profile direction. Traces are one-sided (exact → fitted) at "
+            "the bottom; table values are two-sided and the worst over all "
             "measured levels."
         )
         if rep["known_issue"]:
@@ -1295,31 +1294,31 @@ def page_case(pdf, name, rep, ctx):
         paragraph(fig, MARGIN_L, y, note, size=6.5, color=INK2, width=140)
 
 
-def page_z_levels(pdf, name, rep, ctx):
-    """Deviation over z, for gears with more than two fitted levels."""
+def page_width(pdf, name, rep, ctx):
+    """Deviation along the width, for gears with more than two slices."""
     with Page(
         pdf,
         ctx,
         f"{name}: deviation along the face width",
-        "Worst segment per z level: profile deviation at the measured fitted "
-        "levels, surface deviation at levels between fitted ones.",
+        "Worst segment per place: profile deviation at the measured slices, surface "
+        "deviation between slices.",
     ) as fig:
         prof, surf = {}, {}
         for r in rep["profile_segments"]:
-            z = rep["z_levels"][r["z_seg"]][r["z_level"]]
-            prof[z] = max(prof.get(z, 0), r["dev_max"])
+            w = rep["levels"][r["w_seg"]][r["w_level"]]
+            prof[w] = max(prof.get(w, 0), r["dev_max"])
         for r in rep["surface_patches"]:
-            surf[r["z"]] = max(surf.get(r["z"], 0), r["dev_max"])
+            surf[r["w"]] = max(surf.get(r["w"], 0), r["dev_max"])
         ax = fig.add_axes([0.14, 0.52, 0.78, 0.32])
-        for zl in rep["z_levels"]:
-            for z in zl:
-                ax.axvline(z, color=GRID, lw=0.8, zorder=1)
-        for z in rep["z_vals"]:
-            ax.axvline(z, color=AXIS, lw=0.9, ls="--", zorder=1)
-        zp, zs = sorted(prof), sorted(surf)
+        for levels in rep["levels"]:
+            for w in levels:
+                ax.axvline(w, color=GRID, lw=0.8, zorder=1)
+        for w in rep["stations"]:
+            ax.axvline(w, color=AXIS, lw=0.9, ls="--", zorder=1)
+        wp, ws = sorted(prof), sorted(surf)
         ax.plot(
-            zp,
-            [prof[z] for z in zp],
+            wp,
+            [prof[w] for w in wp],
             "o",
             color=SERIES[0],
             ms=6,
@@ -1327,8 +1326,8 @@ def page_z_levels(pdf, name, rep, ctx):
             zorder=3,
         )
         ax.plot(
-            zs,
-            [surf[z] for z in zs],
+            ws,
+            [surf[w] for w in ws],
             "D-",
             color=SERIES[1],
             ms=5,
@@ -1336,7 +1335,9 @@ def page_z_levels(pdf, name, rep, ctx):
             label="surface fit (total)",
             zorder=3,
         )
-        ax.set_xlabel("z; thin lines: profile slices, dashed: z segment boundaries")
+        ax.set_xlabel(
+            "width parameter w; thin lines: profile slices, dashed: segment boundaries"
+        )
         ax.set_ylabel("max deviation [module]")
         ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
         ax.set_ylim(0, None)
@@ -1345,9 +1346,10 @@ def page_z_levels(pdf, name, rep, ctx):
             fig,
             MARGIN_L,
             0.43,
-            f"{len(rep['z_vals']) - 1} z segments, {rep['n_slices']} profile slices "
-            f"each (Chebyshev-placed), n_points_vert {rep['n_points_vert']}. The side "
-            "patches are lofted through the slices (conv_spline.fit_bezier_rows).",
+            f"{len(rep['n_slices'])} width segments, up to {max(rep['n_slices'])} "
+            "profile slices (Chebyshev-placed) and "
+            f"{max(rep['n_points_vert'])} control rows each. The side patches are "
+            "lofted through the slices (fit_bezier_rows).",
             size=7.5,
             color=INK2,
             width=120,
@@ -1371,8 +1373,8 @@ def write_report(path, reports, info=None):
             page(pdf, reports, ctx)
         for name, rep in reports.items():
             page_case(pdf, name, rep, ctx)
-            if rep["n_slices"] > 2:
-                page_z_levels(pdf, name, rep, ctx)
+            if max(rep["n_slices"]) > 2:
+                page_width(pdf, name, rep, ctx)
         meta = pdf.infodict()
         meta["Title"] = "py_gearworks fitting accuracy report"
         meta["Subject"] = "REWORK_PLAN 5.2 fit metrics"

@@ -1,6 +1,7 @@
 """Cycloid tooth side of the engine (engine/flanks/cycloid.py) and the rack cycloid."""
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -18,7 +19,6 @@ from py_gearworks.engine import (
     ToothRange,
 )
 from py_gearworks.fit_defs import recommend_n_points
-from py_gearworks.gearteeth import CycloidTooth
 
 LIMITS = HLimits(h_a=1.0, h_d=-1.25, h_o=-3.0)
 RA, RD = 1.7, 2.3
@@ -151,32 +151,6 @@ def test_conjugate(name, side):
         )
 
 
-@pytest.mark.parametrize("z, gamma", [(20, 0.0), (12, 0.0), (20, 0.4)], ids=str)
-def test_matches_gearteeth(z, gamma):
-    """Same curves as the old CycloidTooth, in the center frame."""
-    r = z / 2
-    domain = make_domain(2 / z, gamma)
-    side = CycloidToothSide(0.3 * r, 0.4 * r).gen_tooth_curve(domain)
-    old = CycloidTooth(
-        pitch_intersect_angle=PI / 4 / r,
-        pitch_radius=r,
-        cone_angle=2 * gamma,
-        rc_in_coeff=0.4,
-        rc_out_coeff=0.3,
-    ).generate_tooth_curve()
-    s_old = np.linspace(0, 1, 20001)
-    for new_part, old_part in zip(side, old, strict=True):
-        points = domain.bend.u2c(new_part(np.linspace(0, 1, 15)))
-        old_points = old_part(s_old)
-        dist = np.linalg.norm(old_points[:, None] - points, axis=2).min(axis=0)
-        # the old curves may end before the new ones
-        inside = np.linalg.norm(points[:, :2], axis=1)
-        rho = np.linalg.norm(old_points[:, :2], axis=1)
-        covered = (inside >= rho.min()) & (inside <= rho.max())
-        assert covered.sum() > 5
-        assert dist[covered].max() < 1e-3
-
-
 def test_large_gear_approaches_rack():
     """The gear's deviation from the rack is proportional to the curvature."""
     s = np.linspace(0, 1, 50)
@@ -229,7 +203,8 @@ def test_short_cycloid_warns():
     domain = make_domain(2 / 20, 0.0)
     with pytest.warns(UserWarning, match="addendum .* ends at h=0.4000") as record:
         side = CycloidToothSide(0.2, 2.0).gen_tooth_curve(domain)
-    assert record[0].filename == __file__
+    # not the strings: the drive letter can differ in case on Windows
+    assert Path(record[0].filename).samefile(__file__)
     assert len(side) == 3
     hpv = domain.xyz_to_hpv_unit(side(np.linspace(0, 1, 400)))
     assert np.all(np.diff(hpv[:, 0]) > -1e-12)

@@ -1,17 +1,15 @@
 """Spline / CAD output of cylindrical gears (output/).
 
 External gears come from the presets. Inside rings and sectors have no preset, they
-are built on the engine directly (`plane_gear`). Solids are compared with the old
-wrapper where both can build the same gear, and checked from principles where not.
+are built on the engine directly (`plane_gear`). Solids are checked from
+principles here, and against the last `main` in test_23.
 """
 
-import warnings
 
 import build123d as bd
 import numpy as np
 import pytest
 
-import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import (
     Bend,
@@ -38,11 +36,6 @@ from py_gearworks.paramaps import PitchSurface, helical_paramap
 from py_gearworks.presets import HelicalGear, SpurGear, SpurRack
 
 ALPHA = 20 * PI / 180
-
-
-def symmetric_difference(a: bd.Part, b: bd.Part) -> float:
-    """Volume of the symmetric difference, relative to b's volume."""
-    return ((a - b).volume + (b - a).volume) / b.volume
 
 
 def plane_gear(
@@ -178,52 +171,6 @@ def test_side_surface_deviation(gear):
 
 # --- solids -----------------------------------------------------------------------
 
-OLD_CASES = {
-    "undercut_z8": (
-        SpurGear(8, width=5),
-        lambda: old.SpurGear(8, height=5, enable_undercut=True),
-    ),
-    "helical_undercut": (
-        HelicalGear(9, width=8, helix_angle=-0.6),
-        lambda: old.HelicalGear(9, height=8, helix_angle=-0.6, enable_undercut=True),
-    ),
-    # the old ring is described by its complement gear: addendum and dedendum,
-    # tip and root fillet swapped, profile shift negated, half a tooth turned. The sign
-    # of helical_paramap is by the pitch line, so it is the opposite one on a ring.
-    "ring_helical_fillet": (
-        plane_gear(
-            -2 / 40, 40, 5, beta=-0.3, tip=0.2, root=0.1, h_o=-2.0,
-            placement=Placement(yaw=PI / 40),
-        ),
-        lambda: old.InvoluteGear(
-            40, height=5, inside_teeth=True, helix_angle=0.3, enable_undercut=False,
-            tip_fillet=0.1, root_fillet=0.2,
-            addendum_coefficient=1.2, dedendum_coefficient=1.0,
-        ),
-    ),
-    "ring_shift": (
-        plane_gear(
-            -2 / 40, 40, 5, shift=-0.2, h_a=1.2, h_d=-1.0, h_o=-2.0,
-            placement=Placement(yaw=PI / 40),
-        ),
-        lambda: old.InvoluteGear(
-            40, height=5, inside_teeth=True, enable_undercut=False, profile_shift=0.2
-        ),
-    ),
-}  # fmt: skip
-
-
-@pytest.mark.parametrize("gear, ref", OLD_CASES.values(), ids=OLD_CASES.keys())
-def test_matches_old_wrapper(gear, ref):
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        part_old = ref().build_part()
-    part = build(gear)
-    assert cad.is_valid(part)
-    assert part.volume == pytest.approx(part_old.volume, rel=1e-7)
-    assert symmetric_difference(part, part_old) < 1e-6
-
-
 def test_twist_keeps_volume():
     """Cavalieri: twisting the sections doesn't change the volume."""
     gear = HelicalGear(12, width=10, helix_angle=0.5)
@@ -263,7 +210,12 @@ def test_scale_and_placement():
 def test_profile_points_on_solid():
     """World profile of the engine Gear lies on the built part's boundary."""
     gear = HelicalGear(
-        14, 2, 6, helix_angle=0.3, tip_chamfer=0.1, placement=Placement(x=1, yaw=0.2)
+        14,
+        module=2,
+        width=6,
+        helix_angle=0.3,
+        tip_chamfer=0.1,
+        placement=Placement(x=1, yaw=0.2),
     )
     shell = bd.Compound(gear.build_part().faces())
     points = gear.profile_at(0.37).profile()(np.linspace(0, 1, 41))
@@ -319,7 +271,7 @@ def test_outline_on_solid(kwargs):
         (SpurRack(3, end_length=1, root_fillet=0.3), True),
         (
             HelicalGear(
-                12, 2, 4, helix_angle=0.3, root_fillet=0.3,
+                12, module=2, width=4, helix_angle=0.3, root_fillet=0.3,
                 placement=Placement(x=3, pitch=0.4, yaw=0.2),
             ),
             False,

@@ -11,16 +11,16 @@
 
 """Fitting accuracy metrics (REWORK_PLAN section 5.2).
 
-Measures how well the rational Bezier data built by ``GearToSplines`` follows the
+Measures how well the rational Bezier data of ``output.spline.fit_gear`` follows the
 exact (analytic) gear geometry. Two levels are measured separately, so the error
 budget can be split between the two fitters:
 
-- Profile: each fitted 2D segment against its exact curve, at a few of the z levels
-  the profiles were fitted at (``fit_ratbezier_curve``).
-- Surface: each side-surface patch against the exact profile at z levels *between*
-  the fitted levels (``conv_spline.fit_bezier_rows``). This is the total error of
+- Profile: each fitted 2D segment against its exact curve, at a few of the slices
+  along the width (``fit_ratbezier_curve``).
+- Surface: each side-surface patch against the exact section at places *between*
+  the slices (``fit_bezier_rows``). This is the total error of
   the side faces. Points are measured against the patch and its two neighbours, so
-  an exact segment joint that slides along the profile between the fitted levels
+  an exact segment joint that slides along the profile between the slices
   doesn't count as fit error.
 
 Per segment / patch, distances are two-sided (exact -> fitted and fitted -> exact,
@@ -33,12 +33,12 @@ Bevel profiles lie on a sphere around the cone apex. For them, the radial distan
 of the fitted (and, as a sanity check, the exact) profile segments from that sphere
 is measured too: the off-sphere part of the profile deviation.
 
-All distances in the results are in module units: ``GearToSplines`` works in the
-gear's own frame, before the gear transform, whose scale is the module. Angles are
-in radians.
+One tooth is measured: from the start of its primary side to the start of the next
+one. The others are exact copies, and so are their patches on the side surfaces.
 
-This module only reads existing data structures (``GearToSplines`` attributes). It
-lives in tests/ until the engine rework (M2/M3) gives it a home in the package.
+All distances in the results are at the unit module of the section: ``fit_gear`` works
+in the gear frame, before the scale of the gear. Angles are in radians. Places along
+the width are given by the width parameter w, 0 at the bottom and 1 at the top.
 """
 
 import contextlib
@@ -50,13 +50,12 @@ from unittest import mock
 import numpy as np
 from scipy.special import comb
 
-import py_gearworks.core as pgw
 import py_gearworks.curves as crv
-import py_gearworks.conv_spline as conv_spline
-from py_gearworks.conv_spline import GearToSplines
+import py_gearworks.output.cad as cad
+import py_gearworks.output.spline as spline
 from py_gearworks.functions import ratbezier, ratbezier_diff_t
 
-N_SEGMENT_SAMPLES = 101  # measured points per segment (and per patch, per z level)
+N_SEGMENT_SAMPLES = 101  # measured points per segment (and per patch, per place w)
 N_DENSE = 401  # dense samples for the closest-point initial guess
 N_GN_ITER = 8  # Gauss-Newton iterations for closest-point refinement
 N_BACKTRACK = 20  # step halvings per Gauss-Newton iteration
@@ -314,7 +313,7 @@ class Segment:
     Attributes
     ----------
     label : str
-        Role in the profile and source curve type, e.g. ``tooth.InvoluteCurve``.
+        Role in the profile and source curve type, e.g. ``primary[0].InvoluteCurve``.
     exact : Callable[[np.ndarray], np.ndarray]
         Maps length parameters s in [0, 1], shape (k,), to points, shape (k, 3).
     fitted : crv.RationalBezier
@@ -349,101 +348,84 @@ def _evaluator(curve):
     return lambda s: curve(np.asarray(s, dtype=float))
 
 
-def exact_closed_segments(profile: pgw.GearRefProfileExtended):
-    """Active exact segments of the closed profile, in the order the spline profile
-    lists them.
+def exact_segments(section):
+    """Exact segments of the toothed loop of a section, in the order it is fitted.
 
-    The mirrored flank is a single mirrored chain on the exact side and a flat list
-    of segments on the spline side. It is expanded here the same way
-    ``gearprofile_to_spline`` builds it: mirror across the local XZ plane, reverse.
+    Parameters
+    ----------
+    section : engine.GearSection
 
     Returns
     -------
     list[tuple[str, Callable, bool]]
-        Label, exact curve (s -> points in the profile's transformed frame), and
-        whether the segment converts exactly.
+        Label without the tooth, e.g. ``primary[1].InvoluteCurve``, exact curve (s ->
+        points in the gear frame), and whether the segment converts exactly.
     """
-    transform = profile.transform
-    roles = [
-        ("rd", profile.rd_curve),
-        ("tooth", profile.tooth_curve),
-        ("ra", profile.ra_curve),
-        ("mirror", profile.tooth_curve_mirror),
-        ("ro_conn2", profile.ro_connector_2),
-        ("ro", profile.ro_curve),
-        ("ro_conn0", profile.ro_connector_0),
-    ]
-    reversed_roles = {"ro_conn2", "ro"}  # as in GearRefProfileExtended.profile_closed
-    tooth_parts = [c for c in profile.tooth_curve.get_segments() if c.active]
-
-    def label(role, k, part, n):
-        # index the tooth parts (mirror keeps the index of its source part), so
-        # labels are unique within a profile
-        return (
-            f"{role}[{k}].{_source_name(part)}"
-            if n > 1
-            else f"{role}.{_source_name(part)}"
-        )
-
+    to_gear = section.transform()
     out = []
-    for role, curve in roles:
-        if role == "mirror":
-            if not curve.active:
-                continue
-            for k in reversed(range(len(tooth_parts))):
-                part = tooth_parts[k]
+    for part in spline.outline_parts(section)[0]:
+        transform = to_gear if part.motion is None else to_gear @ part.motion
+        for k, curve in enumerate(part.segments):
 
-                def mirrored(s, f=_evaluator(part)):
-                    return transform(f(1 - np.asarray(s)) * np.array([1, -1, 1]))
-
-                out.append(
-                    (
-                        label(role, k, part, len(tooth_parts)),
-                        mirrored,
-                        _is_exact_conversion(part),
-                    )
-                )
-            continue
-        parts = [c for c in curve.get_segments() if c.active]
-        for k, part in enumerate(parts):
-            if role in reversed_roles:
-                part = part.reversed()
-
-            def placed(s, f=_evaluator(part)):
+            def placed(s, f=_evaluator(curve), transform=transform):
                 return transform(f(s))
 
-            out.append(
-                (label(role, k, part, len(parts)), placed, _is_exact_conversion(part))
-            )
+            label = f"{part.key}[{k}].{_source_name(curve)}"
+            out.append((label, placed, _is_exact_conversion(curve)))
     return out
 
 
-def fitted_closed_segments(spline_profile):
-    """Active fitted segments of a spline profile's closed chain, flattened."""
-    return [c for c in spline_profile.profile_closed.get_segments() if c.active]
+def tooth_slice(labels):
+    """Where the measured tooth is in the segments of a loop.
+
+    Parameters
+    ----------
+    labels : list[str]
+        Of a ``SweptLoop``, with the tooth: ``primary[0]@3``.
+
+    Returns
+    -------
+    slice
+        From the start of the primary side of a tooth to that of the next one. The
+        second tooth, because the first one has the closure of the loop next to it.
+    """
+    try:
+        return slice(labels.index("primary[0]@1"), labels.index("primary[0]@2"))
+    except ValueError:
+        raise NotImplementedError(
+            "Fit metrics need a gear with at least 3 teeth."
+        ) from None
 
 
-def paired_segments(profile, spline_profile, check_tol=1e-4):
-    """Pair exact and fitted segments of one closed profile.
+def paired_segments(section, loop, w_seg, w_level, check_tol=1e-4):
+    """Pair exact and fitted segments of the measured tooth and the next segment.
 
-    The end point check only guards the pairing (a wrong pairing is off by a sizable
-    fraction of the module). Small gaps are real: the fitted mirror chain is forced
-    C0, so it inherits a gap of the exact chain on one side. Gaps are reported by
-    ``join_metrics``.
+    The last one is the first segment of the next tooth, for the join between them.
+
+    Parameters
+    ----------
+    section : engine.GearSection
+        The exact section of the slice.
+    loop : output.spline.SweptLoop
+        The toothed loop.
+    w_seg, w_level : int
+        Width segment and slice.
 
     Raises
     ------
     AssertionError
         If the segment counts differ or end points don't coincide, i.e. the pairing
-        logic no longer matches ``gearprofile_to_spline``.
+        logic no longer matches ``fit_gear``.
     """
-    exact = exact_closed_segments(profile)
-    fitted = fitted_closed_segments(spline_profile)
-    assert len(exact) == len(fitted), (
+    exact = exact_segments(section)
+    fitted = loop.profiles[w_seg][w_level].get_segments()
+    assert len(exact) == len(fitted) == len(loop.labels), (
         f"segment count mismatch: exact {len(exact)}, fitted {len(fitted)}"
     )
+    tooth = tooth_slice(loop.labels)
     segments = []
-    for (label, curve, exactly), fit in zip(exact, fitted):
+    for i in range(tooth.start, tooth.stop + 1):
+        (label, curve, exactly), fit = exact[i], fitted[i]
         ends = np.array([0.0, 1.0])
         gap = np.max(
             np.linalg.norm(
@@ -565,7 +547,7 @@ def _end_tangent(ctrl, at_end):
     return ctrl[-1] - ctrl[-2] if at_end else ctrl[1] - ctrl[0]
 
 
-def join_metrics(segments, closed=True, scale=1.0):
+def join_metrics(segments, scale=1.0):
     """Tangent angles and position gaps at the joins between consecutive segments.
 
     Returns
@@ -577,8 +559,6 @@ def join_metrics(segments, closed=True, scale=1.0):
     """
     segments = [s for s in segments if not _is_degenerate(s)]
     pairs = list(zip(segments[:-1], segments[1:]))
-    if closed:
-        pairs.append((segments[-1], segments[0]))
     out = []
     for a, b in pairs:
         ta = exact_tangent(a.exact, [1.0])[0]
@@ -615,9 +595,9 @@ def _patch_arrays(surf_data):
 
 
 def patch_metrics(patch, exact_curve, scale=1.0):
-    """Distance of exact profile points (at one z) to a patch, one-sided.
+    """Distance of exact profile points (at one w) to a patch, one-sided.
 
-    The exact points are at a z level between the fitted ones; their v (along the
+    The exact points are at a place between the slices; their v (along the
     profile) and u (height) on the patch are both unknown, hence the projection.
     """
     ctrl, w = patch
@@ -646,50 +626,49 @@ def seam_angles(patch_a, patch_b):
 # --- per gear ---------------------------------------------------------------------
 
 
-def profile_sphere(builder, z_seg, z_level):
-    """Sphere of a fitted bevel profile, in the builder's frame, or None for
-    cylindrical gears.
+def profile_sphere(section):
+    """Center and radius of the sphere a bevel section lies on, gear frame.
 
-    The cone of ``shape_recipe(z)`` gives center and radius in the profile's local
-    frame; the profile transform places them.
+    None for cylindrical gears.
     """
-    z = builder.z_levels[z_seg][z_level]
-    cone = builder.gear.shape_recipe(z).cone
-    if cone.cone_angle == 0:
+    domain = section.domain
+    if domain.gamma == 0:
         return None
-    transform = builder.gear_stacks[z_seg][z_level].transform
-    center = transform(cone.center_untransformed[None, :])[0]
-    return center, cone.spherical_radius_untransformed * transform.scale
+    to_center = domain.bend.transform_to_center().to_affine_transform()
+    transform = section.transform() @ to_center
+    # the pitch point is the origin of the unit frame
+    center, pitch_point = transform(np.stack([domain.center_sphere, np.zeros(3)]))
+    return center, float(np.linalg.norm(pitch_point - center))
 
 
-def _profile_z_indices(n_tweens):
-    """First, middle and last fitted level of a z segment."""
-    return sorted({0, n_tweens // 2, n_tweens - 1})
+def _measured_slices(n_slices):
+    """First, middle and last slice of a width segment."""
+    return sorted({0, n_slices // 2, n_slices - 1})
 
 
-def _surface_z_values(z_levels):
-    """z levels between fitted levels: midpoints of the first, middle and last gap.
+def _surface_places(levels):
+    """Width parameters between slices: midpoints of the first, middle and last gap.
 
     Parameters
     ----------
-    z_levels : np.ndarray
-        z of the fitted levels (slices) of a z segment, increasing.
+    levels : np.ndarray
+        w of the slices of a width segment, increasing.
     """
-    tweens = np.asarray(z_levels)
-    mids = (tweens[:-1] + tweens[1:]) / 2
+    mids = (levels[:-1] + levels[1:]) / 2
     return [mids[k] for k in sorted({0, len(mids) // 2, len(mids) - 1})]
 
 
-def measure_builder(builder: GearToSplines, scale=1.0):
-    """Fit metrics of a built ``GearToSplines`` (or ``GearBuilder``).
+def measure_fit(gear, data, scale=1.0):
+    """Fit metrics of the rational Bezier data of a gear.
 
     Parameters
     ----------
-    builder : GearToSplines
-        After construction; ``gear.builder`` once ``build_part()`` has run.
+    gear : engine.Gear
+    data : output.spline.GearSplineData
+        From ``fit_gear`` with the same gear.
     scale : float
-        Distances are divided by this. The builder's data is already in module
-        units, so the default of 1 gives module units.
+        Distances are divided by this. The data is at unit module already, so the
+        default of 1 gives module units.
 
     Returns
     -------
@@ -698,67 +677,63 @@ def measure_builder(builder: GearToSplines, scale=1.0):
         per-item records) and ``summary``.
     """
     seg_rows, join_rows, patch_rows, seam_rows = [], [], [], []
-    z_vals = builder.z_vals
-    n_tw = builder.n_z_tweens
-    for zi in range(len(z_vals) - 1):
-        # profile fits, at fitted levels
+    loop = data.loops[0]
+    tooth = tooth_slice(loop.labels)
+    for i_seg, (levels, sections) in enumerate(
+        zip(data.levels, data.sections, strict=True)
+    ):
+        # profile fits, at the slices
         tangent_joins = None
-        for k in _profile_z_indices(n_tw):
-            exact = builder.gear_stacks[zi][k]
-            spline = builder.spline_profile_stacks[zi][k]
-            segments = paired_segments(exact, spline)
-            sphere = profile_sphere(builder, zi, k)
-            for seg in segments:
+        for k in _measured_slices(len(levels)):
+            segments = paired_segments(sections[k], loop, i_seg, k)
+            sphere = profile_sphere(sections[k])
+            for seg in segments[:-1]:
                 row = segment_metrics(seg, scale, sphere)
                 if row is not None:
-                    seg_rows.append({"z_seg": zi, "z_level": k, **row})
+                    seg_rows.append({"w_seg": i_seg, "w_level": k, **row})
             joins = join_metrics(segments, scale=scale)
-            join_rows += [{"z_seg": zi, "z_level": k, **j} for j in joins]
+            join_rows += [{"w_seg": i_seg, "w_level": k, **j} for j in joins]
             if tangent_joins is None:
                 tangent_joins = {j["labels"]: j["tangent"] for j in joins}
 
-        # surfaces, between fitted levels
-        patches = _patch_arrays(builder.side_surf_data[zi])
-        labels = [
-            lab for lab, _, _ in exact_closed_segments(builder.gear_stacks[zi][0])
-        ]
+        # surfaces, between the slices
+        patches = _patch_arrays(loop.surfaces[i_seg])
+        labels = [label for label, _, _ in exact_segments(sections[0])]
         assert len(patches) == len(labels), (
             f"patch count {len(patches)} != segment count {len(labels)}"
         )
         n = len(patches)
-        for z in _surface_z_values(builder.z_levels[zi]):
-            profile = pgw.GearRefProfileExtended.from_refprofile(
-                builder.gear.curve_gen_at_z(z), builder.gear.shape_recipe(z).cone
-            )
-            exact = exact_closed_segments(profile)
-            for i, ((label, curve, _), patch) in enumerate(zip(exact, patches)):
+        for w in _surface_places(levels):
+            exact = exact_segments(gear.section_at(w))
+            for i in range(tooth.start, tooth.stop):
+                label, curve, _ = exact[i]
                 # the patch and its neighbours: an exact joint that slides along
-                # the profile (between the fitted levels) moves a bit of one
-                # segment over the next patch, which is not a fit error
+                # the profile (between the slices) moves a bit of one segment over
+                # the next patch, which is not a fit error
                 dist = np.min(
                     [
-                        patch_metrics(patches[j], curve, scale)
-                        for j in sorted({(i - 1) % n, i, (i + 1) % n})
+                        patch_metrics(patches[j % n], curve, scale)
+                        for j in (i - 1, i, i + 1)
                     ],
                     axis=0,
                 )
                 patch_rows.append(
                     {
-                        "z_seg": zi,
-                        "z": float(z),
+                        "w_seg": i_seg,
+                        "w": float(w),
                         "label": label,
                         "dev_max": float(dist.max()),
                         "dev_rms": float(np.sqrt(np.mean(dist**2))),
-                        "w_min": float(patch[1].min()),
-                        "w_max": float(patch[1].max()),
+                        "w_min": float(patches[i][1].min()),
+                        "w_max": float(patches[i][1].max()),
                     }
                 )
-        for i in range(n):
-            pair = f"{labels[i]} | {labels[(i + 1) % n]}"
+        for i in range(tooth.start, tooth.stop):
+            pair = f"{labels[i]} | {labels[i + 1]}"
             if tangent_joins.get(pair):
-                ang = seam_angles(patches[i], patches[(i + 1) % n])
+                ang = seam_angles(patches[i], patches[i + 1])
                 seam_rows.append(
-                    {"z_seg": zi, "labels": pair, "angle_max": float(ang.max())}
+                    {"w_seg": i_seg, "labels": pair, "angle_max": float(ang.max())}
                 )
 
     return {
@@ -826,8 +801,13 @@ def summarize(seg_rows, join_rows, patch_rows, seam_rows):
 
 @dataclasses.dataclass
 class FitRecord:
-    """Optimizer results and timing collected while a gear is built."""
+    """Optimizer results and timing collected while a gear is built.
 
+    ``data`` is what ``output.cad.build_part`` made the solid from, a
+    ``GearSplineData``.
+    """
+
+    data: object = None
     profile_status: list = dataclasses.field(default_factory=list)
     profile_nit: list = dataclasses.field(default_factory=list)
     profile_time: float = 0.0
@@ -855,8 +835,8 @@ def record_fits():
     """Record scipy results and time of the profile and surface fits.
 
     Wraps ``fit_ratbezier_curve`` (in ``curves.curve_ops``, where
-    ``convert_curve_ratbezier`` looks it up), ``conv_spline.fit_bezier_rows`` and
-    ``GearToSplines.generate_surface_points_sides`` for the duration of the context.
+    ``convert_curve_ratbezier`` looks it up), and ``fit_bezier_rows``,
+    ``fit_side_surface`` and ``fit_gear`` where the output modules look them up.
     Test-side instrumentation: the package doesn't keep these results.
 
     Status follows the ``scipy.optimize.minimize`` convention, 0 is converged. Both
@@ -868,8 +848,9 @@ def record_fits():
     """
     rec = FitRecord()
     fit_curve = crv.curve_ops.fit_ratbezier_curve
-    fit_rows = conv_spline.fit_bezier_rows
-    gen_surfaces = GearToSplines.generate_surface_points_sides
+    fit_rows = spline.fit_bezier_rows
+    fit_surface = spline.fit_side_surface
+    fit_gear = cad.fit_gear
     in_surfaces = {"active": False}
 
     def fit_curve_rec(*args, **kwargs):
@@ -887,21 +868,24 @@ def record_fits():
             rec.surface_status.append(0 if out[0].status > 0 else 1)
         return out
 
-    def gen_surfaces_rec(self):
+    def fit_surface_rec(*args, **kwargs):
         start = time.perf_counter()
         in_surfaces["active"] = True
         try:
-            return gen_surfaces(self)
+            return fit_surface(*args, **kwargs)
         finally:
             in_surfaces["active"] = False
             rec.surface_time += time.perf_counter() - start
 
+    def fit_gear_rec(*args, **kwargs):
+        rec.data = fit_gear(*args, **kwargs)
+        return rec.data
+
     with (
         mock.patch.object(crv.curve_ops, "fit_ratbezier_curve", fit_curve_rec),
-        mock.patch.object(conv_spline, "fit_bezier_rows", fit_rows_rec),
-        mock.patch.object(
-            GearToSplines, "generate_surface_points_sides", gen_surfaces_rec
-        ),
+        mock.patch.object(spline, "fit_bezier_rows", fit_rows_rec),
+        mock.patch.object(spline, "fit_side_surface", fit_surface_rec),
+        mock.patch.object(cad, "fit_gear", fit_gear_rec),
     ):
         yield rec
 
@@ -916,17 +900,15 @@ def build_and_measure(case):
     Returns
     -------
     dict
-        ``measure_builder`` output plus ``optimizer`` and ``time`` (total build, in
-        seconds).
+        ``measure_fit`` output plus ``module``, ``optimizer`` and ``build_time`` (whole
+        part, in seconds).
     """
     with record_fits() as rec:
         gear = case.build()
         start = time.perf_counter()
         gear.build_part()
         build_time = time.perf_counter() - start
-    # builder data is already in module units, the module is the scale of the gear's
-    # transform
-    report = measure_builder(gear.builder)
+    report = measure_fit(gear, rec.data)
     report["module"] = float(gear.module)
     report["optimizer"] = rec.summary()
     report["build_time"] = build_time

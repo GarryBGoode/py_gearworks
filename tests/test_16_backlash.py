@@ -25,37 +25,43 @@ BETA = np.radians(25)
 
 
 def spur_pair():
-    return SpurGear(17, 2, profile_shift=0.3, thinning=0.02), SpurGear(31, 2)
+    return SpurGear(17, module=2, profile_shift=0.3, thinning=0.02), SpurGear(
+        31, module=2
+    )
 
 
 def helical_pair():
     return (
-        HelicalGear(17, 2, helix_angle=BETA, profile_shift=0.3),
-        HelicalGear(31, 2, helix_angle=-BETA, thinning=0.01),
+        HelicalGear(17, module=2, helix_angle=BETA, profile_shift=0.3),
+        HelicalGear(31, module=2, helix_angle=-BETA, thinning=0.01),
     )
 
 
 def rack_pair():
-    return SpurGear(17, 2, profile_shift=0.3), SpurRack(12, 2, thinning=0.01)
+    return SpurGear(17, module=2, profile_shift=0.3), SpurRack(
+        12, module=2, thinning=0.01
+    )
 
 
 def helical_rack_pair():
     """Rack first: the order is free."""
     return (
-        HelicalRack(12, 2, helix_angle=-BETA),
-        HelicalGear(17, 2, helix_angle=BETA, profile_shift=0.3),
+        HelicalRack(12, module=2, helix_angle=-BETA),
+        HelicalGear(17, module=2, helix_angle=BETA, profile_shift=0.3),
     )
 
 
 def ring_pair():
-    return SpurGear(17, 2, profile_shift=0.3), SpurRingGear(50, 2, thinning=0.01)
+    return SpurGear(17, module=2, profile_shift=0.3), SpurRingGear(
+        50, module=2, thinning=0.01
+    )
 
 
 def helical_ring_pair():
     """Ring first: the order is free."""
     return (
-        HelicalRingGear(50, 2, helix_angle=BETA, profile_shift=0.2),
-        HelicalGear(17, 2, helix_angle=BETA),
+        HelicalRingGear(50, module=2, helix_angle=BETA, profile_shift=0.2),
+        HelicalGear(17, module=2, helix_angle=BETA),
     )
 
 
@@ -108,7 +114,9 @@ def test_distance_matches_old_code(pair, j):
 def test_rack_is_a_large_gear():
     gear, rack = rack_pair()
     to_rack = InvoluteBacklash.from_gears(gear, rack)
-    to_gear = InvoluteBacklash.from_gears(gear, SpurGear(10**6, 2, thinning=0.01))
+    to_gear = InvoluteBacklash.from_gears(
+        gear, SpurGear(10**6, module=2, thinning=0.01)
+    )
     for backlash in (to_rack, to_gear):
         backlash.along_line_of_action = 0.12
     offsets = [
@@ -230,15 +238,15 @@ def test_unknown_type():
 @pytest.mark.parametrize("offset", [0.0, 0.7])
 def test_thinning_for(offset):
     """New gears with the calculated thinning have the backlash at that distance."""
-    gear1, gear2 = SpurGear(17, 2), SpurGear(31, 2)
+    gear1, gear2 = SpurGear(17, module=2), SpurGear(31, module=2)
     backlash = InvoluteBacklash.from_gears(gear1, gear2)
     distance = backlash.center_distance + offset
     backlash.center_distance = distance
     thinning = backlash.thinning_for(0.15)
 
     thinner = InvoluteBacklash.from_gears(
-        SpurGear(17, 2, thinning=0.3 * thinning),
-        SpurGear(31, 2, thinning=0.7 * thinning),
+        SpurGear(17, module=2, thinning=0.3 * thinning),
+        SpurGear(31, module=2, thinning=0.7 * thinning),
     )
     thinner.center_distance = distance
     assert thinner.circumferential == pytest.approx(0.15)
@@ -247,9 +255,9 @@ def test_thinning_for(offset):
 @pytest.mark.parametrize("cls", [SpurGear, HelicalGear, BevelGear])
 def test_thickness_is_the_one_at_the_crown(cls):
     kwargs = {"profile_shift": 0.3, "thinning": 0.02}
-    plain = cls(20, 2, 5, **kwargs)
-    crowned = cls(20, 2, 5, **kwargs, crowning=0.02)
-    mate = cls(30, 2, 5)
+    plain = cls(20, module=2, width=5, **kwargs)
+    crowned = cls(20, module=2, width=5, **kwargs, crowning=0.02)
+    mate = cls(30, module=2, width=5)
     expected = plain.section_at(0.5).primary_side.half_thickness
     for gear in (plain, crowned):
         assert Backlash.from_gears(gear, mate).half_thickness1 == pytest.approx(
@@ -282,7 +290,7 @@ def test_general_matches_involute_at_reference_distance():
 
 def test_pairs_that_dont_mesh():
     with pytest.raises(ValueError, match="module"):
-        Backlash.from_gears(SpurGear(20, 2), SpurGear(20, 3))
+        Backlash.from_gears(SpurGear(20, module=2), SpurGear(20, module=3))
     with pytest.raises(ValueError, match="pressure angle"):
         InvoluteBacklash.from_gears(SpurGear(20), SpurGear(20, pressure_angle=0.4))
     with pytest.raises(ValueError, match="racks"):
@@ -299,7 +307,7 @@ def test_pairs_that_dont_mesh():
 
 def test_ring_moves_the_other_way():
     """More center distance is less backlash, up to a limit."""
-    gears = SpurGear(17, 2, thinning=0.02), SpurRingGear(50, 2)
+    gears = SpurGear(17, module=2, thinning=0.02), SpurRingGear(50, module=2)
     backlash = InvoluteBacklash.from_gears(*gears)
     assert backlash.center_distance == pytest.approx(33)
     before = backlash.circumferential
@@ -314,7 +322,10 @@ def test_ring_moves_the_other_way():
 
 def test_ring_shifts_that_cancel():
     """x1 + x2 = 0 keeps the distance, as on external gears."""
-    gears = SpurGear(17, 2, profile_shift=0.3), SpurRingGear(50, 2, profile_shift=-0.3)
+    gears = (
+        SpurGear(17, module=2, profile_shift=0.3),
+        SpurRingGear(50, module=2, profile_shift=-0.3),
+    )
     backlash = InvoluteBacklash.from_gears(*gears)
     assert backlash.circumferential == pytest.approx(0, abs=1e-12)
 

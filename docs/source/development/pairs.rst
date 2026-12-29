@@ -6,12 +6,16 @@ generates both gears from them::
 
     parameters ──► pair ──► gears, backlash, CAD parts
 
-    GearPair                       mesh(), gears(), build_parts(), from_gears()
-     ├─ SpurGearPair, HelicalGearPair
-     ├─ SpurRackPair, HelicalRackPair
-     ├─ SpurRingPair, HelicalRingPair
-     ├─ CycloidGearPair, CycloidRingPair
-     └─ BevelGearPair
+    GearPair                       targets, ratio, thinning, backlash, contact,
+     │                             gears(), build_parts(), from_gears()
+     ├─ SpurGearPair, HelicalGearPair                 also center_distance,
+     ├─ SpurRingPair, HelicalRingPair                 working_pressure_angle
+     ├─ SpurRackPair, HelicalRackPair                 the same, travel_per_turn
+     ├─ CycloidGearPair, CycloidRingPair              also center_distance
+     └─ BevelGearPair                                 also cone_angles
+
+The inputs are in ``pair.targets``. Everything else on a pair is a result, which can only be
+read. The planetary sets work the same way, see below.
 
 Using a pair
 ------------
@@ -22,23 +26,25 @@ take one value for both, or two values:
 >>> import numpy as np
 >>> from py_gearworks.pairs import SpurGearPair
 >>> pair = SpurGearPair((20, 40), module=2, width=10)
->>> pair.width
+>>> pair.targets.width
 [10, 10]
 >>> parts = pair.build_parts()  # doctest: +SKIP
 
-Parameters can be changed at any time, for both gears or for one of them. Everything is
-generated again when it is asked for:
+Parameters can be changed at any time, for both gears or for one of them. Results follow
+when they are read:
 
->>> pair.module = 2.5
->>> pair.profile_shift[0] = 0.3
->>> pair.crowning = 0.01
+>>> pair.targets.module = 2.5
+>>> pair.targets.profile_shift[0] = 0.3
+>>> pair.targets.crowning = 0.01
+>>> round(pair.center_distance, 4)
+76.0371
 >>> gear1, gear2 = pair.gears()
 >>> gear1.nominal.profile_shift, gear2.nominal.profile_shift
 (0.3, 0.0)
 
 The generated gears are results. Changing them doesn't change the pair, so take both from
 the same call of ``gears()`` to modify them further, e.g. with a paramap. For a variant
-next to the original, use ``dataclasses.replace(pair, module=3)`` or ``copy.copy(pair)``.
+next to the original, use ``copy.copy(pair)``.
 
 Parameters are checked when the pair is made, and again whenever the gears are generated.
 They are not checked when they are set, because the others may have to change too.
@@ -60,11 +66,10 @@ None           given              the backlash follows
 given          given              the teeth get thinner, the same on both gears
 =============  =================  ====================================================
 
-``mesh()`` returns the gears together with the calculated values. Backlash is one quantity
-with many views. All of them can be read:
+Backlash is one quantity with many views. All of them can be read:
 
 >>> pair = SpurGearPair((20, 40), module=2, width=10)
->>> backlash = pair.mesh().backlash
+>>> backlash = pair.backlash
 >>> round(backlash.coefficient, 6), round(backlash.circumferential, 6)
 (0.1, 0.2)
 >>> round(float(np.degrees(backlash.angle1)), 4), round(backlash.along_line_of_action, 4)
@@ -73,47 +78,47 @@ with many views. All of them can be read:
 ``backlash_type`` selects the one that ``backlash`` prescribes, e.g. 1 degree of play on
 gear 1:
 
->>> pair.backlash, pair.backlash_type = np.radians(1), "angle1"
->>> round(pair.mesh().backlash.coefficient, 4)
+>>> pair.targets.backlash, pair.targets.backlash_type = np.radians(1), "angle1"
+>>> round(pair.backlash.coefficient, 4)
 0.1759
 
 With a fixed center distance the teeth get thinner for it:
 
->>> pair.center_distance = 60
->>> mesh = pair.mesh()
->>> round(float(np.degrees(mesh.backlash.angle1)), 6)
+>>> pair.targets.center_distance = 60
+>>> round(float(np.degrees(pair.backlash.angle1)), 6)
 1.0
->>> round(float(mesh.gear1.nominal.thinning), 6)
+>>> round(pair.thinning[0], 6)
 0.043633
 
-Cycloid and bevel gears have only one correct position. Their pairs have no
-``center_distance``, and reach the backlash with thinner teeth.
+Cycloid and bevel gears have only one correct position. Their targets have no
+``center_distance``, and they reach the backlash with thinner teeth. Their backlash has no
+length along the line of action, only the values that every tooth form has.
 
 Contact
 -------
 
-``transverse_contact_ratio`` is the average number of tooth pairs in contact, in one
+The transverse contact ratio is the average number of tooth pairs in contact, in one
 section: the angle the gears turn while two teeth touch, over the angle of one tooth. This
 works for every tooth form.
 
 >>> pair = SpurGearPair((20, 40), module=2, backlash=None)
->>> round(pair.transverse_contact_ratio(), 3)
+>>> round(pair.contact.transverse_ratio(), 3)
 1.635
 >>> from py_gearworks.pairs import BevelGearPair, CycloidGearPair
->>> round(BevelGearPair((20, 40), module=2, width=8).transverse_contact_ratio(), 3)
+>>> round(BevelGearPair((20, 40), module=2, width=8).contact.transverse_ratio(), 3)
 1.707
 >>> cycloid = CycloidGearPair((20, 40), module=2, rolling_radius=5)
->>> round(cycloid.transverse_contact_ratio(), 3)
+>>> round(cycloid.contact.transverse_ratio(), 3)
 1.777
 
 The flanks are measured on the finished profile, so fillets, chamfers and undercut count.
 The teeth are taken as rigid and aligned: crowning along the width doesn't lower it. The
 overlap of helical teeth along the width is not included yet.
 
-Two curves describe where the teeth touch, one for each side of the teeth. Both are on the
-object that ``mesh()`` returns:
+Two curves describe where the teeth touch, one for each side of the teeth. Both are on
+``pair.contact``:
 
-- ``path_of_contact()`` is where they really touch.
+- ``path()`` (``path_of_contact()`` on the mesh) is where they really touch.
 - ``line_of_action()`` is the theoretical line of involute teeth, from one base circle to
   the other. The path of contact is a part of it.
 
@@ -129,10 +134,40 @@ spherical involute great circle arc             length / base pitch, on the sphe
 (*Line of contact* is something else: the line along the width where two flanks touch at
 one moment. The old ``generate_line_of_contact`` is the path of contact.)
 
-``build_contact_curves()`` makes labelled build123d curves of them, together with the tip,
-pitch, root and base circles of both gears:
+``contact.curves()`` has them together with the tip, pitch, root, outside and base circles of
+both gears, by name. A single gear has ``circles()``:
 
->>> show(pair.build_contact_curves(w=1), *pair.build_parts())  # doctest: +SKIP
+>>> pair = SpurGearPair((20, 40), module=2, width=10)
+>>> curves = pair.contact.curves(0)
+>>> round(float(curves.circles[1].tip.radius), 6)
+42.0
+>>> path = curves.common.path_of_contact[0]
+>>> gear1, gear2 = pair.gears()
+>>> round(float(gear1.circles(0).root.radius), 6)
+17.6
+
+``outside`` is the end of the body on the other side of the teeth: the outer circle of a
+ring, the back of a rack, the edge of the flat end face of a bevel gear. Other gears have
+no edge there, but they have the circle.
+
+``common.operating_pitch`` has the two circles that roll on each other. They touch at the
+pitch point, so their radii add up to the center distance. They differ from the reference
+pitch circles if the center distance does:
+
+>>> shifted = SpurGearPair((20, 40), module=2, profile_shift=(0.3, 0.2), backlash=None)
+>>> circle1, circle2 = shifted.contact.curves().common.operating_pitch
+>>> bool(np.isclose(circle1.radius + circle2.radius, shifted.center_distance))
+True
+>>> round(float(circle1.radius), 3), round(float(shifted.gears()[0].pitch_radius()), 3)
+(20.316, 20.0)
+
+``build_contact_curves()`` and ``build_circles()`` have the same structure with build123d
+objects. ``compound()`` puts all of them in one:
+
+>>> edge = pair.build_contact_curves(0).circles[1].tip
+>>> round(edge.radius, 6)
+42.0
+>>> show(pair.build_contact_curves(1).compound(), *pair.build_parts())  # doctest: +SKIP
 
 Ring gears
 ----------
@@ -154,8 +189,8 @@ gets *smaller*:
 >>> from py_gearworks.pairs import SpurRingPair
 >>> pair = SpurRingPair((20, 60), module=2, width=10, backlash=None)
 >>> distances = []
->>> for pair.backlash in (0, 0.05, 0.1):
-...     distances.append(round(pair.mesh().backlash.center_distance, 2))
+>>> for pair.targets.backlash in (0, 0.05, 0.1):
+...     distances.append(round(pair.center_distance, 2))
 >>> distances
 [40.0, 39.86, 39.72]
 
@@ -166,15 +201,17 @@ up to at most the center distance.
 Planetary sets
 --------------
 
-A set works like a pair, with the parameters of three gears: sun, planet, ring::
+A set works like a pair, with the inputs of three gears: sun, planet, ring::
 
-    PlanetarySet                   mesh(), gears(), build_parts(), speeds(), ratio()
+    PlanetarySet                   targets, sun_planet, planet_ring, center_distance,
+     │                             thinning, planet_angles, max_number_of_planets,
+     │                             planet_play, speeds(), ratio(), gears(), build_parts()
      ├─ SpurPlanetarySet, HelicalPlanetarySet
      └─ CycloidPlanetarySet
 
 >>> from py_gearworks.pairs import SpurPlanetarySet
 >>> planetary = SpurPlanetarySet((20, 20, 60), module=2, width=10, number_of_planets=4)
->>> planetary.profile_shift = (0.2, 0, -0.2)
+>>> planetary.targets.profile_shift = (0.2, 0, -0.2)
 >>> sun, planets, ring = planetary.gears()
 >>> len(planets)
 4
@@ -182,10 +219,10 @@ A set works like a pair, with the parameters of three gears: sun, planet, ring::
 A planet only fits at ``z_sun + z_ring`` places around the sun. The planets go to the ones
 closest to even spacing:
 
->>> np.degrees(planetary.planet_angles()).round(2).tolist()
+>>> np.degrees(planetary.planet_angles).round(2).tolist()
 [0.0, 90.0, 180.0, 270.0]
->>> planetary.number_of_planets = 3
->>> np.degrees(planetary.planet_angles()).round(2).tolist()
+>>> planetary.targets.number_of_planets = 3
+>>> np.degrees(planetary.planet_angles).round(2).tolist()
 [0.0, 121.5, 238.5]
 
 ``speeds`` calculates all speeds from two of them, ``ratio`` is the short form for a fixed
@@ -202,8 +239,22 @@ tooth counts don't add up (``z_ring = z_sun + 2 z_planet``), involute gears need
 shifts to make up for it: ``x_sun + 2 x_planet + x_ring`` has to be about
 ``(z_ring - z_sun) / 2 - z_planet``. A cycloid set needs the exact tooth counts.
 
-The mesh of a set is a ``PlanetaryMesh``. It has two ``CylindricalMesh`` objects,
-``sun_planet`` and ``planet_ring``, with their backlash. The formulas for speeds and
+``sun_planet`` and ``planet_ring`` have the results of the two meshes, for the first planet.
+The names are the ones of a pair:
+
+>>> round(planetary.sun_planet.backlash.normal, 4)
+0.1861
+>>> round(planetary.planet_ring.contact.transverse_ratio(), 3)
+1.861
+>>> show(planetary.sun_planet.build_contact_curves(1).compound())  # doctest: +SKIP
+
+``bias`` turns every planet around its own axis, while the sun, the ring and the carrier stay
+in place. At 1 and -1 the planets touch, so the backlash can be measured between the flanks
+on the other side of the teeth in a CAD viewer. With profile shifts the play of a planet can
+be slightly different at the sun and at the ring. It stops at the smaller one,
+``planet_play``.
+
+In ``mesh/`` a set is a ``PlanetaryMesh``, with two ``CylindricalMesh`` objects. The formulas for speeds and
 positions are in :py:mod:`py_gearworks.gearmath.planetary`.
 
 From existing gears
@@ -217,8 +268,8 @@ kept, and the teeth stay as they are unless a ``backlash`` is given:
 >>> pair = SpurGearPair.from_gears(gear1, gear2, backlash=0.1)
 
 To place just one gear on another, the presets have a shortcut. It moves the gear it is
-called on. Its ``backlash`` is a real length along the line of action, not the coefficient
-of the pairs:
+called on. Its ``backlash`` is the module coefficient that the pairs have by default, for
+the play on the operating pitch circles:
 
 >>> gear2.mesh_to(gear1, backlash=0.1)
 
@@ -231,12 +282,12 @@ directly for gears made from engine parts::
 
     GearMesh                       gear1, gear2, backlash,
      │                             transverse_contact_ratio(), path_of_contact(),
-     │                             line_of_action()
+     │                             line_of_action(), operating_pitch_circles()
      ├─ CylindricalMesh            mating_placement(), also with a ring
      ├─ RackMesh                   mating_rack_placement(), mating_pinion_placement()
      └─ BevelMesh                  mating_placement()
 
-    PlanetaryMesh                  planet_placements(), ring_placement()
+    PlanetaryMesh                  planet_placements(), ring_placement(), planet_play
 
     Backlash                       any tooth form, read-only
      └─ InvoluteBacklash           adjustable with the center distance
@@ -262,7 +313,8 @@ engine. With that, most formulas are the same as for external gears.
 Adding a pair
 -------------
 
-A pair is a mutable dataclass, a subclass of ``GearPair``:
+A pair has two classes. ``...Targets`` is a mutable dataclass with the inputs, a subclass of
+``PairTargets``. It generates the gears:
 
 - ``GEARS`` and ``MESH`` are the preset classes it generates and the mesh class.
 - Fields declared as ``PerGear`` have a value for each gear. ``SHARED`` and ``OPPOSITE``
@@ -270,6 +322,12 @@ A pair is a mutable dataclass, a subclass of ``GearPair``:
   the preset parameters with the same name.
 - Parameters that only exist on the pair (shaft angle, rolling circles) are translated in
   ``_gear_parameters``, and back in ``_read_nominals`` for ``from_gears``.
+- ``_place`` puts both gears in their places.
+
+``...Pair`` is a subclass of ``GearPair``, or of ``InvolutePair``, which adds the center
+distance and more views of the backlash. It names its targets class in ``TARGETS``, and
+takes the signature of its constructor from there with ``inputs_of``. Results that only
+this pair has are properties, which read them from ``_mesh``.
 
 A new arrangement of axes needs a new ``GearMesh`` first, with an error in gear terms if
 the gears can't mesh. Its placement builds on ``mesh/base.py``:

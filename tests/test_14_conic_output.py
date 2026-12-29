@@ -5,14 +5,12 @@ the apex sweep between two concentric spheres, so its volume follows from the so
 angle of the section outline.
 """
 
-import warnings
 
 import build123d as bd
 import numpy as np
 import pytest
 
 import py_gearworks.functions as fn
-import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import Fillet, Gear, Offset_WF, OverlayLaw, Placement
 from py_gearworks.engine.domain import Bend, GearDomain, HLimits, ToothRange
@@ -468,29 +466,3 @@ def test_anchor_checks():
     # the bottom end reaches past the apex of a cone that opens upwards
     with pytest.raises(ValueError, match="apex"):
         PitchSurface.cone(0.1, -PI / 4, 15.0, anchor=1.0)
-
-
-# --- old wrapper ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("z, cone_angle", [(30, PI / 2), (16, 0.8 * PI)])
-def test_matches_old_wrapper(z, cone_angle):
-    """Gears whose octoid reaches the root: below its cusp the engine continues the
-    flank differently than the old wrapper."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        part_old = old.BevelGear(
-            number_of_teeth=z,
-            cone_angle=cone_angle,
-            enable_undercut=False,
-            root_fillet=0,
-            tip_truncation=0,
-            height=2,
-        ).build_part()
-    gear = conic_gear(
-        z, np.degrees(cone_angle / 2), width=2, mods=ProfileMods(), h_o=-2
-    )
-    part = cad.build_part(gear, placement_sampling(gear))
-    assert part.volume == pytest.approx(part_old.volume, rel=2e-5)
-    difference = (part - part_old).volume + (part_old - part).volume
-    assert difference < 1e-4 * part.volume

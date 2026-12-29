@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 from shapely.geometry import Polygon
 
-import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import Gear, GearDomain, GearSection, Placement
 from py_gearworks.engine.flanks import CycloidToothSide, InvoluteToothSide
@@ -25,8 +24,8 @@ def bevels(z1=17, z2=31, shaft_angle=PI / 2, spiral=0.0, curvature=0.0, **kwargs
     return [
         BevelGear(
             z,
-            2,
-            8,
+            module=2,
+            width=8,
             cone_angle=cones[i],
             spiral_angle=sign * spiral,
             trace_curvature=sign * curvature,
@@ -53,8 +52,8 @@ def crown_pair():
     z1, z2 = 17, 40
     cone1 = 2 * np.arcsin(z1 / z2)
     return [
-        BevelGear(z1, 2, 8, cone_angle=cone1, thinning=0.02),
-        BevelGear(z2, 2, 8, cone_angle=PI, thinning=0.02),
+        BevelGear(z1, module=2, width=8, cone_angle=cone1, thinning=0.02),
+        BevelGear(z2, module=2, width=8, cone_angle=PI, thinning=0.02),
     ]
 
 
@@ -183,26 +182,6 @@ def test_position(shaft_angle):
         )
 
 
-@pytest.mark.parametrize("shaft_angle", [PI / 2, np.radians(65)])
-def test_matches_old_mesh_to(shaft_angle):
-    cones = cone_angle_from_teeth(17, 31, shaft_angle)
-    old1, old2 = (
-        old.BevelGear(number_of_teeth=z, module=2, height=8, cone_angle=cone)
-        for z, cone in zip((17, 31), cones, strict=True)
-    )
-    old2.mesh_to(old1, DIRECTION)
-    mesh = BevelMesh(*bevels(shaft_angle=shaft_angle))
-    placement = mesh.mating_placement(DIRECTION)
-
-    np.testing.assert_allclose(placement.translation, old2.center, atol=1e-6)
-    turn = old2.gearcore.transform.orientation.T @ placement.rotation_matrix()
-    np.testing.assert_allclose(turn[2], [0, 0, 1], atol=1e-7)
-    tooth = 2 * PI / 31
-    difference = np.arctan2(turn[1, 0], turn[0, 0]) - old2.angle
-    difference = (difference + tooth / 2) % tooth - tooth / 2
-    assert difference == pytest.approx(0, abs=1e-6)
-
-
 @pytest.mark.parametrize("name", ["straight", "spiral"])
 def test_solids_dont_interfere(name):
     gear1, gear2 = CASES[name]()
@@ -236,7 +215,7 @@ def test_different_sizes(larger, bias):
     modules, widths = [2.0, 2.0], [8.0, 6.0]
     modules[larger] = 2.2
     gear1, gear2 = (
-        BevelGear(z, m, b, cone_angle=cone, thinning=0.02)
+        BevelGear(z, module=m, width=b, cone_angle=cone, thinning=0.02)
         for z, m, b, cone in zip((17, 31), modules, widths, cones, strict=True)
     )
     mesh = BevelMesh(gear1, gear2)
@@ -266,11 +245,11 @@ def test_pairs_that_dont_mesh():
     steep, _ = bevels(pressure_angle=(0.4, 0.4))
     octoid = gear2
     cycloid, _ = engine_bevels(CycloidToothSide(), CycloidToothSide())
-    crowns = [BevelGear(20, 2, 5, cone_angle=PI) for _ in range(2)]
+    crowns = [BevelGear(20, module=2, width=5, cone_angle=PI) for _ in range(2)]
     for gears, error, match in (
         ((gear1, gear1), ValueError, "twice"),
-        ((gear1, SpurGear(31, 2)), ValueError, "cylindrical"),
-        ((gear1, BevelGear(31, 2)), ValueError, "cone distance"),
+        ((gear1, SpurGear(31, module=2)), ValueError, "cylindrical"),
+        ((gear1, BevelGear(31, module=2)), ValueError, "cone distance"),
         ((spiral1, gear2), ValueError, "spiral_angle"),
         ((curved, gear2), ValueError, "trace_curvature"),
         ((steep, gear2), ValueError, "pressure angle"),

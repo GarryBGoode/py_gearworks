@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, is_dataclass, replace
 from numbers import Real
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypeVar
 
 import numpy as np
 
@@ -17,6 +17,21 @@ from py_gearworks.mesh import GearMesh
 from py_gearworks.presets.common import PresetGear
 
 T = TypeVar("T")
+
+BacklashType = Literal[
+    "coefficient",  # arc on the operating pitch circles, in modules
+    "circumferential",  # the same arc, real length
+    "along_line_of_action",  # gap between the inactive flanks, transverse, real length
+    "normal",  # the same gap perpendicular to the teeth (feeler gauge), real length
+    "angle1",  # play of gear 1 while gear 2 is held, radians
+    "angle2",  # play of gear 2 while gear 1 is held, radians
+]
+"""What the `backlash` of a pair or planetary set measures.
+
+Always the total play, from touching on one side of the teeth to touching on the other.
+"along_line_of_action" and "normal" are for involute teeth only. "angle1" and "angle2"
+are for pairs only, and not for the rack of a rack pair, which doesn't turn.
+"""
 
 _NO_DEFAULT: Any = object()
 
@@ -29,7 +44,7 @@ class PerGear(Generic[T]):
 
     Set it to one value for all gears, or to one for each: two on a pair, three on a set
     (sun, planet, ring). It is always read as a list, so the value of one gear can be
-    changed too: ``pair.profile_shift[0] = 0.3``.
+    changed too: ``pair.targets.profile_shift[0] = 0.3``.
     """
 
     def __init__(self, default: T | tuple[T, ...] = _NO_DEFAULT):
@@ -62,52 +77,94 @@ class PerGear(Generic[T]):
 class GearParameters(ABC):
     """Parameters of gears that work together. The base of pairs and planetary sets.
 
-    Owns the parameters, and generates the gears from them. Any parameter can be changed
-    at any time. The gears are made again on every call of `gears`, `mesh` or
-    `build_parts`, so they always follow the parameters. In return, changing a generated
-    gear has no effect here.
+    They are the inputs of a pair or a set, its `targets`. Any of them can be changed at
+    any time. They are checked when the gears are generated, not when they are set,
+    because others may have to change too.
 
-    Parameters marked "per gear" take one value for all gears, or one for each, see
-    `PerGear`. The others are shared. Lengths are module coefficients, except the width
-    and the ones below.
-
-    Attributes
-    ----------
-    number_of_teeth : int, per gear
-    module : float
-    width : float, per gear
-        Face width, a real length.
-    addendum_coefficient, dedendum_coefficient, thinning, tip_fillet, tip_chamfer, \
-tip_reduction, crowning : float, per gear
-        See ToothNominal.
-    backlash : float or None
-        The backlash to reach. None: what the other parameters give.
-    backlash_type : str
-        What `backlash` means: "coefficient" (arc on the operating pitch circles, in
-        modules) or "circumferential" (the same as a real length). Some classes have
-        more.
-    placement : Placement
-        Where the first gear is.
-    direction : np.ndarray
-        Shape (3,). From the center of the first gear to the center of the second one in
-        world coordinates, any length.
+    Every parameter is described at its definition. Some take one value for all gears,
+    or one for each, see `PerGear`. The others are shared. Lengths are module
+    coefficients, unless the description says that they are real lengths.
     """
 
     number_of_teeth: PerGear[int] = PerGear()
+    """Whole numbers, at least 1. One value for all gears, or one for each."""
     module: float = 1.0
+    """Size of the teeth, a real length.
+
+    All gears have the same one. The normal module for helical teeth, the transverse one
+    at the large end for bevel gears.
+    """
     width: PerGear[float] = PerGear(1.0)
+    """Face width, a real length (not a module coefficient).
+
+    One value for all gears, or one for each.
+    """
     _: KW_ONLY
     addendum_coefficient: PerGear[float] = PerGear(1.0)
+    """Tooth height above the pitch circle, before any profile shift.
+
+    Module coefficient. One value for all gears, or one for each.
+    """
     dedendum_coefficient: PerGear[float] = PerGear(1.2)
+    """Tooth depth below the pitch circle, before any profile shift.
+
+    Module coefficient. One value for all gears, or one for each.
+    """
     thinning: PerGear[float] = PerGear(0.0)
+    """Arc length on the pitch circle taken off each side of the teeth, for backlash.
+
+    Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+    teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get shorter
+    too. One value for all gears, or one for each.
+    """
     tip_fillet: PerGear[float] = PerGear(0.0)
+    """Fillet radius at the tip corners, 0 for none.
+
+    Module coefficient. One value for all gears, or one for each.
+    """
     tip_chamfer: PerGear[float] = PerGear(0.0)
+    """Chamfer length at the tip corners, 0 for none.
+
+    Module coefficient. Not together with tip_fillet. One value for all gears, or one
+    for each.
+    """
     tip_reduction: PerGear[float] = PerGear(0.1)
+    """Lowers the tip of pointed teeth this much below where the sides cross.
+
+    Module coefficient. Negative values do nothing, with a warning. One value for all
+    gears, or one for each.
+    """
     crowning: PerGear[float] = PerGear(0.0)
+    """Lead crowning: how much each flank recedes at both ends of the width.
+
+    Measured along its normal. Module coefficient. One value for all gears, or one for
+    each.
+    """
     backlash: float | None = DEFAULT_BACKLASH
-    backlash_type: str = "coefficient"
+    """The backlash to reach, `backlash_type` says what it measures.
+
+    None: what the other parameters give. The backlash is reached with thinner teeth, on
+    top of `thinning`. Involute pairs change the center distance instead, if their
+    `center_distance` is None.
+    """
+    backlash_type: BacklashType = "coefficient"
+    """What `backlash` measures, and its unit: see `BacklashType` for the choices.
+
+    The default is an arc in modules: for a real length use "circumferential",
+    "along_line_of_action" or "normal".
+    """
     placement: Placement = Placement()
+    """Position and orientation of the first gear.
+
+    The others are placed relative to it. For a rack pair, see `fixed`.
+    """
     direction: np.ndarray = field(default_factory=RIGHT.copy)
+    """Where the second gear is, seen from the first one.
+
+    Shape (3,), in world coordinates, any length. It points from the center of the first
+    gear to the center of the second one. For bevel gears it points to the pitch point,
+    for a planetary set to the first planet.
+    """
 
     GEARS: ClassVar[tuple[type[PresetGear], ...]]
     """Preset classes of the gears."""
@@ -115,10 +172,6 @@ tip_reduction, crowning : float, per gear
     """Gear parameters with the same value on all gears."""
     OPPOSITE: ClassVar[tuple[str, ...]] = ()
     """Gear parameters given for the first gear, the others have the opposite sign."""
-
-    def __post_init__(self):
-        # raises if the parameters don't fit together
-        self._unplaced_mesh()
 
     def __setattr__(self, name: str, value):
         # a typo would be ignored silently otherwise
@@ -133,6 +186,10 @@ tip_reduction, crowning : float, per gear
     @abstractmethod
     def _unplaced_mesh(self):
         """Generate the gears with the right thickness, not in their places yet."""
+
+    @abstractmethod
+    def _placed_mesh(self):
+        """Generate the gears in their places."""
 
     def _make_gears(self, extra_thinning=0.0) -> tuple[PresetGear, ...]:
         """Generate the gears, with some thinning added: one value for all, or each."""
@@ -165,61 +222,51 @@ tip_reduction, crowning : float, per gear
 
 
 @dataclass(eq=False)
-class GearPair(GearParameters):
-    """The parameters of two gears in mesh. The base of the pair classes.
+class PairTargets(GearParameters):
+    """The inputs of a pair of gears, and how the gears are generated from them.
 
     If the center distance is not free, `backlash` is reached with thinner teeth, by the
     same amount on both gears and on top of `thinning`.
 
-    Attributes
-    ----------
-    backlash_type : str
-        "angle1" or "angle2" (play of a gear while the other is held, radians), besides
-        the ones of GearParameters. Involute pairs have more.
-    bias : float
-        Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch the
-        teeth of gear 1 after turning in the positive or negative direction.
-
     See Also
     --------
-    GearParameters : The other attributes, and how to use them.
+    GearParameters : The other attributes.
     """
 
     _: KW_ONLY
     bias: float = 0.0
+    """Where gear 2 is within the backlash, -1 to 1.
+
+    0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the positive or
+    negative direction.
+    """
 
     MESH: ClassVar[type[GearMesh]]
 
     @classmethod
-    def from_gears(cls, gear1: PresetGear, gear2: PresetGear, **parameters):
-        """Make a pair with the parameters of two existing gears.
-
-        The gears are only read, not changed or kept. The pair starts at the placement
-        of gear 1, and with `backlash` None: the teeth stay as thick as they are.
-
-        Parameters
-        ----------
-        gear1, gear2 : PresetGear
-            Made by presets of the kind the pair generates. Only their nominal
-            parameters are used, with a warning if a gear was modified since.
-        **parameters
-            Parameters of the pair to set after that, e.g. `backlash` or `direction`.
-        """
+    def _from_gears(
+        cls,
+        gear1: PresetGear,
+        gear2: PresetGear,
+        parameters: dict[str, Any],
+        pair_name: str,
+    ):
+        """Read the inputs from two gears, see `GearPair.from_gears`."""
         gears = (gear1, gear2)
         for gear, expected in zip(gears, cls.GEARS, strict=True):
             if type(gear) is not expected:
                 raise TypeError(
-                    f"A {cls.__name__} is made from a {cls.GEARS[0].__name__} and a "
+                    f"A {pair_name} is made from a {cls.GEARS[0].__name__} and a "
                     f"{cls.GEARS[1].__name__}, got a {type(gear).__name__} instead of "
                     f"a {expected.__name__}. The classes in py_gearworks.mesh work "
                     "with any gear."
                 )
         nominals = (gear1.nominal, gear2.nominal)
-        pair = cls(
+        targets = cls(
             **cls._read_nominals(*nominals), placement=gear1.placement, backlash=None
         )
         for number, (gear, own) in enumerate(
-            zip(gears, pair._make_gears(), strict=True), start=1
+            zip(gears, targets._make_gears(), strict=True), start=1
         ):
             for f in fields(own.nominal):
                 value, needed = (
@@ -227,75 +274,24 @@ class GearPair(GearParameters):
                 )
                 if not _same(value, needed):
                     raise ValueError(
-                        f"The gears don't mesh as a {cls.__name__}: {f.name} of gear "
+                        f"The gears don't mesh as a {pair_name}: {f.name} of gear "
                         f"{number} is {value}, its mate needs {needed}."
                     )
             if not _same_shape(gear, own):
                 warnings.warn(
                     f"Gear {number} was modified after it was made. The pair only "
                     "takes over its nominal parameters.",
-                    stacklevel=2,
+                    stacklevel=3,
                 )
         for name, value in parameters.items():
-            setattr(pair, name, value)
-        pair._unplaced_mesh()
-        return pair
+            setattr(targets, name, value)
+        return targets
 
-    @property
-    def ratio(self) -> float:
-        """Turns of gear 1 for one turn of gear 2: z2 / z1."""
-        return self.number_of_teeth[1] / self.number_of_teeth[0]
-
-    def mesh(self) -> GearMesh:
-        """Generate the gears, with the calculated values of the pair.
-
-        The result has `gear1`, `gear2` in their places, and `backlash`, which has the
-        center distance and every view of the backlash. It is a result: changing it
-        doesn't change the pair.
-        """
+    def _placed_mesh(self) -> GearMesh:
+        """Generate the gears in their places."""
         mesh = self._unplaced_mesh()
         self._place(mesh)
         return mesh
-
-    def gears(self) -> tuple[PresetGear, PresetGear]:
-        """Generate the gears in their places."""
-        mesh = self.mesh()
-        return mesh.gear1, mesh.gear2
-
-    def build_parts(self, curve_options=None, surface_options=None) -> tuple:
-        """Generate the gears and build them as build123d Parts, in their places."""
-        return tuple(
-            gear.build_part(
-                curve_options=curve_options, surface_options=surface_options
-            )
-            for gear in self.gears()
-        )
-
-    def transverse_contact_ratio(self, w: float | None = None) -> float:
-        """How many pairs of teeth are in contact on average, in one section.
-
-        The overlap of helical and spiral teeth along the width is not included. See
-        `GearMesh.transverse_contact_ratio`. `mesh()` has more about the contact.
-        """
-        return self.mesh().transverse_contact_ratio(w)
-
-    def build_contact_curves(self, w: float | None = None):
-        """Build the path of contact and the circles of the gears as build123d curves.
-
-        In the places of the gears. A Compound with a labelled child for each curve, see
-        `output.cad.contact_curves`.
-
-        Parameters
-        ----------
-        w : float or None
-            Position along the width of gear 1, 0 to 1. None: middle of the common
-            width. Slightly below 0 or above 1 puts the curves next to the gears,
-            easier to see.
-        """
-        # local import: build123d / OCP only when building
-        from py_gearworks.output.cad import contact_curves
-
-        return contact_curves(self.mesh(), w)
 
     @abstractmethod
     def _place(self, mesh: GearMesh) -> None:

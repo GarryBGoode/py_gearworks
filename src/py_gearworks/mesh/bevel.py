@@ -44,8 +44,8 @@ class BevelMesh(GearMesh):
     >>> from py_gearworks.gearmath import cone_angle_from_teeth
     >>> from py_gearworks.presets import BevelGear
     >>> cone1, cone2 = cone_angle_from_teeth(20, 40)
-    >>> gear1 = BevelGear(20, 2, 8, cone_angle=cone1, thinning=0.02)
-    >>> gear2 = BevelGear(40, 2, 8, cone_angle=cone2)
+    >>> gear1 = BevelGear(20, module=2, width=8, cone_angle=cone1, thinning=0.02)
+    >>> gear2 = BevelGear(40, module=2, width=8, cone_angle=cone2)
     >>> mesh = BevelMesh(gear1, gear2)
     >>> round(float(np.degrees(mesh.shaft_angle)), 6)
     90.0

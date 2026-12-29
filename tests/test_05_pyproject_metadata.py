@@ -20,3 +20,16 @@ def test_valid_apache_classifier():
 
     assert "License :: OSI Approved :: Apache Software License" in classifiers
     assert "License :: OSI Approved :: Apache-2.0" not in classifiers
+
+
+def test_subpackages_are_packaged():
+    """The wheel gets every package under src. An explicit list misses new ones, and an
+    editable install hides that."""
+    root = Path(__file__).resolve().parents[1]
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["tool"]["setuptools"]["packages"] == {"find": {"where": ["src"]}}
+
+    package = root / "src" / "py_gearworks"
+    folders = {file.parent for file in package.rglob("*.py")}
+    assert len(folders) > 1
+    assert [f for f in folders if not (f / "__init__.py").exists()] == []

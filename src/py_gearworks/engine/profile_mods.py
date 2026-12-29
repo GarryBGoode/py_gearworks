@@ -6,7 +6,7 @@ into at most half of each neighbouring curve, as it was before any corner mod ra
 """
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import py_gearworks.curves as crv
 from py_gearworks.defs import DELTA
@@ -16,6 +16,7 @@ from py_gearworks.engine.profile import (
     GearProfile,
     ModContext,
     ProfileMod,
+    ProfileMods,
     ProfileSlot,
     tip_crossing_h,
 )
@@ -207,13 +208,68 @@ class Chamfer(ProfileMod):
         return profile.with_corner(self.target, s_in, s_out, cut)
 
 
+def root_fillet_factor(
+    profile: GearProfile,
+    ctx: ModContext,
+    mods: ProfileMods,
+    min_land: float = 0.0,
+    tol: float = 1e-3,
+) -> float:
+    """Largest factor up to 1 that makes the root fillets fit.
+
+    A fillet that doesn't fit raises in the engine. This is for the layers above, to
+    limit the radius before it gets there.
+
+    Parameters
+    ----------
+    profile : GearProfile
+        Trimmed profile, without mods.
+    ctx : ModContext
+    mods : ProfileMods
+        Mods of the section, with a `Fillet` in the root slots. The tip corners don't
+        count: the half rule keeps them independent of the root.
+    min_land : float
+        Length of the root land that has to be left between the fillets.
+    tol : float
+        How far the result may be below the largest factor. It is never above.
+
+    Returns
+    -------
+    float
+        1 if the fillets fit as they are, 0 if none does, e.g. on a sharp root.
+    """
+    lands = replace(mods, **{slot.value: None for slot in CORNER_SLOTS})
+    profile = lands.apply(profile, ctx)
+
+    def fits(factor: float) -> bool:
+        def scaled(fillet):
+            return replace(fillet, radius=fillet.radius * factor)
+
+        roots = ProfileMods(
+            primary_root=scaled(mods.primary_root),
+            secondary_root=scaled(mods.secondary_root),
+        )
+        try:
+            filleted = roots.apply(profile, ctx)
+        except (NotImplementedError, crv.FilletError):
+            return False
+        return filleted.dedendum.length >= min_land
+
+    if fits(1.0):
+        return 1.0
+    low, high = 0.0, 1.0
+    while high - low > tol:
+        middle = (low + high) / 2
+        low, high = (middle, high) if fits(middle) else (low, middle)
+    return low
+
+
 if __name__ == "__main__":
     import matplotlib.pyplot as plt
     import numpy as np
 
     from py_gearworks.engine.domain import Bend, GearDomain, HLimits, ToothRange
     from py_gearworks.engine.flanks import InvoluteToothSide
-    from py_gearworks.engine.profile import ProfileMods
     from py_gearworks.engine.section import GearSection
 
     TIP, ROOT = ProfileSlot.PRIMARY_TIP, ProfileSlot.PRIMARY_ROOT

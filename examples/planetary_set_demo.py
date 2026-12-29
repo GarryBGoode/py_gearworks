@@ -19,8 +19,8 @@ def ring_pair():
     """More backlash is less center distance here."""
     pair = SpurRingPair((17, 40), M, WIDTH, rim_thickness=2, direction=UP)
     for backlash in (0.0, 0.05, 0.1):
-        pair.backlash = backlash
-        distance = pair.mesh().backlash.center_distance
+        pair.targets.backlash = backlash
+        distance = pair.center_distance
         print(f"Ring pair: backlash {backlash}, center distance {distance:.3f}")
     return pair
 
@@ -38,20 +38,26 @@ def helical_set():
         rim_thickness=2,
         placement=Placement(x=120),
     )
-    mesh = planetary.mesh()
-    print(f"Helical set: center distance {mesh.center_distance:.3f}")
-    print(f"  planets at {np.degrees(mesh.planet_angles()).round(2)} deg")
-    print(f"  at most {mesh.max_number_of_planets} planets fit")
+    print(f"Helical set: center distance {planetary.center_distance:.3f}")
+    print(f"  planets at {np.degrees(planetary.planet_angles).round(2)} deg")
+    print(f"  at most {planetary.max_number_of_planets} planets fit")
     print(f"  sun -> carrier, ring fixed: {planetary.ratio():.3f}")
     print(
         f"  sun -> ring, carrier fixed: {planetary.ratio('sun', 'ring', 'carrier'):.3f}"
     )
     print(f"  {planetary.speeds(sun=1000, ring=0)}")
+    for name in ("sun_planet", "planet_ring"):
+        mesh = getattr(planetary, name)
+        backlash, contact = mesh.backlash.normal, mesh.contact.transverse_ratio()
+        print(f"  {name}: normal backlash {backlash:.3f}, contact ratio {contact:.3f}")
     return planetary
 
 
 def cycloid_set():
-    """Two rolling circles for the whole set. These make straight radial roots."""
+    """Two rolling circles for the whole set. These make straight radial roots.
+
+    The planets are turned until they touch, so the backlash can be seen on one side.
+    """
     return CycloidPlanetarySet(
         (12, 18, 48),
         M,
@@ -60,6 +66,7 @@ def cycloid_set():
         rolling_radius_planet=18 / 4,
         root_fillet=0.2,
         rim_thickness=2,
+        bias=1,
         placement=Placement(x=260),
     )
 

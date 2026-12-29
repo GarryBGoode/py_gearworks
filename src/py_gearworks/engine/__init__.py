@@ -30,6 +30,7 @@ from py_gearworks.engine.flanks import (
 from py_gearworks.engine.gear import (
     Gain_WF,
     Gear,
+    GearCircles,
     Offset_WF,
     OverlayLaw,
     Override_WF,
@@ -66,6 +67,7 @@ __all__ = [
     "Fillet",
     "Gain_WF",
     "Gear",
+    "GearCircles",
     "GearDomain",
     "GearProfile",
     "GearSection",

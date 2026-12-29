@@ -8,17 +8,18 @@ from engine parts.
 from py_gearworks.mesh.backlash import Backlash, InvoluteBacklash
 from py_gearworks.mesh.base import GearMesh
 from py_gearworks.mesh.bevel import BevelMesh
-from py_gearworks.mesh.contact import reference_curves
+from py_gearworks.mesh.contact import CommonCurves, ContactCurves
 from py_gearworks.mesh.cylindrical import CylindricalMesh, RackMesh
 from py_gearworks.mesh.planetary import PlanetaryMesh
 
 __all__ = [
     "Backlash",
     "BevelMesh",
+    "CommonCurves",
+    "ContactCurves",
     "CylindricalMesh",
     "GearMesh",
     "InvoluteBacklash",
     "PlanetaryMesh",
     "RackMesh",
-    "reference_curves",
 ]

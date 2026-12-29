@@ -1,6 +1,7 @@
 """Ring gear presets, planetary sets and their calculations."""
 
 import copy
+import inspect
 import warnings
 
 import numpy as np
@@ -8,14 +9,15 @@ import pytest
 from test_17_mesh import placed, polygon
 
 import py_gearworks.gearmath.planetary as plm
-import py_gearworks.wrapper as old
-from py_gearworks.defs import PI, UP
+from py_gearworks.defs import UP
 from py_gearworks.engine import Placement
 from py_gearworks.mesh import PlanetaryMesh
 from py_gearworks.output import cad
 from py_gearworks.pairs import (
     CycloidPlanetarySet,
+    CylindricalResults,
     HelicalPlanetarySet,
+    InvoluteResults,
     SpurPlanetarySet,
 )
 from py_gearworks.planetary_gearset import PlanetaryGearset, PlanetaryGearType
@@ -62,7 +64,7 @@ every_set = pytest.mark.parametrize("make", SETS.values(), ids=SETS.keys())
 @pytest.mark.parametrize("shift", [0.0, 0.3, -0.3, 1.2])
 def test_ring_dimensions(shift):
     """Addendum inwards, dedendum and rim outwards, positive shift inwards."""
-    ring = SpurRingGear(60, 2, 5, profile_shift=shift, rim_thickness=1.1)
+    ring = SpurRingGear(60, module=2, width=5, profile_shift=shift, rim_thickness=1.1)
     for w in (0, 1):
         limits = ring.section_at(w).domain.h_limits
         assert limits.h_a == pytest.approx(1 + shift)
@@ -70,43 +72,16 @@ def test_ring_dimensions(shift):
         assert limits.h_o == pytest.approx(-1.2 + shift - 1.1)
 
 
-@pytest.mark.parametrize("beta", [0.0, BETA])
-def test_ring_matches_old_ring(beta):
-    """The old profile shift is the opposite, its depths are swapped."""
-    shift, z, module = 0.2, 60, 2
-    helix = {"helix_angle": beta} if beta else {}
-    old_ring = (old.HelicalRingGear if beta else old.SpurRingGear)(
-        number_of_teeth=z,
-        module=module,
-        height=10,
-        profile_shift=-shift,
-        root_fillet=0,
-        tip_truncation=0,
-        addendum_coefficient=1.2,
-        dedendum_coefficient=1.0,
-        **helix,
-    )
-    ring = (HelicalRingGear if beta else SpurRingGear)(
-        z, module, 10, profile_shift=shift, **helix
-    )
-    hole, old_hole = (
-        PI * r_o**2 * 10 - part.volume
-        for r_o, part in (
-            (part.bounding_box().max.X, part)
-            for part in (ring.build_part(), old_ring.build_part())
-        )
-    )
-    assert hole == pytest.approx(old_hole, rel=1e-5)
-
-
 @pytest.mark.parametrize(
     "ring",
     [
-        SpurRingGear(50, 2, 8, end_chamfer=0.2, tip_fillet=0.1, root_fillet=0.2),
-        SpurRingGear(50, 2, 8, crowning=0.02, profile_shift=0.2),
-        HelicalRingGear(50, 2, 10, helix_angle=BETA, herringbone=True),
-        CycloidRingGear(40, 2, 8, root_fillet=0.2, tip_chamfer=0.1),
-        CycloidRingGear(40, 2, 8, helix_angle=BETA, crowning=0.01),
+        SpurRingGear(
+            50, module=2, width=8, end_chamfer=0.2, tip_fillet=0.1, root_fillet=0.2
+        ),
+        SpurRingGear(50, module=2, width=8, crowning=0.02, profile_shift=0.2),
+        HelicalRingGear(50, module=2, width=10, helix_angle=BETA, herringbone=True),
+        CycloidRingGear(40, module=2, width=8, root_fillet=0.2, tip_chamfer=0.1),
+        CycloidRingGear(40, module=2, width=8, helix_angle=BETA, crowning=0.01),
     ],
     ids=["chamfer", "crowning", "herringbone", "cycloid", "helical cycloid"],
 )
@@ -192,7 +167,7 @@ def test_every_planet_meshes(make):
     planetary = make(direction=(0.6, 0.8, 0), placement=Placement(3, -2, 0, yaw=0.3))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        mesh = planetary.mesh()
+        mesh = planetary._mesh
     height = 1.0
     outlines = {
         id(gear): polygon(gear, height)
@@ -223,41 +198,141 @@ def test_every_planet_meshes(make):
 
 
 @every_set
+def test_bias(make):
+    """The planets touch at 1 and -1, and nothing else moves."""
+    place = {"direction": (0.6, 0.8, 0), "placement": Placement(3, -2, 0, yaw=0.3)}
+    middle = make(**place).gears()
+    height = 1.0
+    planet = polygon(middle[1][0], height)
+    mates = [placed(polygon(g, height), g.placement) for g in (middle[0], middle[2])]
+    for bias in (-1, 0.5, 1):
+        planetary = make(**place, bias=bias)
+        sun, planets, ring = planetary.gears()
+        assert (sun.placement, ring.placement) == (
+            middle[0].placement,
+            middle[2].placement,
+        )
+        angle = bias * planetary.planet_play / 2
+        for turned, before in zip(planets, middle[1], strict=True):
+            np.testing.assert_allclose(turned.center, before.center, atol=1e-12)
+            relative = before.placement.invert() * turned.placement
+            assert relative.yaw == pytest.approx(angle)
+            gaps = [placed(planet, turned.placement).distance(m) for m in mates]
+            if abs(bias) < 1:
+                assert min(gaps) > 0.02
+            else:
+                assert min(gaps) < 5e-4
+                # the other mesh has nearly the same play
+                assert max(gaps) < 0.02
+                for mate in mates:
+                    common = placed(planet, turned.placement).intersection(mate)
+                    assert common.area < 5e-5
+
+
+def test_bias_shows_the_backlash():
+    """The gap on the open side of the teeth is the normal backlash."""
+    planetary = SpurPlanetarySet((20, 20, 60), 2, 5, bias=1)
+    sun, planets, _ = planetary.gears()
+    turn = Placement(yaw=-planetary.planet_play)
+    planet = polygon(planets[0], 1.0)
+    # back to the other side: the flanks move by the backlash along their normal
+    open_side = placed(planet, planets[0].placement * turn)
+    assert open_side.distance(placed(polygon(sun, 1.0), sun.placement)) < 5e-4
+    radius = 20 * np.cos(np.radians(20))
+    normal = planetary.sun_planet.backlash.normal
+    assert planetary.planet_play * radius == pytest.approx(normal)
+
+
+def test_large_bias_warns():
+    with pytest.warns(UserWarning, match="bias of 1.5"):
+        SpurPlanetarySet((20, 20, 60), 2, 5, bias=1.5)
+
+
+@every_set
+def test_results(make):
+    """Of the whole set and of each mesh. They don't depend on the bias."""
+    planetary = make()
+    mesh = planetary._mesh
+    involute = not isinstance(planetary, CycloidPlanetarySet)
+    kind = InvoluteResults if involute else CylindricalResults
+    for own, expected in (
+        (planetary.sun_planet, mesh.sun_planet),
+        (planetary.planet_ring, mesh.planet_ring),
+    ):
+        assert type(own) is kind
+        assert own.center_distance == planetary.center_distance
+        assert own.backlash.coefficient == pytest.approx(0.1)
+        assert own.ratio == expected.ratio
+        assert own.contact.transverse_ratio() > 1
+        assert own.build_contact_curves(0).circles[0].tip.radius > 0
+    sun, planets, ring = planetary.gears()
+    gears = (sun, planets[0], ring)
+    assert list(planetary.thinning) == [gear.nominal.thinning for gear in gears]
+    assert len(planetary.planet_angles) == planetary.targets.number_of_planets
+    assert planetary.max_number_of_planets >= len(planets)
+
+    path = planetary.planet_ring.contact.path()[0](0.5)
+    ratio = planetary.planet_ring.contact.transverse_ratio()
+    planetary.targets.bias = 1
+    np.testing.assert_allclose(
+        planetary.planet_ring.contact.path()[0](0.5), path, atol=1e-9
+    )
+    assert planetary.planet_ring.contact.transverse_ratio() == pytest.approx(ratio)
+    # the results follow the targets, and can't be set
+    planetary.targets.module = 3
+    assert planetary.center_distance == pytest.approx(1.5 * mesh.center_distance)
+    with pytest.raises(AttributeError, match=r"targets\.module"):
+        planetary.module = 2
+    with pytest.raises(AttributeError):
+        planetary.sun_planet.center_distance = 50
+    assert copy.copy(planetary).center_distance == planetary.center_distance
+
+
+@pytest.mark.parametrize(
+    "cls", [SpurPlanetarySet, HelicalPlanetarySet, CycloidPlanetarySet]
+)
+def test_constructor_shows_the_inputs(cls):
+    parameters = inspect.signature(cls).parameters
+    assert parameters == inspect.signature(cls.TARGETS).parameters
+    assert "bias" in parameters
+
+
+@every_set
 def test_set_backlash(make):
     """The same in both meshes, at one center distance."""
     planetary = make()
-    mesh = planetary.mesh()
+    mesh = planetary._mesh
     for pair in (mesh.sun_planet, mesh.planet_ring):
         assert pair.backlash.coefficient == pytest.approx(0.1)
         assert pair.backlash.center_distance == pytest.approx(mesh.center_distance)
-    planetary.backlash, planetary.backlash_type = 0.3, "circumferential"
-    mesh = planetary.mesh()
+    planetary.targets.backlash, planetary.targets.backlash_type = 0.3, "circumferential"
+    mesh = planetary._mesh
     assert mesh.sun_planet.backlash.circumferential == pytest.approx(0.3)
     assert mesh.planet_ring.backlash.circumferential == pytest.approx(0.3)
-    planetary.backlash_type = "angle1"
+    planetary.targets.backlash_type = "angle1"
     with pytest.raises(ValueError, match="play angles"):
         planetary.gears()
 
 
 def test_center_distance():
     planetary = SpurPlanetarySet((20, 20, 60), 2, 5, backlash=None)
-    mesh = planetary.mesh()
+    mesh = planetary._mesh
     assert mesh.center_distance == pytest.approx(40)
     assert mesh.sun_planet.backlash.coefficient == pytest.approx(0, abs=1e-9)
     # equal thinning on all gears
-    planetary.backlash = 0.1
-    mesh = planetary.mesh()
+    planetary.targets.backlash = 0.1
+    mesh = planetary._mesh
     thinning = [g.nominal.thinning for g in (mesh.sun, *mesh.planets, mesh.ring)]
     np.testing.assert_allclose(thinning, 0.05 / 2)
     # a given distance, the thinning makes up for it
-    planetary.center_distance = 40.1
-    mesh = planetary.mesh()
+    planetary.targets.center_distance = 40.1
+    mesh = planetary._mesh
     assert mesh.center_distance == 40.1
     for pair in (mesh.sun_planet, mesh.planet_ring):
         assert pair.backlash.coefficient == pytest.approx(0.1)
     assert mesh.sun.nominal.thinning < mesh.ring.nominal.thinning
-    planetary.backlash = None
-    mesh = planetary.mesh()
+    planetary.targets.backlash = None
+    mesh = planetary._mesh
     assert mesh.sun_planet.backlash.coefficient > 0
     assert mesh.planet_ring.backlash.coefficient < 0
 
@@ -270,20 +345,20 @@ def test_planet_positions():
         [[0, 40, 0], [-40, 0, 0], [0, -40, 0], [40, 0, 0]],
         atol=1e-9,
     )
-    planetary.number_of_planets = 3
+    planetary.targets.number_of_planets = 3
     np.testing.assert_allclose(
-        np.degrees(planetary.planet_angles()), [0, 121.5, 238.5], atol=1e-9
+        np.degrees(planetary.planet_angles), [0, 121.5, 238.5], atol=1e-9
     )
 
 
 def test_follows_a_tilted_sun():
     flat = HelicalPlanetarySet((20, 21, 62), 2, 10, helix_angle=BETA)
     tilted = copy.copy(flat)
-    tilted.placement = TILT
-    tilted.direction = TILT.rotation_matrix() @ flat.direction
+    tilted.targets.placement = TILT
+    tilted.targets.direction = TILT.rotation_matrix() @ flat.targets.direction
     for a, b in zip(
-        (flat.mesh().ring, *flat.gears()[1]),
-        (tilted.mesh().ring, *tilted.gears()[1]),
+        (flat.gears()[2], *flat.gears()[1]),
+        (tilted.gears()[2], *tilted.gears()[1]),
         strict=True,
     ):
         expected = TILT * a.placement
@@ -319,12 +394,12 @@ def test_set_parameters():
     assert len({id(planet) for planet in planets}) == 3
     helix = [gear.nominal.helix_angle for gear in (sun, planets[0], ring)]
     assert helix == [BETA, -BETA, -BETA]
-    planetary.profile_shift[2] = 0.05
+    planetary.targets.profile_shift[2] = 0.05
     assert planetary.gears()[2].nominal.profile_shift == 0.05
     assert planetary.ratio() == pytest.approx(1 + 62 / 20)
     assert planetary.speeds(carrier=0, ring=1).sun == pytest.approx(-62 / 20)
     with pytest.raises(AttributeError, match="planets"):
-        planetary.planets = 4
+        planetary.targets.planets = 4
 
 
 @pytest.mark.parametrize("name", ["spur", "cycloid"])

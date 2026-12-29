@@ -1,4 +1,4 @@
-"""build123d / OCP solids from the rational Bezier data of an engine Gear.
+"""build123d / OCCT solids from the rational Bezier data of an engine Gear.
 
 Cylindrical and conic gears, sectors and racks. The end faces lie on the carrier
 surfaces of the first and last section, planes or spheres, and are bounded by the end
@@ -8,31 +8,42 @@ unit module, then scaled and placed by the Gear.
 
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 
 import build123d as bd
 import numpy as np
-from OCP.BRep import BRep_Builder
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-from OCP.Geom import Geom_SphericalSurface
-from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
-from OCP.ShapeFix import ShapeFix_Edge
-from OCP.TopoDS import TopoDS, TopoDS_Face
 
 import py_gearworks.curves as crv
-from py_gearworks.conv_build123d import (
+from py_gearworks._occt import (
+    BRep_Builder,
+    BRepPrimAPI_MakePrism,
+    Geom_SphericalSurface,
+    ShapeFix_Edge,
+    TopoDS,
+    TopoDS_Face,
+    gp_Ax3,
+    gp_Dir,
+    gp_Pnt,
+    gp_Trsf,
+    gp_Vec,
+)
+from py_gearworks.defs import DELTA, PI
+from py_gearworks.engine.domain import Placement
+from py_gearworks.engine.gear import Gear, GearCircles
+from py_gearworks.engine.section import GearSection
+from py_gearworks.fit_defs import recommend_n_points
+from py_gearworks.mesh import CommonCurves, ContactCurves
+from py_gearworks.output.shapes import (
     make_planar_face,
     make_wire_ordered,
     solid_from_faces,
 )
-from py_gearworks.defs import DELTA, PI
-from py_gearworks.engine.domain import Placement
-from py_gearworks.engine.gear import Gear
-from py_gearworks.engine.section import GearSection
-from py_gearworks.fit_defs import recommend_n_points
-from py_gearworks.mesh import GearMesh, reference_curves
-from py_gearworks.mesh.tooth_form import INVOLUTE_SIDES
-from py_gearworks.output.spline import GearSplineData, WidthSampling, fit_gear
+from py_gearworks.output.spline import (
+    GearSplineData,
+    WidthSampling,
+    fit_gear,
+    outline_parts,
+)
 
 PRISMATIC_TOL = 1e-9
 """Profiles equal within this (module units) along the width: extrude instead."""
@@ -391,7 +402,8 @@ def boundary_edges(gear: Gear, w: float, curve_options=None) -> list[list[bd.Edg
     edges of the side surfaces), lines and arcs of the outline become build123d
     lines, arcs and circles. Everything else is fitted with
     ``crv.convert_curve_ratbezier``. The section transforms are similarities, so a
-    line or an arc stays one in the world frame.
+    line or an arc stays one in the world frame. Every tooth has the same curves, so
+    they are fitted once and moved to each tooth.
 
     Parameters
     ----------
@@ -405,9 +417,23 @@ def boundary_edges(gear: Gear, w: float, curve_options=None) -> list[list[bd.Edg
     -------
     list[list[bd.Edge]]
     """
+    section = gear.section_at(w)
+    to_world = gear.transform() @ section.transform()
+    fits: dict[tuple[str, int], crv.RationalBezier] = {}
+
+    def edge(part, i):
+        curve = part.segments[i]
+        move = to_world if part.motion is None else to_world @ part.motion
+        if _is_native(curve):
+            return _edge(curve.transformed(move))
+        key = (part.key, i)
+        if key not in fits:
+            fits[key] = _fit(curve, curve_options)
+        return _bezier_edge(move(fits[key].points), fits[key].weights)
+
     return [
-        [_edge(curve, curve_options) for curve in _active_members(loop)]
-        for loop in gear.boundary_at(w)
+        [edge(part, i) for part in loop for i in range(len(part.segments))]
+        for loop in outline_parts(section)
     ]
 
 
@@ -419,47 +445,110 @@ def curve_edges(curve: crv.Curve, curve_options=None) -> list[bd.Edge]:
     return [_edge(member, curve_options) for member in _active_members(curve)]
 
 
-def contact_curves(mesh: GearMesh, w: float | None = None) -> bd.Compound:
-    """Curves that show the contact of two gears in one section, world frame.
+CURVE_COLORS = {
+    "tip": "blue",
+    "pitch": "gray",
+    "root": "green",
+    "outside": "brown",
+    "base": "purple",
+    "operating_pitch": "cyan",
+    "path_of_contact": "red",
+    "line_of_action": "orange",
+}
+"""Colors of the reference and contact curves."""
 
-    For viewing or as construction lines in CAD.
 
-    Parameters
-    ----------
-    mesh : GearMesh
-        With gears in their places.
-    w : float or None
-        Position along the width of gear 1, 0 to 1. None: middle of the common width.
-        Slightly below 0 or above 1 puts the curves next to the gears, easier to see.
+@dataclass(frozen=True)
+class CircleEdges(GearCircles[bd.Edge]):
+    """Reference circles of a gear as build123d edges, with labels and colors."""
 
-    Returns
-    -------
-    bd.Compound
-        One child for each curve, with a label and a color: the path of contact and the
-        line of action (involute teeth only) of both flank sides, then the reference
-        curves of both gears, see `mesh.reference_curves`.
+    def compound(self) -> bd.Compound:
+        """All of them in one Compound, with a child for each."""
+        return _labelled_compound("circles", _circle_edges(self))
+
+
+@dataclass(frozen=True)
+class ContactShapes(ContactCurves[bd.Edge, bd.Wire]):
+    """Contact curves of a pair as build123d edges and wires, with labels and colors."""
+
+    circles: tuple[CircleEdges, CircleEdges]
+    """Tip, pitch, root, outside and base circles of gear 1 and gear 2."""
+
+    def compound(self) -> bd.Compound:
+        """All of them in one Compound, with a child for each."""
+        common = self.common
+        shapes = [*common.path_of_contact, *(common.line_of_action or ())]
+        shapes += common.operating_pitch
+        for circles in self.circles:
+            shapes += _circle_edges(circles)
+        return _labelled_compound("contact", shapes)
+
+
+def circle_edges(circles: GearCircles, suffix: str = "") -> CircleEdges:
+    """Convert the circles of a gear. The suffix is added to the labels."""
+    edges = {}
+    for f in fields(circles):
+        curve = getattr(circles, f.name)
+        edges[f.name] = None
+        if curve is not None:
+            (edge,) = curve_edges(curve)
+            edges[f.name] = _styled(edge, f.name, suffix)
+    return CircleEdges(**edges)
+
+
+def contact_shapes(curves: ContactCurves) -> ContactShapes:
+    """Convert the contact curves of two gears.
+
+    The circles are edges, so they have a radius and a center. The others are wires, a
+    path of contact can have more than one part.
     """
-    sides = ("primary", "secondary")
-    curves = {}
-    if isinstance(mesh.gear1.section.primary_side, INVOLUTE_SIDES):
-        for side, curve in zip(sides, mesh.line_of_action(w), strict=True):
-            curves[f"line_of_action_{side}"] = (curve, "orange")
-    for side, curve in zip(sides, mesh.path_of_contact(w), strict=True):
-        curves[f"path_of_contact_{side}"] = (curve, "red")
-    colors = {"tip": "blue", "pitch": "gray", "root": "green", "base": "purple"}
-    gears = (mesh.gear1, mesh.gear2)
-    for number, (gear, w_gear) in enumerate(
-        zip(gears, mesh.section_positions(w), strict=True), start=1
-    ):
-        for name, curve in reference_curves(gear, w_gear).items():
-            curves[f"{name}_{number}"] = (curve, colors[name])
 
+    def wires(name):
+        pair = getattr(curves.common, name)
+        if pair is None:
+            return None
+        return tuple(
+            _styled(bd.Wire(curve_edges(curve)), name, f"_{side}")
+            for curve, side in zip(pair, ("primary", "secondary"), strict=True)
+        )
+
+    def operating_pitch(number):
+        (edge,) = curve_edges(curves.common.operating_pitch[number - 1])
+        return _styled(edge, "operating_pitch", f"_{number}")
+
+    circles1, circles2 = curves.circles
+    return ContactShapes(
+        circles=(circle_edges(circles1, "_1"), circle_edges(circles2, "_2")),
+        common=CommonCurves(
+            operating_pitch=(operating_pitch(1), operating_pitch(2)),
+            path_of_contact=wires("path_of_contact"),
+            line_of_action=wires("line_of_action"),
+        ),
+    )
+
+
+def _styled(shape, name: str, suffix: str):
+    shape.label, shape.color = name + suffix, bd.Color(CURVE_COLORS[name])
+    return shape
+
+
+def _circle_edges(circles: CircleEdges) -> list[bd.Edge]:
+    edges = (getattr(circles, f.name) for f in fields(circles))
+    return [edge for edge in edges if edge is not None]
+
+
+def _labelled_compound(label: str, shapes: list) -> bd.Compound:
+    """Compound with a child for each shape, which keeps its label and color.
+
+    The children are new: a shape can only be in one Compound, and would leave it when
+    it is used in another one.
+    """
     children = []
-    for label, (curve, color) in curves.items():
-        child = bd.Compound(curve_edges(curve))
-        child.label, child.color = label, bd.Color(color)
+    for shape in shapes:
+        child = bd.Compound([shape])
+        child.label, child.color = shape.label, shape.color
         children.append(child)
-    return bd.Compound(label="contact", children=children)
+    return bd.Compound(label=label, children=children)
 
 
 def _active_members(curve: crv.Curve) -> list[crv.Curve]:
@@ -476,6 +565,23 @@ def _base_curve(curve: crv.Curve) -> crv.Curve:
     ):
         curve = curve.target_curve
     return curve
+
+
+def _is_native(curve: crv.Curve) -> bool:
+    """Whether a curve becomes a build123d line, arc or circle."""
+    return isinstance(_base_curve(curve), (crv.LineCurve, crv.ArcCurve))
+
+
+def _fit(curve: crv.Curve, curve_options=None) -> crv.RationalBezier:
+    return crv.convert_curve_ratbezier(
+        curve, n_points=recommend_n_points(curve), options=curve_options
+    )
+
+
+def _bezier_edge(points: np.ndarray, weights: np.ndarray) -> bd.Edge:
+    return bd.Edge.make_bezier(
+        *[bd.Vector(*p) for p in points], weights=weights.tolist()
+    )
 
 
 def _edge(curve: crv.Curve, curve_options=None) -> bd.Edge:
@@ -496,12 +602,8 @@ def _edge(curve: crv.Curve, curve_options=None) -> bd.Edge:
             origin=tuple(center), x_dir=tuple(start - center), z_dir=tuple(normal)
         )
         return bd.Edge.make_circle(float(np.linalg.norm(start - center)), plane)
-    fitted = crv.convert_curve_ratbezier(
-        curve, n_points=recommend_n_points(curve), options=curve_options
-    )
-    return bd.Edge.make_bezier(
-        *[bd.Vector(*p) for p in fitted.points], weights=fitted.weights.tolist()
-    )
+    fitted = _fit(curve, curve_options)
+    return _bezier_edge(fitted.points, fitted.weights)
 
 
 def _circumcenter(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:

@@ -100,6 +100,16 @@ class PlanetaryMesh:
         """Most planets that fit next to each other, evenly spaced."""
         return plm.max_number_of_planets(self.center_distance, self._planet_tip_radius)
 
+    @property
+    def planet_play(self) -> float:
+        """Angle a planet can turn while the sun, the ring and the carrier are held.
+
+        Radians. The smaller one of the two meshes: with profile shifts the pitch
+        circles that roll on the sun and on the ring are different, so the same backlash
+        is a different angle.
+        """
+        return min(self.sun_planet.backlash.angle2, self.planet_ring.backlash.angle1)
+
     def planet_angles(self) -> np.ndarray:
         """Angles of the planets from the first one, radians. Shape (N,).
 

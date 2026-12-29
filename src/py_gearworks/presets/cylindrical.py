@@ -1,6 +1,7 @@
 """SpurGear and HelicalGear: external cylindrical involute gears."""
 
-from dataclasses import dataclass
+import warnings
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -9,6 +10,7 @@ from py_gearworks.defs import PI, RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.flanks import InvoluteToothSide, InvoluteUndercutToothSide
 from py_gearworks.engine.gear import Gear
+from py_gearworks.fit_defs import SurfaceFitOptions
 from py_gearworks.mesh import CylindricalMesh
 from py_gearworks.output.spline import WidthSampling
 from py_gearworks.paramaps import (
@@ -32,17 +34,13 @@ class CylindricalNominal(InvoluteNominal, HelixNominal):
 
     Everything is in the normal system: module, pressure angle and all coefficients.
 
-    Attributes
-    ----------
-    end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none.
-
     See Also
     --------
     ToothNominal, InvoluteNominal, HelixNominal : The other attributes.
     """
 
     end_chamfer: float = 0.0
+    """Chamfer around the teeth at both end faces, 0 for none. Module coefficient."""
 
     @property
     def varies_profile(self) -> bool:
@@ -50,14 +48,47 @@ class CylindricalNominal(InvoluteNominal, HelixNominal):
         return bool(self.crowning or self.end_chamfer)
 
 
+def limit_cutter_depth(nominal: CylindricalNominal) -> CylindricalNominal:
+    """Limit the dedendum of a generated root to what a rack cutter can reach.
+
+    The teeth of a cutter get narrower towards their tips. Where they come to a point,
+    the cutter ends, and so does the root it generates. The engine doesn't check this:
+    the dedendum of the domain and the cutter tip are separate parameters there.
+
+    Returns
+    -------
+    CylindricalNominal
+        The same one if the dedendum is within the limit or the root isn't generated,
+        otherwise a limited copy, with a warning.
+    """
+    if not nominal.generated_root:
+        return nominal
+    # The cutter tooth fills the gap of the gear, so it is thicker if the teeth are
+    # thinned. A profile shift moves the cutter without changing its depth.
+    limit = bgm.pointed_rack_height(PI / 4 + nominal.thinning, nominal.pressure_angle)
+    if nominal.dedendum_coefficient <= limit:
+        return nominal
+    warnings.warn(
+        f"dedendum_coefficient {nominal.dedendum_coefficient:.4g} is deeper than a "
+        f"rack cutter can reach, its teeth come to a point at {limit:.4g} modules. The "
+        "dedendum is limited to that.",
+        stacklevel=4,
+    )
+    return replace(nominal, dedendum_coefficient=float(limit))
+
+
 class CylindricalGear(PresetGear):
     """Translates a CylindricalNominal into the parts of a Gear.
 
     Shared by the cylindrical gears, ring gears and racks, which differ in the domain of
     their nominal parameters.
+
+    The dedendum of a generated root is limited to the depth where the teeth of the rack
+    cutter come to a point, with a warning. ``nominal`` has the limited value.
     """
 
     def __init__(self, nominal: CylindricalNominal, placement: Placement | None):
+        nominal = limit_cutter_depth(nominal)
         beta = nominal.helix_angle
         scale = nominal.transverse_module
         alpha_t = bgm.transverse_pressure_angle(nominal.pressure_angle, beta)
@@ -88,7 +119,9 @@ class CylindricalGear(PresetGear):
         )
         super().__init__(nominal, pitch, section, law, scale, placement)
 
-    def width_sampling(self, surface_options=None) -> WidthSampling:
+    def width_sampling(
+        self, surface_options: SurfaceFitOptions | None = None
+    ) -> WidthSampling:
         """Stations and control rows along the width, see PresetGear.
 
         End chamfers are ruled surfaces (2 rows): with more rows they sometimes don't
@@ -123,13 +156,21 @@ class CylindricalGear(PresetGear):
         Parameters
         ----------
         other : Gear
-            Not a rack: use the `mesh_to` of the rack, or a `SpurRackPair`.
+            The gear to mesh with. Not a rack: use the `mesh_to` of the rack, or a
+            `SpurRackPair`.
         direction : np.ndarray
             Shape (3,). From the center of the other gear to this one, world
             coordinates.
         backlash : float or None
-            Distance between the inactive flanks along the line of action, a real length
-            (not a module coefficient). None: what the thinning of the gears gives.
+            Module coefficient of the circumferential backlash, the same as the
+            `backlash` of the pairs: the arc that one gear can move on its operating
+            pitch circle while the other is held still, divided by the module. 0.1 at
+            module 2 is a play of 0.2 (on helical gears in the normal section, like the
+            module). The distance is set to reach it, the teeth don't change.
+            None: what the thinning of the gears gives.
+
+            For another definition, e.g. a real length or an angle, use the `backlash`
+            of a `CylindricalMesh`.
         bias : float
             Where this gear is turned within the backlash, -1 to 1.
         axial_offset : float
@@ -137,15 +178,66 @@ class CylindricalGear(PresetGear):
         """
         mesh = CylindricalMesh(other, self)
         if backlash is not None:
-            mesh.backlash.along_line_of_action = backlash
+            mesh.backlash.coefficient = backlash
         self.placement = mesh.mating_placement(direction, bias, axial_offset)
 
 
 class SpurGear(CylindricalGear):
     """External involute gear with straight teeth.
 
-    The parameters are described in CylindricalNominal and the classes it is based on,
-    they are kept in ``nominal``. Lengths are module coefficients, except the width.
+    The parameters are kept in ``nominal``. Lengths are module coefficients, except the
+    width.
+
+    Parameters
+    ----------
+    number_of_teeth : int
+        Whole number, at least 1.
+    module : float
+        Size of the teeth: pitch diameter / number of teeth. A real length. Mating gears
+        need the same one.
+    width : float
+        Face width, a real length (not a module coefficient).
+    pressure_angle : float
+        Pressure angle, radians. Mating gears need the same one.
+    profile_shift : float
+        Profile shift coefficient x. Positive moves the teeth outwards and makes them
+        thicker, which also reduces undercut.
+    addendum_coefficient : float
+        Tooth height above the pitch circle, before any profile shift. Module
+        coefficient.
+    dedendum_coefficient : float
+        Tooth depth below the pitch circle, before any profile shift. Module
+        coefficient.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for backlash.
+        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too.
+    root_fillet : float or None
+        None: the root a rack cutter generates, with undercut on small gears. A radius
+        (module coefficient): a plain flank down to the root with a fillet, 0 leaves the
+        corner sharp. No undercut then, small gears may interfere with their mate.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none. Module coefficient.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
+        with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross. Module
+        coefficient. Negative values do nothing, with a warning.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width. Measured
+        along its normal. Module coefficient.
+    end_chamfer : float
+        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+    anchor : float
+        Where the reference section is along the width, 0 to 1. 0 is the bottom face,
+        0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
+        gear. The reference section lies in the XY plane of the gear, with a tooth
+        centered on the X axis. It is meant to be the one to mesh with.
+    placement : Placement or None
+        Position and orientation of the gear. None: at the origin, with its axis along
+        Z.
 
     Examples
     --------
@@ -158,9 +250,9 @@ class SpurGear(CylindricalGear):
     def __init__(
         self,
         number_of_teeth: int,
+        *,
         module: float = 1.0,
         width: float = 1.0,
-        *,
         pressure_angle: float = 20 * PI / 180,
         profile_shift: float = 0.0,
         addendum_coefficient: float = 1.0,
@@ -198,10 +290,65 @@ class SpurGear(CylindricalGear):
 class HelicalGear(CylindricalGear):
     """External involute gear with helical or herringbone teeth.
 
-    The parameters are described in CylindricalNominal and the classes it is based on,
-    they are kept in ``nominal``. Lengths are coefficients of the normal module, except
-    the width.
-    ``scale`` is the transverse module, module / cos(helix_angle).
+    The parameters are kept in ``nominal``. Lengths are coefficients of the normal
+    module, except the width. ``scale`` is the transverse module, module /
+    cos(helix_angle).
+
+    Parameters
+    ----------
+    number_of_teeth : int
+        Whole number, at least 1.
+    module : float
+        Size of the teeth, a real length. The normal module, measured perpendicular to
+        the teeth. Mating gears need the same one.
+    width : float
+        Face width, a real length (not a module coefficient).
+    helix_angle : float
+        Helix angle at the pitch circle, radians. The sign is the hand: mating external
+        gears have opposite signs, a ring has the sign of its pinion. 0 is a spur gear.
+    herringbone : bool
+        True: the helix turns back at the middle of the width.
+    pressure_angle : float
+        Pressure angle in the normal section, radians. Mating gears need the same one.
+    profile_shift : float
+        Profile shift coefficient x. Positive moves the teeth outwards and makes them
+        thicker, which also reduces undercut.
+    addendum_coefficient : float
+        Tooth height above the pitch circle, before any profile shift. Module
+        coefficient.
+    dedendum_coefficient : float
+        Tooth depth below the pitch circle, before any profile shift. Module
+        coefficient.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for backlash.
+        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too.
+    root_fillet : float or None
+        None: the root a rack cutter generates, with undercut on small gears. A radius
+        (module coefficient): a plain flank down to the root with a fillet, 0 leaves the
+        corner sharp. No undercut then, small gears may interfere with their mate.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none. Module coefficient.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
+        with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross. Module
+        coefficient. Negative values do nothing, with a warning.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width. Measured
+        along its normal. Module coefficient.
+    end_chamfer : float
+        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+    anchor : float
+        Where the reference section is along the width, 0 to 1. 0 is the bottom face,
+        0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
+        gear. The reference section lies in the XY plane of the gear, with a tooth
+        centered on the X axis. It is meant to be the one to mesh with.
+    placement : Placement or None
+        Position and orientation of the gear. None: at the origin, with its axis along
+        Z.
 
     Examples
     --------
@@ -214,9 +361,9 @@ class HelicalGear(CylindricalGear):
     def __init__(
         self,
         number_of_teeth: int,
+        *,
         module: float = 1.0,
         width: float = 1.0,
-        *,
         helix_angle: float = 30 * PI / 180,
         herringbone: bool = False,
         pressure_angle: float = 20 * PI / 180,

@@ -24,19 +24,23 @@ Baselines live in ``tests/snapshots/fit/``. Regenerate with
 change is intended, and say why in the commit. A failure is a finding to report.
 """
 
+import importlib
 import json
 from pathlib import Path
 
 import build123d as bd
 import numpy as np
 import pytest
-from OCP.BRep import BRep_Tool
 
 import fit_metrics as fm
 import py_gearworks.fit_defs as fit_defs
 from fit_metrics import build_and_measure
 from gear_cases import case_params
+from py_gearworks._occt import BINDING
 from test_06_snapshot import _meta
+
+# from the binding build123d uses, OCP or nanocct
+BRep_Tool = importlib.import_module(f"{BINDING}.BRep").BRep_Tool
 
 BASELINE_DIR = Path(__file__).parent / "snapshots" / "fit"
 
@@ -140,7 +144,7 @@ def test_patch_eval_matches_occt():
     surf = BRep_Tool.Surface_s(_occt_face(ctrl, weights).wrapped)
     uv = np.random.default_rng(2).random((20, 2))
     mine, _, _ = fm.ratbezier_patch(uv[:, 0], uv[:, 1], ctrl, weights)
-    occt = np.array([[*surf.Value(u, v).Coord()] for u, v in uv])
+    occt = np.array([[p.X(), p.Y(), p.Z()] for p in (surf.Value(u, v) for u, v in uv)])
     np.testing.assert_allclose(mine, occt, atol=1e-12)
 
 

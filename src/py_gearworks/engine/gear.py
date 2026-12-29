@@ -4,15 +4,19 @@ import types
 import typing
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from typing import Protocol
+from typing import Generic, Protocol, TypeVar
 
 import numpy as np
 
 import py_gearworks.curves as crv
 from py_gearworks.defs import DELTA, PI
 from py_gearworks.engine.domain import Placement
+from py_gearworks.engine.flanks import InvoluteToothSide, InvoluteUndercutToothSide
 from py_gearworks.engine.profile import GearProfile
 from py_gearworks.engine.section import GearSection
+from py_gearworks.gearmath.contact import base_circle_height
+
+C = TypeVar("C")
 
 
 class WidthFunc(Protocol):
@@ -234,6 +238,33 @@ def straight_extrusion(width: float) -> OverlayLaw:
     return OverlayLaw({"placement.z": Offset_WF(lambda w: w * width)})
 
 
+@dataclass(frozen=True)
+class GearCircles(Generic[C]):
+    """Reference circles of a gear in one section. Straight lines for a rack.
+
+    Curves of this package from `Gear.circles`, build123d edges from `build_circles`.
+    """
+
+    tip: C
+    """Where the teeth end (addendum circle). The inner one on a ring.
+
+    Of the finished profile, so it is below the nominal addendum on pointed teeth.
+    """
+    pitch: C
+    """The reference pitch circle, with a radius of module * number of teeth / 2."""
+    root: C
+    """Bottom of the tooth gaps (dedendum circle), of the finished profile."""
+    outside: C
+    """Where the body of the gear ends, on the other side of the teeth than the tip.
+
+    The outer circle of a ring, the back of a rack. On a bevel gear the edge between the
+    flat and the spherical part of the end face. Other gears have no edge there: it is
+    a circle inside the root, only used for sectors.
+    """
+    base: C | None
+    """Where the involutes start. None for other tooth forms, and for racks."""
+
+
 @dataclass
 class Gear:
     """A 3D gear: a base GearSection swept along the width by a WidthLaw.
@@ -290,6 +321,78 @@ class Gear:
         self.check_base_section()  # the section may have been changed since
         return self.width_law.section_at(self.section, w)
 
+    @property
+    def reference_w(self) -> float:
+        """Width parameter used by the methods below if none is given."""
+        return 0.0
+
+    @property
+    def center(self) -> np.ndarray:
+        """Position of the gear in the world, the origin of the gear frame."""
+        return self.placement.translation
+
+    @property
+    def pitch_angle(self) -> float:
+        """Angle between neighbouring teeth, positive. 0 for a rack."""
+        return abs(self.section.domain.bend.pitch_angle)
+
+    def pitch_radius(self, w: float | None = None) -> float:
+        """Radius of the reference pitch circle at w, real length.
+
+        Positive, for rings too, and infinite for a rack. w None: `reference_w`.
+        """
+        return self._radius(self._section_or_reference(w), 0.0)
+
+    def tip_radius(self, w: float | None = None) -> float:
+        """Radius where the teeth end at w, real length. The inner radius of a ring.
+
+        Measured on the finished profile, so a pointed or reduced tip counts, and at an
+        end face an end chamfer too. Infinite for a rack. w None: `reference_w`.
+        """
+        section = self._section_or_reference(w)
+        return self._radius(section, section.heights().h_tip)
+
+    def root_radius(self, w: float | None = None) -> float:
+        """Radius at the bottom of the tooth gaps at w, real length.
+
+        Measured on the finished profile. For a ring it is larger than the tip radius.
+        Infinite for a rack. w None: `reference_w`.
+        """
+        section = self._section_or_reference(w)
+        return self._radius(section, section.heights().h_root)
+
+    def center_placement(self, w: float | None = None) -> Placement:
+        """Where the center of the section at w is in the world.
+
+        It turns with the teeth: x points to the middle of tooth 0 at w. For a bevel
+        gear this is the center of the pitch circle, which is not on the flat end face,
+        see `face_placement`. w None: `reference_w`.
+        """
+        placement = self._section_or_reference(w).placement
+        x, y, z = placement.translation * self.scale
+        return self.placement * replace(placement, x=x, y=y, z=z)
+
+    def face_placement(self, w: float | None = None) -> Placement:
+        """`center_placement`, moved along the axis onto the flat face of the gear.
+
+        The flat part of a bevel gear's end, inside the outside line h_o. The same as
+        `center_placement` for all other gears. w None: `reference_w`.
+        """
+        section = self._section_or_reference(w)
+        domain = section.domain
+        center = self.center_placement(w)
+        if domain.gamma == 0 or domain.bend.kappa == 0:
+            return center
+        z = domain.h_circle_unit(domain.h_limits.h_o).center[2]
+        return center * Placement(z=float(z * section.scale * self.scale))
+
+    def _section_or_reference(self, w: float | None) -> GearSection:
+        return self.section_at(self.reference_w if w is None else w)
+
+    def _radius(self, section: GearSection, h: float) -> float:
+        """Distance of height h from the gear axis, real length."""
+        return float(section.domain.axis_distance(h) * section.scale * self.scale)
+
     def profile_at(self, w: float) -> GearProfile:
         """Profile of the reference tooth at w, in world coordinates."""
         return self.section_at(w).profile().transformed(self.transform())
@@ -310,6 +413,33 @@ class Gear:
             curve = domain.h_circle_unit(h)
         to_center = domain.bend.transform_to_center().to_affine_transform()
         return curve.transformed(self.transform() @ section.transform() @ to_center)
+
+    def circles(self, w: float | None = None) -> GearCircles[crv.ArcCurve]:
+        """Tip, pitch, root, outside and base circle at w, in world coordinates.
+
+        Each one has a `radius` and a `center`. On a rack they are LineCurves.
+
+        Parameters
+        ----------
+        w : float or None
+            Position along the width, 0 at the bottom, 1 at the top. None:
+            `reference_w`. Slightly below 0 or above 1 puts them next to the gear.
+        """
+        w = self.reference_w if w is None else w
+        section = self.section_at(w)
+        domain, side, heights = section.domain, section.primary_side, section.heights()
+        involute = isinstance(side, InvoluteToothSide | InvoluteUndercutToothSide)
+        base = None
+        if involute and domain.bend.kappa != 0:
+            height = base_circle_height(domain.r, domain.gamma, side.pressure_angle)
+            base = self.height_curve_at(height, w)
+        return GearCircles(
+            tip=self.height_curve_at(heights.h_tip, w),
+            pitch=self.height_curve_at(0.0, w),
+            root=self.height_curve_at(heights.h_root, w),
+            outside=self.height_curve_at(domain.h_limits.h_o, w),
+            base=base,
+        )
 
     def boundary_at(self, w: float) -> list[crv.CurveChain]:
         """Return the closed outline at w, in world coordinates."""

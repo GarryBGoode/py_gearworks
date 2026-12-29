@@ -11,24 +11,24 @@
 
 """Geometry snapshot tests over the representative gear set (REWORK_PLAN M0).
 
-The current code is the oracle: snapshots record its output, and later code must
-reproduce it. Per gear case, three things are recorded:
+Snapshots record the output of the code, and later code must reproduce it. Per gear
+case, three things are recorded:
 
-1. Exact geometry: the analytic 2D tooth profile (before spline fitting) at a few z
-   levels, as sample points plus curve length. Compared by distance from the stored
-   points to the current curve, so a change of curve parametrization doesn't break
-   it, only a change of shape does.
+1. Exact geometry: the analytic tooth profile (before spline fitting) at a few places
+   along the width, as sample points plus curve length. Compared by distance from the
+   stored points to the current curve, so a change of curve parametrization doesn't
+   break it, only a change of shape does.
 2. Solid: validity, volume, area, face and edge count, bounding box.
 3. Fit deviation: distance from exact flank points to the built solid's faces. This
    is regression-checked against the snapshot (no worse than recorded, with margin).
    Detailed fitting metrics are separate (REWORK_PLAN 5.2).
 
+Whether the geometry is right is not checked here, but in test_23, against `main`.
+
 Regenerate with ``pytest tests/test_06_snapshot.py --update-snapshots``. Snapshots
 store the commit they were made from; regenerate only when a geometry change is
 intended, and say why in the commit.
 
-Only the "exact geometry adapter" section below touches package internals. When the
-internals change (M2, M3), update that section, not the snapshots.
 """
 
 import json
@@ -41,14 +41,15 @@ import pytest
 from build123d import Compound, Vector
 
 from gear_cases import case_params_xfail_known
+from py_gearworks.output.cad import is_valid
 
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 
-N_Z_LEVELS = 3
+W_LEVELS = (0.0, 0.5, 1.0)  # places along the width
 N_PROFILE_POINTS = 101  # stored points per profile
 N_PROFILE_DENSE = 20001  # current-curve samples to measure distance against
-N_FLANK_POINTS = 15  # flank points per z level for the solid deviation check
+N_FLANK_POINTS = 15  # flank points per place for the solid deviation check
 
 # Tolerances, for module 1 gears.
 PROFILE_ATOL = 1e-5  # exact curves; well above polyline sagitta (~1e-7)
@@ -62,37 +63,18 @@ FLANK_DEV_ATOL = 1e-6  # ...plus this
 # --- exact geometry adapter -------------------------------------------------------
 
 
-def _z_levels(gear):
-    z_vals = gear.gearcore.z_vals
-    return np.linspace(z_vals[0], z_vals[-1], N_Z_LEVELS)
+def exact_profile(gear, w):
+    """Profile of the reference tooth at w: flank, addendum arc, other flank, dedendum.
+
+    As a callable of t in [0, 1] returning world points, and its length at unit module.
+    """
+    profile = gear.section_at(w).profile().profile()
+    return profile.transformed(gear.transform()), float(profile.length)
 
 
-def _world(gear, profile, points):
-    return gear.gearcore.transform(profile.transform(points))
-
-
-def exact_profile(gear, z):
-    """Full single-tooth profile (dedendum arc, flank, addendum arc, mirrored
-    flank) at height z, as a callable of t in [0, 1] returning world points, and
-    its length."""
-    profile = gear.gearcore.curve_gen_at_z(z)
-    chain = profile.profile
-
-    def curve(t):
-        return _world(gear, profile, chain(t))
-
-    return curve, float(chain.length)
-
-
-def exact_flank(gear, z):
-    """One tooth flank at height z, as a callable of t in [0, 1] returning world
-    points."""
-    profile = gear.gearcore.curve_gen_at_z(z)
-
-    def curve(t):
-        return _world(gear, profile, profile.tooth_curve(t))
-
-    return curve
+def exact_flank(gear, w):
+    """One tooth flank at w, as a callable of t in [0, 1] returning world points."""
+    return gear.section_at(w).profile().primary.transformed(gear.transform())
 
 
 # --- measurements -----------------------------------------------------------------
@@ -127,24 +109,22 @@ def point_to_polyline_distance(points, polyline):
 def measure_profiles(gear):
     profiles = []
     t = np.linspace(0, 1, N_PROFILE_POINTS)
-    for z in _z_levels(gear):
-        curve, length = exact_profile(gear, z)
-        profiles.append(
-            {"z": float(z), "length": length, "points": curve(t).tolist()}
-        )
+    for w in W_LEVELS:
+        curve, length = exact_profile(gear, w)
+        profiles.append({"w": w, "length": length, "points": curve(t).tolist()})
     return profiles
 
 
 def measure_solid(part):
     bbox = part.bounding_box()
     return {
-        "is_valid": bool(part.is_valid),
+        "is_valid": is_valid(part),
         "volume": float(part.volume),
         "area": float(part.area),
         "n_faces": len(part.faces()),
         "n_edges": len(part.edges()),
-        "bbox_min": list(bbox.min.to_tuple()),
-        "bbox_max": list(bbox.max.to_tuple()),
+        "bbox_min": list(bbox.min),
+        "bbox_max": list(bbox.max),
     }
 
 
@@ -152,8 +132,8 @@ def measure_flank_deviation(gear, part):
     shell = Compound(part.faces())
     t = np.linspace(0.02, 0.98, N_FLANK_POINTS)
     dist = []
-    for z in _z_levels(gear):
-        points = exact_flank(gear, z)(t)
+    for w in W_LEVELS:
+        points = exact_flank(gear, w)(t)
         dist.extend(shell.distance_to(Vector(*p)) for p in points)
     return {"max": float(np.max(dist)), "mean": float(np.mean(dist))}
 
@@ -223,16 +203,16 @@ def compare_profiles(gear, ref_profiles):
     errors = []
     t_dense = np.linspace(0, 1, N_PROFILE_DENSE)
     for ref in ref_profiles:
-        curve, length = exact_profile(gear, ref["z"])
+        curve, length = exact_profile(gear, ref["w"])
         dev = point_to_polyline_distance(np.array(ref["points"]), curve(t_dense))
         if dev.max() > PROFILE_ATOL:
             errors.append(
-                f"profile z={ref['z']:.4g}: max distance from snapshot "
+                f"profile w={ref['w']:.4g}: max distance from snapshot "
                 f"{dev.max():.3e} > {PROFILE_ATOL:.0e} (at point {int(dev.argmax())})"
             )
         if length != pytest.approx(ref["length"], rel=LENGTH_RTOL):
             errors.append(
-                f"profile z={ref['z']:.4g}: length {length:.9g} != snapshot "
+                f"profile w={ref['w']:.4g}: length {length:.9g} != snapshot "
                 f"{ref['length']:.9g}"
             )
     return errors

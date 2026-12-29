@@ -9,7 +9,6 @@ from scipy.spatial.transform import Rotation
 
 import py_gearworks.curves as crv
 import py_gearworks.functions as fn
-from py_gearworks.base_classes import ToothLimitParam
 from py_gearworks.defs import (
     LABEL_INVOLUTE_FLANK,
     LABEL_OCTOID_FLANK,
@@ -28,12 +27,6 @@ from py_gearworks.engine import (
     Placement,
     ProfileSlot,
     ToothRange,
-)
-from py_gearworks.gearteeth import (
-    InvoluteTooth,
-    InvoluteUndercutTooth,
-    OctoidTooth,
-    OctoidUndercutTooth,
 )
 
 ALPHA = np.deg2rad(20)
@@ -154,28 +147,6 @@ def test_large_gear_approaches_rack():
     gear = InvoluteToothSide(ALPHA).gen_tooth_curve(make_domain(2 / 1e5, 0.0))
     s = np.linspace(0, 1, 50)
     np.testing.assert_allclose(gear(s), rack(s), atol=1e-4)
-
-
-@pytest.mark.parametrize(
-    "z, gamma", [(20, 0.0), (20, 0.4), (8, 0.6), (31, -0.5)], ids=str
-)
-def test_matches_gearteeth(z, gamma):
-    """Same curve as the old InvoluteTooth, in the center frame."""
-    r = z / 2
-    domain = make_domain(2 / z, gamma)
-    new = InvoluteToothSide(ALPHA).gen_tooth_curve(domain)[-1]
-    old = InvoluteTooth(
-        pitch_intersect_angle=PI / 4 / r,
-        pitch_radius=r,
-        cone_angle=2 * gamma,
-        pressure_angle=ALPHA,
-    ).generate_involute_curve()[1]
-    assert old.base_radius == pytest.approx(r * np.cos(ALPHA), rel=1e-9)
-    # the new points lie on the old (extended) curve
-    old.set_start_and_end_on(-0.5, 1.0)
-    old_points = old(np.linspace(0, 1, 100001))
-    for point in domain.bend.u2c(new(np.linspace(0, 1, 30))):
-        assert np.min(np.linalg.norm(old_points - point, axis=1)) < 1e-4
 
 
 def test_unsupported_domains():
@@ -316,35 +287,6 @@ def test_undercut_continuous_across_interference_limit():
     h_base = z_limit / 2 * (np.cos(ALPHA) - 1)
     assert h_join(z_limit * (1 - 1e-4)) == pytest.approx(h_base, abs=1e-3)
     assert h_join(z_limit * (1 + 1e-4)) == pytest.approx(h_base, abs=1e-3)
-
-
-@pytest.mark.parametrize("z", [6, 8, 16])
-def test_undercut_matches_gearteeth(z):
-    """Same curves as the old InvoluteUndercutTooth, in the center frame."""
-    r = z / 2
-    domain = undercut_domain(z)
-    new = InvoluteUndercutToothSide(ALPHA).gen_tooth_curve(domain)
-    old = InvoluteUndercutTooth(
-        pitch_intersect_angle=PI / 4 / r,
-        pitch_radius=r,
-        cone_angle=0,
-        pressure_angle=ALPHA,
-        ref_limits=ToothLimitParam(h_a=1.0, h_d=1.25, h_o=2.5),
-        pitch_angle=2 * PI / z,
-    ).generate_tooth_curve()
-    s_old = np.linspace(0, 1, 20001)
-    old_points = old(s_old)
-    for member in new:
-        # the old flank ends at h_a, the new one a bit beyond
-        for point in domain.bend.u2c(member(np.linspace(0, 0.98, 20))):
-            i = int(np.argmin(np.linalg.norm(old_points - point, axis=1)))
-            res = minimize_scalar(
-                lambda s, point=point: np.linalg.norm(old(s) - point),
-                bounds=(s_old[max(i - 1, 0)], s_old[min(i + 1, len(s_old) - 1)]),
-                method="bounded",
-                options={"xatol": 1e-14},
-            )
-            assert res.fun < 1e-6
 
 
 def test_undercut_secondary_is_mirrored_primary():
@@ -618,34 +560,6 @@ def test_undercut_sphere_approaches_plane():
             assert p == pytest.approx(p_plane, abs=tol)
 
 
-@pytest.mark.parametrize("z, gamma", [(6, 0.6), (8, 0.6), (12, 1.0)], ids=str)
-def test_undercut_sphere_matches_gearteeth(z, gamma):
-    """Undercut bevels: same curves as the old InvoluteUndercutTooth."""
-    r = z / 2
-    domain = make_domain(2 / z, gamma, HLimits(h_a=1.0, h_d=-1.25, h_o=-2.25))
-    new = InvoluteUndercutToothSide(ALPHA).gen_tooth_curve(domain)
-    old = InvoluteUndercutTooth(
-        pitch_intersect_angle=PI / 4 / r,
-        pitch_radius=r,
-        cone_angle=2 * gamma,
-        pressure_angle=ALPHA,
-        ref_limits=ToothLimitParam(h_a=1.0, h_d=1.25, h_o=2.25),
-        pitch_angle=2 * PI / z,
-    ).generate_tooth_curve()
-    s_old = np.linspace(0, 1, 20001)
-    old_points = old(s_old)
-    for member in new:
-        for point in domain.bend.u2c(member(np.linspace(0, 0.95, 15))):
-            i = int(np.argmin(np.linalg.norm(old_points - point, axis=1)))
-            res = minimize_scalar(
-                lambda s, point=point: np.linalg.norm(old(s) - point),
-                bounds=(s_old[max(i - 1, 0)], s_old[min(i + 1, len(s_old) - 1)]),
-                method="bounded",
-                options={"xatol": 1e-14},
-            )
-            assert res.fun < 1e-6
-
-
 def test_undercut_sphere_crown_cusp():
     """The crown flank ends at its base circle, h = -|R| alpha: no cutter below."""
     domain = make_domain(2 / 6, 1.2)  # |R| alpha = 1.124
@@ -718,35 +632,6 @@ def test_octoid_trim(domain):
         profile = GearSection(domain, OctoidToothSide(ALPHA)).trim()
     assert profile.addendum.active
     assert profile.dedendum.active
-
-
-@pytest.mark.parametrize(
-    "z, gamma", [(8, 0.3), (8, 0.6), (16, PI / 4), (8, 1.0), (12, 1.4)], ids=str
-)
-def test_octoid_matches_gearteeth(z, gamma):
-    """Same curve as the old OctoidTooth, extended along its own parameter."""
-    r = z / 2
-    domain = make_domain(2 / z, gamma)
-    flank = octoid_side(domain, half_thickness=0.7)[-1]
-    old = OctoidTooth(
-        pitch_intersect_angle=0.7 / r,
-        pitch_radius=r,
-        cone_angle=2 * gamma,
-        pressure_angle=ALPHA,
-    ).generate_octoid_curve()
-    old.t_0 = -3.0
-    old.update_lengths()
-    s_old = np.linspace(0, 1, 40001)
-    old_points = old(s_old)
-    for point in domain.bend.u2c(flank(np.linspace(0, 1, 12))):
-        i = int(np.argmin(np.linalg.norm(old_points - point, axis=1)))
-        res = minimize_scalar(
-            lambda s, point=point: np.linalg.norm(old(s) - point),
-            bounds=(s_old[max(i - 1, 0)], s_old[min(i + 1, len(s_old) - 1)]),
-            method="bounded",
-            options={"xatol": 1e-14},
-        )
-        assert res.fun < 1e-6
 
 
 @pytest.mark.parametrize("z, gamma", [(8, 0.6), (12, 1.4), (10, PI / 2)], ids=str)
@@ -888,37 +773,6 @@ def test_octoid_undercut_side_shape(z, gamma, undercut):
             domain.p_of_s(plain, domain.s_at_h(plain, h)), abs=1e-9
         )
     GearSection(domain, OctoidUndercutToothSide(ALPHA)).trim()
-
-
-@pytest.mark.parametrize("z, gamma", [(6, 0.6), (8, 0.6), (16, 0.3)], ids=str)
-def test_octoid_undercut_flank_matches_gearteeth(z, gamma):
-    """The flank part is the old OctoidUndercutTooth's.
-
-    The trochoids differ (up to 1.6e-3 at z=6): the old cutter corner sits at arc
-    h_d / cos(alpha) along the crown flank, which is height h_d only on a plane.
-    """
-    r = z / 2
-    domain = make_domain(2 / z, gamma, HLimits(h_a=1.0, h_d=-1.25, h_o=-2.25))
-    flank = OctoidUndercutToothSide(ALPHA).gen_tooth_curve(domain)[1]
-    old = OctoidUndercutTooth(
-        pitch_intersect_angle=PI / 4 / r,
-        pitch_radius=r,
-        cone_angle=2 * gamma,
-        pressure_angle=ALPHA,
-        ref_limits=ToothLimitParam(h_a=1.0, h_d=1.25, h_o=2.25),
-        pitch_angle=2 * PI / z,
-    ).generate_tooth_curve()
-    s_old = np.linspace(0, 1, 40001)
-    old_points = old(s_old)
-    for point in domain.bend.u2c(flank(np.linspace(0, 0.9, 12))):
-        i = int(np.argmin(np.linalg.norm(old_points - point, axis=1)))
-        res = minimize_scalar(
-            lambda s, point=point: np.linalg.norm(old(s) - point),
-            bounds=(s_old[max(i - 1, 0)], s_old[min(i + 1, len(s_old) - 1)]),
-            method="bounded",
-            options={"xatol": 1e-14},
-        )
-        assert res.fun < 1e-6
 
 
 def test_octoid_undercut_plane_is_involute_undercut():

@@ -13,7 +13,7 @@
 
 The profile fitter (``curves.fit_ratbezier_curve``) turns each analytic profile
 curve into one rational Bezier segment; the surface fit
-(``conv_spline.fit_bezier_rows``) lofts the side surfaces through the fitted
+(``output.bezier_surface.fit_bezier_rows``) lofts the side surfaces through the fitted
 profiles of a few z slices. This module holds the numbers they work with:
 
 - ``FIT_TOLERANCE``: the global deviation target, in module units.
@@ -158,7 +158,7 @@ def chebyshev_lobatto(n: int) -> np.ndarray:
 
 @dataclasses.dataclass
 class SurfaceFitOptions:
-    """Settings of the side surface fit (``conv_spline.fit_bezier_rows``).
+    """Settings of the side surface fit (``output.bezier_surface.fit_bezier_rows``).
 
     The side surface of a z segment is lofted through the fitted profiles of its
     slices: each control point column (one control point of the profile, followed
@@ -478,8 +478,8 @@ def trajectory_fit_error(trajectories, n_points_vert: int, options=None) -> floa
     float
         Max distance of the exact paths from the fitted ones.
     """
-    # local import: conv_spline imports this module
-    from py_gearworks.conv_spline import fit_bezier_rows
+    # local import: bezier_surface imports this module
+    from py_gearworks.output.bezier_surface import fit_bezier_rows
 
     options = DEFAULT_SURFACE_FIT if options is None else options
     u_slices = options.slice_nodes(options.n_slices(n_points_vert))

@@ -11,26 +11,38 @@
 
 """Representative gear set for the M0 safety net (REWORK_PLAN section 3).
 
-Each case is a named factory that builds a fresh gear through the user-level API
-only, so the set survives internal refactors. Factories are used instead of gear
-instances because gears are mutable (``mesh_to()``, ``build_part()``) and tests must
-not leak state into each other.
+Each case is a named factory that makes a fresh gear with the presets only, so the
+set survives internal refactors. Factories are used instead of gear instances because
+gears are mutable (``mesh_to()`` moves them) and tests must not leak state into each
+other.
 
-Geometry snapshots, fitting metrics and curated matrices all draw from this list.
+Geometry snapshots, fitting metrics and the comparison with ``main`` (test_23) all
+draw from this list.
 Add cases here, don't define representative gears inline in individual tests.
 
-Conventions (as in the wrapper): ``cone_angle`` is the full cone angle, i.e. twice
-the pitch cone angle. Module is 1 unless the case says otherwise.
+``cone_angle`` is the full cone angle, i.e. twice the pitch cone angle. Module is 1
+unless the case says otherwise.
 """
 
 import dataclasses
 from typing import Any, Callable
 
-import numpy as np
+import build123d as bd
 import pytest
 
-import py_gearworks as pgw
-from py_gearworks.defs import PI, RIGHT, UP
+from py_gearworks.defs import PI, RIGHT
+from py_gearworks.engine import Placement
+from py_gearworks.gearmath.basic_gearmath import (
+    cone_angle_from_teeth,
+    pointed_rack_height,
+)
+from py_gearworks.presets import (
+    BevelGear,
+    CycloidGear,
+    HelicalGear,
+    SpurGear,
+    SpurRingGear,
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -62,34 +74,32 @@ class GearCase:
 
 
 # Rack tooth becomes sharp at h = (pi/4) / tan(alpha) = 2.158 module for alpha=20deg.
-_SHARP_RACK_HEIGHT = (PI / 4) / np.tan(20 * PI / 180) * 1.1
+_SHARP_RACK_HEIGHT = pointed_rack_height(PI / 4, 20 * PI / 180)
 _SHARP_GEAR_PROFILE_SHIFT = 0.25
 _SHARP_GEAR_HELIX = PI / 4
 
 # Bevel pinion / gear pair, 90deg shaft angle.
-_BEVEL_PAIR_CONE_ANGLES = pgw.cone_angle_from_teeth(12, 60)
+_BEVEL_PAIR_CONE_ANGLES = cone_angle_from_teeth(12, 60)
 
 # Roots-blower style lobes: pitch circle divided into 2*z arcs, each rolled out by one
-# full turn of the rolling circle -> r_roll = r_pitch / (2*z). Addendum and dedendum
-# are the rolling circle diameter: 2 * r_roll = m/2.
-_ROOTS_Z = 3
-_ROOTS_ROLL_COEFF = 1 / (2 * _ROOTS_Z)
+# full turn of the rolling circle -> r_roll = r_pitch / (2*z) = m/4. Addendum and
+# dedendum are the rolling circle diameter: 2 * r_roll = m/2.
+_ROOTS_ROLL_RADIUS = 0.25
 _ROOTS_HEIGHT_COEFF = 0.55
 
 
 GEAR_CASES = [
     GearCase(
         name="herringbone_z6_sharp",
-        factory=lambda: pgw.HelicalGear(
-            number_of_teeth=6,
+        factory=lambda: HelicalGear(
+            6,
+            width=4,
             helix_angle=_SHARP_GEAR_HELIX,
-            addendum_coefficient=_SHARP_RACK_HEIGHT,
+            herringbone=True,
+            addendum_coefficient=1.1 * _SHARP_RACK_HEIGHT,
             dedendum_coefficient=_SHARP_RACK_HEIGHT,
             profile_shift=_SHARP_GEAR_PROFILE_SHIFT,
-            tip_truncation=0,
-            enable_undercut=True,
-            height=4,
-            herringbone=True,
+            tip_reduction=0,
         ),
         purpose=(
             "Extremely small pinion, sharp-rack tooth height, sharp tips. Deep "
@@ -99,20 +109,15 @@ GEAR_CASES = [
     ),
     GearCase(
         name="spur_z10_shift_truncated",
-        factory=lambda: pgw.SpurGear(
-            number_of_teeth=10,
-            profile_shift=0.8,
-            tip_truncation=0.1,
-            height=2,
-        ),
+        factory=lambda: SpurGear(10, width=2, profile_shift=0.8, tip_reduction=0.1),
         purpose=(
             "Small pinion with large profile shift, the tip would be pointed "
-            "(pointed around x=0.7), so tip truncation is active."
+            "(pointed around x=0.7), so the tip reduction is active."
         ),
     ),
     GearCase(
         name="spur_z35",
-        factory=lambda: pgw.SpurGear(number_of_teeth=35, height=4),
+        factory=lambda: SpurGear(35, width=4),
         purpose=(
             "Vanilla spur gear. Root is just below the base circle, which tests "
             "finding the undercut-involute crossover when the undercut is tiny or "
@@ -121,12 +126,7 @@ GEAR_CASES = [
     ),
     GearCase(
         name="helical_z3_worm_approx",
-        factory=lambda: pgw.HelicalGear(
-            number_of_teeth=3,
-            helix_angle=PI / 2 * 0.85,
-            height=20,
-            z_anchor=0.5,
-        ),
+        factory=lambda: HelicalGear(3, width=20, helix_angle=PI / 2 * 0.85, anchor=0.5),
         purpose=(
             "Large-twist helical (worm-approximation screw gear from "
             "examples.worm_approx). Stresses vertical surface fitting."
@@ -134,83 +134,59 @@ GEAR_CASES = [
     ),
     GearCase(
         name="ring_z120_fillets",
-        factory=lambda: pgw.SpurRingGear(
-            number_of_teeth=120,
-            root_fillet=0.2,
-            tip_fillet=0.1,
-            height=4,
+        # a gap on the X axis, where test_23 has it
+        factory=lambda: SpurRingGear(
+            120,
+            width=4,
+            tip_fillet=0.2,
+            root_fillet=0.1,
+            rim_thickness=1.3,
+            placement=Placement(yaw=PI / 120),
         ),
         purpose="Large ring gear with root and tip fillets.",
     ),
     GearCase(
         name="bevel_z16_undercut",
-        factory=lambda: pgw.BevelGear(
-            number_of_teeth=16,
-            cone_angle=PI / 2,
-            enable_undercut=True,
-            root_fillet=0,
-            height=2,
-        ),
+        factory=lambda: BevelGear(16, width=2),
         purpose="45deg bevel with undercut.",
     ),
     GearCase(
         name="bevel_z16_sharp_root",
-        factory=lambda: pgw.BevelGear(
-            number_of_teeth=16,
-            cone_angle=PI / 2,
-            enable_undercut=False,
-            root_fillet=0,
-            height=2,
-        ),
+        factory=lambda: BevelGear(16, width=2, root_fillet=0),
         purpose="45deg bevel without undercut or root fillet: sharp root corner.",
     ),
     GearCase(
         name="bevel_z16_fillets",
-        factory=lambda: pgw.BevelGear(
-            number_of_teeth=16,
-            cone_angle=PI / 2,
-            enable_undercut=False,
-            root_fillet=0.2,
-            tip_fillet=0.1,
-            height=2,
-        ),
+        factory=lambda: BevelGear(16, width=2, root_fillet=0.2, tip_fillet=0.1),
         purpose="45deg bevel with root and tip fillets.",
     ),
     GearCase(
         name="bevel_z60_flat",
-        factory=lambda: pgw.BevelGear(
-            number_of_teeth=60,
-            cone_angle=_BEVEL_PAIR_CONE_ANGLES[1],
-            height=4,
-        ),
+        factory=lambda: BevelGear(60, width=4, cone_angle=_BEVEL_PAIR_CONE_ANGLES[1]),
         purpose="Large, close-to-flat bevel gear. Pair of bevel_z12_pinion.",
     ),
     GearCase(
         name="bevel_z12_pinion",
-        factory=lambda: pgw.BevelGear(
-            number_of_teeth=12,
-            cone_angle=_BEVEL_PAIR_CONE_ANGLES[0],
-            height=4,
-        ),
+        factory=lambda: BevelGear(12, width=4, cone_angle=_BEVEL_PAIR_CONE_ANGLES[0]),
         purpose="Small, steep bevel pinion. Pair of bevel_z60_flat.",
     ),
     GearCase(
         name="cycloid_z18",
-        factory=lambda: pgw.CycloidGear(number_of_teeth=18, height=2),
+        factory=lambda: CycloidGear(
+            18, width=2, rolling_radius_a=4.5, rolling_radius_d=4.5
+        ),
         purpose="Regular cycloid gear (rolling circles at half pitch radius).",
     ),
     GearCase(
         name="cycloid_z3_roots",
-        factory=lambda: pgw.CycloidGear(
-            number_of_teeth=_ROOTS_Z,
-            inside_cycloid_coefficient=_ROOTS_ROLL_COEFF,
-            outside_cycloid_coefficient=_ROOTS_ROLL_COEFF,
+        factory=lambda: CycloidGear(
+            3,
+            width=4,
+            rolling_radius_a=_ROOTS_ROLL_RADIUS,
+            rolling_radius_d=_ROOTS_ROLL_RADIUS,
             addendum_coefficient=_ROOTS_HEIGHT_COEFF,
             dedendum_coefficient=_ROOTS_HEIGHT_COEFF,
-            tip_truncation=0,
-            root_fillet=0,
-            tip_fillet=0,
-            height=4,
+            tip_reduction=0,
         ),
         purpose=(
             "Roots-blower style 3-lobe cycloid. Full epi- and hypocycloid arcs, "
@@ -271,7 +247,7 @@ def build_pair(pair):
     """
     gear1 = GEAR_CASES_BY_NAME[pair[0]].build()
     gear2 = GEAR_CASES_BY_NAME[pair[1]].build()
-    gear1.mesh_to(gear2, target_dir=RIGHT)
+    gear1.mesh_to(gear2, RIGHT)
     return gear1, gear2
 
 
@@ -294,7 +270,7 @@ if __name__ == "__main__":
             bbox = parts[0].bounding_box()
             for p in parts[1:]:
                 bbox = bbox.add(p.bounding_box())
-            offset = (x_cursor - bbox.min.X) * RIGHT + (y - bbox.center().Y) * UP
+            offset = bd.Vector(x_cursor - bbox.min.X, y - bbox.center().Y, 0)
             for k, p in enumerate(parts):
                 p = p.translate(offset)
                 p.label = f"{label}_{k}" if len(parts) > 1 else label
@@ -305,7 +281,7 @@ if __name__ == "__main__":
     singles = []
     for case in GEAR_CASES:
         gear = case.build()
-        singles.append((case.name, [gear.build_part(), gear.build_boundary_wire(1)]))
+        singles.append((case.name, [gear.build_part(), *gear.boundary_wires(1)]))
     row_singles = _view_row(singles, y=0)
 
     pairs = []

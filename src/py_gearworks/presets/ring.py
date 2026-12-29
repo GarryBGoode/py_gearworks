@@ -31,6 +31,10 @@ class InvoluteRingNominal(RingNominal, CylindricalNominal):
     """
 
     root_fillet: float = 0.0
+    """Fillet radius at the root corners, 0 leaves them sharp.
+
+    Module coefficient. Can't be None: the generated root is not supported here.
+    """
 
     def __post_init__(self):
         super().__post_init__()
@@ -57,8 +61,61 @@ class InvoluteRingGear(CylindricalGear):
 class SpurRingGear(InvoluteRingGear):
     """Involute ring gear (internal teeth) with straight teeth.
 
-    The parameters are described in InvoluteRingNominal and the classes it is based on,
-    they are kept in ``nominal``. Lengths are module coefficients, except the width.
+    The parameters are kept in ``nominal``. Lengths are module coefficients, except the
+    width.
+
+    Parameters
+    ----------
+    number_of_teeth : int
+        Whole number, at least 1.
+    module : float
+        Size of the teeth: pitch diameter / number of teeth. A real length. Mating gears
+        need the same one.
+    width : float
+        Face width, a real length (not a module coefficient).
+    pressure_angle : float
+        Pressure angle, radians. Mating gears need the same one.
+    profile_shift : float
+        Profile shift coefficient x. Positive is towards the tips of the ring, so
+        inwards. It makes the teeth thicker, as on an external gear. Shifts that add up
+        to 0 keep the center distance of a pair.
+    addendum_coefficient : float
+        Tooth height inside the pitch circle, towards the tips of the ring, before any
+        profile shift. Module coefficient.
+    dedendum_coefficient : float
+        Tooth depth outside the pitch circle, before any profile shift. Module
+        coefficient.
+    rim_thickness : float
+        Material outside of the dedendum. Module coefficient, larger than end_chamfer.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for backlash.
+        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too.
+    root_fillet : float
+        Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
+        Can't be None: the generated root is not supported here.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none. Module coefficient.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
+        with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross. Module
+        coefficient. Negative values do nothing, with a warning.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width. Measured
+        along its normal. Module coefficient.
+    end_chamfer : float
+        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+    anchor : float
+        Where the reference section is along the width, 0 to 1. 0 is the bottom face,
+        0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
+        gear. The reference section lies in the XY plane of the gear, with a tooth
+        centered on the X axis, on the -X side. It is meant to be the one to mesh with.
+    placement : Placement or None
+        Position and orientation of the gear. None: at the origin, with its axis along
+        Z.
 
     Examples
     --------
@@ -74,9 +131,9 @@ class SpurRingGear(InvoluteRingGear):
     def __init__(
         self,
         number_of_teeth: int,
+        *,
         module: float = 1.0,
         width: float = 1.0,
-        *,
         pressure_angle: float = 20 * PI / 180,
         profile_shift: float = 0.0,
         addendum_coefficient: float = 1.0,
@@ -116,9 +173,67 @@ class SpurRingGear(InvoluteRingGear):
 class HelicalRingGear(InvoluteRingGear):
     """Involute ring gear (internal teeth) with helical or herringbone teeth.
 
-    The parameters are described in InvoluteRingNominal and the classes it is based on,
-    they are kept in ``nominal``. Lengths are coefficients of the normal module, except
-    the width. The mating pinion has the same helix angle: both have the same hand.
+    The parameters are kept in ``nominal``. Lengths are coefficients of the normal
+    module, except the width. The mating pinion has the same helix angle: both have the
+    same hand.
+
+    Parameters
+    ----------
+    number_of_teeth : int
+        Whole number, at least 1.
+    module : float
+        Size of the teeth, a real length. The normal module, measured perpendicular to
+        the teeth. Mating gears need the same one.
+    width : float
+        Face width, a real length (not a module coefficient).
+    helix_angle : float
+        Helix angle at the pitch circle, radians. The sign is the hand: the mating
+        pinion has the same.
+    herringbone : bool
+        True: the helix turns back at the middle of the width.
+    pressure_angle : float
+        Pressure angle in the normal section, radians. Mating gears need the same one.
+    profile_shift : float
+        Profile shift coefficient x. Positive is towards the tips of the ring, so
+        inwards. It makes the teeth thicker, as on an external gear. Shifts that add up
+        to 0 keep the center distance of a pair.
+    addendum_coefficient : float
+        Tooth height inside the pitch circle, towards the tips of the ring, before any
+        profile shift. Module coefficient.
+    dedendum_coefficient : float
+        Tooth depth outside the pitch circle, before any profile shift. Module
+        coefficient.
+    rim_thickness : float
+        Material outside of the dedendum. Module coefficient, larger than end_chamfer.
+    thinning : float
+        Arc length on the pitch circle taken off each side of the teeth, for backlash.
+        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too.
+    root_fillet : float
+        Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
+        Can't be None: the generated root is not supported here.
+    tip_fillet : float
+        Fillet radius at the tip corners, 0 for none. Module coefficient.
+    tip_chamfer : float
+        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
+        with tip_fillet.
+    tip_reduction : float
+        Lowers the tip of pointed teeth this much below where the sides cross. Module
+        coefficient. Negative values do nothing, with a warning.
+    crowning : float
+        Lead crowning: how much each flank recedes at both ends of the width. Measured
+        along its normal. Module coefficient.
+    end_chamfer : float
+        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+    anchor : float
+        Where the reference section is along the width, 0 to 1. 0 is the bottom face,
+        0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
+        gear. The reference section lies in the XY plane of the gear, with a tooth
+        centered on the X axis, on the -X side. It is meant to be the one to mesh with.
+    placement : Placement or None
+        Position and orientation of the gear. None: at the origin, with its axis along
+        Z.
 
     Examples
     --------
@@ -134,9 +249,9 @@ class HelicalRingGear(InvoluteRingGear):
     def __init__(
         self,
         number_of_teeth: int,
+        *,
         module: float = 1.0,
         width: float = 1.0,
-        *,
         helix_angle: float = 30 * PI / 180,
         herringbone: bool = False,
         pressure_angle: float = 20 * PI / 180,

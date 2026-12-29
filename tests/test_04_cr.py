@@ -9,21 +9,38 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Contact ratios of a matrix of gear pairs: mainly that the calculation runs."""
 
-import py_gearworks as pgw
-import pytest as pytest
 import numpy as np
+import pytest
 
-from gear_cases import GEAR_CASE_PAIRS, build_pair, pair_id
+from py_gearworks.defs import LEFT
+from py_gearworks.gearmath import cone_angle_from_teeth
+from py_gearworks.mesh import BevelMesh, CylindricalMesh
+from py_gearworks.presets import BevelGear, HelicalGear, SpurGear
 
 
-@pytest.mark.parametrize("pair", GEAR_CASE_PAIRS, ids=pair_id)
-def test_contact_ratio_cases(pair):
-    """Contact ratio of the representative pairs. mesh_to() is due for a rework,
-    so this checks only that the calculation runs and gives a plausible value."""
-    gear1, gear2 = build_pair(pair)
-    contact_ratio = pgw.get_contact_ratio_2D(gear1, gear2, z_ratio=1.0)
-    assert contact_ratio > 0.1
+def contact_ratio(gear1, gear2, w):
+    conic = gear1.section.domain.gamma != 0
+    mesh = (BevelMesh if conic else CylindricalMesh)(gear1, gear2)
+    if not conic:
+        mesh.backlash.along_line_of_action = 0.05 * gear1.module
+    gear2.placement = mesh.mating_placement(LEFT, bias=1)
+    return mesh.transverse_contact_ratio(w)
+
+
+def test_contact_ratio_cases():
+    """The representative pairs of gear_cases.py."""
+    cones = cone_angle_from_teeth(12, 60)
+    pairs = [
+        [
+            BevelGear(z, width=4, cone_angle=cone)
+            for z, cone in zip((12, 60), cones, strict=True)
+        ],
+        [SpurGear(10, width=2, profile_shift=0.8), SpurGear(35, width=4)],
+    ]
+    for pair in pairs:
+        assert contact_ratio(*pair, w=1.0) > 1
 
 
 @pytest.mark.slow
@@ -44,57 +61,22 @@ def test_contact_ratio(
     tip_fillet,
     conic,
 ):
-
+    kwargs = dict(
+        module=module,
+        width=3,
+        root_fillet=None if root_fillet < 0 else root_fillet,
+        tip_fillet=tip_fillet,
+    )
     if conic:
-        cone_angle_1, cone_angle_2 = pgw.cone_angle_from_teeth(num_teeth_1, num_teeth_2)
+        cones = cone_angle_from_teeth(num_teeth_1, num_teeth_2)
+        gears = (
+            BevelGear(num_teeth_1, cone_angle=cones[0], spiral_angle=beta, **kwargs),
+            BevelGear(num_teeth_2, cone_angle=cones[1], spiral_angle=-beta, **kwargs),
+        )
     else:
-        cone_angle_1 = cone_angle_2 = 0.0
-
-    if root_fillet < 0:
-        undercut = True
-        root_fillet = 0.0
-    else:
-        undercut = False
-
-    gear1 = pgw.InvoluteGear(
-        number_of_teeth=num_teeth_1,
-        module=module,
-        height=3,
-        helix_angle=beta,
-        root_fillet=root_fillet,
-        tip_fillet=tip_fillet,
-        enable_undercut=undercut,
-        cone_angle=cone_angle_1,
-    )
-    gear2 = pgw.InvoluteGear(
-        number_of_teeth=num_teeth_2,
-        module=module,
-        height=3,
-        helix_angle=-beta,
-        root_fillet=root_fillet,
-        tip_fillet=tip_fillet,
-        cone_angle=cone_angle_2,
-        enable_undercut=undercut,
-    )
-
-    gear1.mesh_to(gear2, target_dir=pgw.LEFT, backlash=0.05, angle_bias=1)
-    # for debug
-    # gear1_part = gear1.build_part()
-    # gear2_part = gear2.build_part()
-
-    # loa_gears = pgw.generate_line_of_action(gear1, gear2, z_level=1)
-    # edge_loa1 = pgw.curve_to_edges(loa_gears[0])
-    # edge_loa2 = pgw.curve_to_edges(loa_gears[1])
-
-    # loc_gears = pgw.generate_line_of_contact(gear2, gear1, 1)
-    # edge_loc1 = pgw.curve_to_edges(loc_gears[0])
-    # edge_loc2 = pgw.curve_to_edges(loc_gears[1])
-
-    contact_ratio = pgw.get_contact_ratio_2D(gear1, gear2, z_ratio=1.0)
-
+        gears = (
+            HelicalGear(num_teeth_1, helix_angle=beta, **kwargs),
+            HelicalGear(num_teeth_2, helix_angle=-beta, **kwargs),
+        )
     # mainly looking for failure of calculation here, not value
-    assert contact_ratio > 0.1
-
-
-if __name__ == "__main__":
-    test_contact_ratio(13, 53, 2, 0, 5, 0.2, 0.2, True)
+    assert contact_ratio(*gears, w=1.0) > 0.1

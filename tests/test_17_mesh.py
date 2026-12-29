@@ -11,7 +11,6 @@ from shapely import affinity
 from shapely.geometry import Polygon
 
 import py_gearworks.curves as crv
-import py_gearworks.wrapper as old
 from py_gearworks.defs import OUT, PI, UP
 from py_gearworks.engine import Gear, GearDomain, GearSection, Placement
 from py_gearworks.engine.domain import Bend, Closure, HLimits, ToothRange
@@ -57,13 +56,21 @@ def cycloid_rack(z, radius_a=2.0, radius_d=2.0, thinning=0.02):
 
 
 def helical(z, beta, **kwargs):
-    return HelicalGear(z, 2, helix_angle=beta, **kwargs)
+    return HelicalGear(z, module=2, helix_angle=beta, **kwargs)
 
 
 # gears and axial offset
 CASES = {
-    "spur": lambda: (SpurGear(17, 2, 5, profile_shift=0.3), SpurGear(31, 2, 5), 0),
-    "thinned": lambda: (SpurGear(17, 2, 5, thinning=0.03), SpurGear(18, 2, 5), 0),
+    "spur": lambda: (
+        SpurGear(17, module=2, width=5, profile_shift=0.3),
+        SpurGear(31, module=2, width=5),
+        0,
+    ),
+    "thinned": lambda: (
+        SpurGear(17, module=2, width=5, thinning=0.03),
+        SpurGear(18, module=2, width=5),
+        0,
+    ),
     "helical": lambda: (
         helical(17, BETA, width=10, profile_shift=0.3),
         helical(31, -BETA, width=10),
@@ -87,18 +94,24 @@ CASES = {
     ),
     "cycloid": lambda: (cycloid_gear(17, 2.0, 1.6), cycloid_gear(31, 1.6, 2.0), 0),
     "ring": lambda: (
-        SpurGear(17, 2, 5, profile_shift=0.3),
-        SpurRingGear(50, 2, 5, profile_shift=0.1, addendum_coefficient=0.9),
+        SpurGear(17, module=2, width=5, profile_shift=0.3),
+        SpurRingGear(
+            50, module=2, width=5, profile_shift=0.1, addendum_coefficient=0.9
+        ),
         0,
     ),
-    "ring first": lambda: (SpurRingGear(51, 2, 5), SpurGear(22, 2, 5), 0),
+    "ring first": lambda: (
+        SpurRingGear(51, module=2, width=5),
+        SpurGear(22, module=2, width=5),
+        0,
+    ),
     "helical ring": lambda: (
         helical(22, BETA, width=10, anchor=0.5),
-        HelicalRingGear(51, 2, 6, helix_angle=BETA, anchor=0.2),
+        HelicalRingGear(51, module=2, width=6, helix_angle=BETA, anchor=0.2),
         2.5,
     ),
     "herringbone ring first": lambda: (
-        HelicalRingGear(50, 2, 10, helix_angle=BETA, herringbone=True),
+        HelicalRingGear(50, module=2, width=10, helix_angle=BETA, herringbone=True),
         helical(22, BETA, width=6, herringbone=True, anchor=0.5),
         5,
     ),
@@ -207,33 +220,6 @@ def check_contact(mesh, place):
             assert clearance(1.1 * bias)[1] > 2e-4
 
 
-@pytest.mark.parametrize("beta", [0.0, BETA])
-@pytest.mark.parametrize("offset", [0.0, 3.0])
-@pytest.mark.parametrize("bias", [0.0, 1.0])
-def test_matches_old_mesh_to(beta, offset, bias):
-    def old_gear(z, beta, **kwargs):
-        if beta:
-            kwargs["helix_angle"] = beta
-        cls = old.HelicalGear if beta else old.SpurGear
-        return cls(number_of_teeth=z, module=2, height=10, **kwargs)
-
-    old1, old2 = old_gear(17, beta, profile_shift=0.3), old_gear(31, -beta)
-    j_module = 0.05
-    old2.mesh_to(old1, DIRECTION, j_module, bias, offset)
-
-    mesh = CylindricalMesh(
-        helical(17, beta, width=10, profile_shift=0.3), helical(31, -beta, width=10)
-    )
-    # the old module of this is the one in the inputparam
-    mesh.backlash.along_line_of_action = j_module * old2.inputparam.module
-    placement = mesh.mating_placement(DIRECTION, bias, offset)
-
-    np.testing.assert_allclose(placement.translation, old2.center, atol=1e-6)
-    tooth = 2 * PI / 31
-    difference = (placement.yaw - old2.angle + tooth / 2) % tooth - tooth / 2
-    assert difference == pytest.approx(0, abs=1e-6)
-
-
 def test_follows_a_tilted_gear():
     """The relative position doesn't depend on where gear 1 is."""
     gears = helical(17, BETA, width=10), helical(31, -BETA, width=10)
@@ -251,7 +237,7 @@ def test_follows_a_tilted_gear():
 
 
 def test_moves_nothing():
-    gear1, gear2 = SpurGear(20, 2), SpurGear(40, 2)
+    gear1, gear2 = SpurGear(20, module=2), SpurGear(40, module=2)
     mesh = CylindricalMesh(gear1, gear2)
     before = gear2.placement
     mesh.backlash.center_distance = 60.2
@@ -267,10 +253,14 @@ def test_moves_nothing():
 
 def test_default_backlash():
     """Only the thinning counts, the center distance follows the profile shift."""
-    shifted = CylindricalMesh(SpurGear(17, 2, profile_shift=0.5), SpurGear(31, 2))
+    shifted = CylindricalMesh(
+        SpurGear(17, module=2, profile_shift=0.5), SpurGear(31, module=2)
+    )
     assert shifted.backlash.along_line_of_action == pytest.approx(0, abs=1e-12)
     assert shifted.backlash.center_distance > 48.9
-    thinned = CylindricalMesh(SpurGear(17, 2, thinning=0.03), SpurGear(31, 2))
+    thinned = CylindricalMesh(
+        SpurGear(17, module=2, thinning=0.03), SpurGear(31, module=2)
+    )
     assert thinned.backlash.center_distance == pytest.approx(48)
     assert thinned.backlash.circumferential == pytest.approx(2 * 2 * 0.03)
     cycloid = CylindricalMesh(cycloid_gear(17), cycloid_gear(31))
@@ -288,7 +278,7 @@ def test_misaligned_teeth_warn():
 
 
 def test_pairs_that_dont_mesh():
-    spur = SpurGear(20, 2, 10)
+    spur = SpurGear(20, module=2, width=10)
     linear = Gear(
         GearSection(GearDomain.create_external(20), LinearToothSide()),
         straight_extrusion(1.0),
@@ -296,26 +286,29 @@ def test_pairs_that_dont_mesh():
     )
     for mate, error, match in (
         (spur, ValueError, "twice"),
-        (SpurRack(5, 2), ValueError, "rack"),
-        (BevelGear(20, 2), ValueError, "Bevel"),
-        (SpurGear(20, 3), ValueError, "module"),
+        (SpurRack(5, module=2), ValueError, "rack"),
+        (BevelGear(20, module=2), ValueError, "Bevel"),
+        (SpurGear(20, module=3), ValueError, "module"),
         (cycloid_gear(20), NotImplementedError, "both cycloid"),
         (linear, NotImplementedError, "both cycloid"),
-        (HelicalGear(20, 2), NotImplementedError, "helix"),
-        (SpurRingGear(20, 2), ValueError, "smaller than its ring"),
+        (HelicalGear(20, module=2), NotImplementedError, "helix"),
+        (SpurRingGear(20, module=2), ValueError, "smaller than its ring"),
     ):
         with pytest.raises(error, match=match):
             CylindricalMesh(spur, mate)
     with pytest.raises(ValueError, match="rolling radius"):
         CylindricalMesh(cycloid_gear(20, 2.0, 1.6), cycloid_gear(20, 2.0, 1.6))
-    mesh = CylindricalMesh(spur, SpurGear(20, 2, 10))
+    mesh = CylindricalMesh(spur, SpurGear(20, module=2, width=10))
     with pytest.raises(ValueError, match="zero vector"):
         mesh.mating_placement(np.zeros(3))
 
 
 def test_gears_without_common_width():
     """The teeth line up as if both gears continued to the middle of the gap."""
-    gears = [HelicalGear(z, 2, 10, helix_angle=b) for z, b in ((20, BETA), (30, -BETA))]
+    gears = [
+        HelicalGear(z, module=2, width=10, helix_angle=b)
+        for z, b in ((20, BETA), (30, -BETA))
+    ]
     mesh = CylindricalMesh(*gears)
     near, far = (mesh.mating_placement(axial_offset=h) for h in (0, 15))
     assert far.z == pytest.approx(15)
@@ -329,38 +322,48 @@ def test_gears_without_common_width():
 
 
 def test_rings_that_dont_mesh():
-    ring = HelicalRingGear(60, 2, helix_angle=BETA)
+    ring = HelicalRingGear(60, module=2, helix_angle=BETA)
     with pytest.raises(NotImplementedError, match="same helix"):
         CylindricalMesh(helical(20, -BETA), ring)
     with pytest.raises(ValueError, match="external gear"):
-        CylindricalMesh(ring, HelicalRingGear(80, 2, helix_angle=BETA))
+        CylindricalMesh(ring, HelicalRingGear(80, module=2, helix_angle=BETA))
     with pytest.raises(ValueError, match="rack"):
-        RackMesh(SpurRingGear(60, 2), SpurRack(10, 2))
+        RackMesh(SpurRingGear(60, module=2), SpurRack(10, module=2))
 
 
 def test_few_teeth_of_difference_warn():
     with pytest.warns(UserWarning, match="collide"):
-        CylindricalMesh(SpurGear(30, 2), SpurRingGear(36, 2)).mating_placement()
+        CylindricalMesh(
+            SpurGear(30, module=2), SpurRingGear(36, module=2)
+        ).mating_placement()
     with pytest.warns(UserWarning, match="rolling radii"):
         CycloidRingPair((30, 36), rolling_radius=2).gears()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        CylindricalMesh(SpurGear(30, 2), SpurRingGear(40, 2)).mating_placement()
+        CylindricalMesh(
+            SpurGear(30, module=2), SpurRingGear(40, module=2)
+        ).mating_placement()
         CycloidRingPair((30, 38), rolling_radius=2).gears()
 
 
 # --- RackMesh -------------------------------------------------------------------
 
 RACK_CASES = {
-    "spur": lambda: (SpurGear(17, 2, 5, profile_shift=0.3), SpurRack(12, 2, 5), 0),
+    "spur": lambda: (
+        SpurGear(17, module=2, width=5, profile_shift=0.3),
+        SpurRack(12, module=2, width=5),
+        0,
+    ),
     "helical": lambda: (
         helical(17, BETA, width=10, anchor=0.5),
-        HelicalRack(12, 2, 8, helix_angle=-BETA, anchor=0.2),
+        HelicalRack(12, module=2, width=8, helix_angle=-BETA, anchor=0.2),
         2.5,
     ),
     "herringbone": lambda: (
         helical(17, BETA, width=10, herringbone=True),
-        HelicalRack(12, 2, 6, helix_angle=-BETA, herringbone=True, anchor=0.5),
+        HelicalRack(
+            12, module=2, width=6, helix_angle=-BETA, herringbone=True, anchor=0.5
+        ),
         5,
     ),
     "cycloid": lambda: (cycloid_gear(17, 2.0, 1.6), cycloid_rack(12, 1.6, 2.0), 0),
@@ -396,7 +399,7 @@ def test_both_ways_to_place_agree(offset):
     """Placing the pinion on the placed rack brings it back, up to whole teeth."""
     tilt = Placement(1, 2, 3, roll=0.5, pitch=-0.8, yaw=0.2)
     pinion = helical(17, BETA, width=10, placement=tilt)
-    rack = HelicalRack(12, 2, 10, helix_angle=-BETA)
+    rack = HelicalRack(12, module=2, width=10, helix_angle=-BETA)
     mesh = RackMesh(pinion, rack)
     direction = tilt.rotation_matrix() @ DIRECTION
     for teeth in (0, 2):
@@ -415,49 +418,20 @@ def test_both_ways_to_place_agree(offset):
 
 
 def test_pinion_rolls():
-    mesh = RackMesh(SpurGear(20, 2), SpurRack(10, 2))
+    mesh = RackMesh(SpurGear(20, module=2), SpurRack(10, module=2))
     start, end = mesh.mating_pinion_placement(0), mesh.mating_pinion_placement(3)
     assert end.y - start.y == pytest.approx(3)
     turn = (end.yaw - start.yaw) % (2 * PI)
     assert turn == pytest.approx(2 * PI * 3 / mesh.travel_per_turn)
 
 
-@pytest.mark.parametrize("beta", [0.0, BETA])
-@pytest.mark.parametrize("bias", [0.0, 1.0])
-def test_rack_matches_old_mesh_to(beta, bias):
-    """Old racks take the same helix sign as the gear, and shift the other way."""
-    kwargs = {"module": 2, "height": 10}
-    helix = {"helix_angle": beta} if beta else {}
-    gear_cls = old.HelicalGear if beta else old.SpurGear
-    rack_cls = old.HelicalRack if beta else old.InvoluteRack
-    old_gear = gear_cls(number_of_teeth=17, profile_shift=0.3, **kwargs, **helix)
-    old_rack = rack_cls(number_of_teeth=12, **kwargs, **helix)
-    old_rack.mesh_to(old_gear, DIRECTION, backlash=0.05, angle_bias=bias)
-
-    mesh = RackMesh(
-        helical(17, beta, width=10, profile_shift=0.3),
-        HelicalRack(12, 2, 10, helix_angle=-beta),
-    )
-    mesh.backlash.along_line_of_action = 0.05 * old_gear.module
-    placement = mesh.mating_rack_placement(DIRECTION, -bias)
-    # The old build_part moves the teeth by `offset` on top of the position.
-    # Along the rack only up to whole teeth.
-    difference = placement.rotation_matrix().T @ (
-        old_rack.position - placement.translation
-    )
-    pitch = PI * mesh.rack.scale
-    difference[1] += old_rack.offset * PI * old_rack.module
-    difference[1] = (difference[1] + pitch / 2) % pitch - pitch / 2
-    np.testing.assert_allclose(difference, 0, atol=1e-6)
-
-
 def test_rack_pairs_that_dont_mesh():
-    pinion, rack = SpurGear(20, 2), SpurRack(10, 2)
+    pinion, rack = SpurGear(20, module=2), SpurRack(10, module=2)
     for gears in ((rack, pinion), (pinion, pinion), (rack, rack)):
         with pytest.raises(ValueError, match="gear first"):
             RackMesh(*gears)
     with pytest.raises(NotImplementedError, match="helix"):
-        RackMesh(helical(20, BETA), HelicalRack(10, 2, helix_angle=BETA))
+        RackMesh(helical(20, BETA), HelicalRack(10, module=2, helix_angle=BETA))
     with pytest.raises(ValueError, match="rolling radius"):
         RackMesh(cycloid_gear(20, 2.0, 1.6), cycloid_rack(10, 2.0, 1.6))
     with pytest.raises(ValueError, match="whole teeth"):
@@ -472,18 +446,18 @@ def test_preset_mesh_to():
     fixed = Placement(1, 2, 3, roll=0.5, pitch=-0.8, yaw=0.2)
     gear = helical(17, BETA, width=10, thinning=0.02, placement=fixed)
     mate = helical(31, -BETA, width=10)
-    rack = HelicalRack(12, 2, 10, helix_angle=-BETA)
+    rack = HelicalRack(12, module=2, width=10, helix_angle=-BETA)
 
     mate.mesh_to(gear)
     assert mate.placement == CylindricalMesh(gear, mate).mating_placement()
     mate.mesh_to(gear, DIRECTION, 0.1, 0.5, 2)
     mesh = CylindricalMesh(gear, mate)
-    mesh.backlash.along_line_of_action = 0.1
+    mesh.backlash.coefficient = 0.1
     assert mate.placement == mesh.mating_placement(DIRECTION, 0.5, 2)
 
     rack.mesh_to(gear, DIRECTION, 0.1, 0.5, 2, teeth=1)
     mesh = RackMesh(gear, rack)
-    mesh.backlash.along_line_of_action = 0.1
+    mesh.backlash.coefficient = 0.1
     assert rack.placement == mesh.mating_rack_placement(DIRECTION, 0.5, 2, 1)
     assert gear.placement == fixed
     with pytest.raises(ValueError, match="RackMesh"):

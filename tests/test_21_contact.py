@@ -4,9 +4,9 @@ import doctest
 
 import numpy as np
 import pytest
+from scipy.optimize import minimize_scalar
 
 import py_gearworks.gearmath.contact as contact
-import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import Gear, GearDomain, GearSection, Placement
 from py_gearworks.engine.flanks import CycloidToothSide, InvoluteToothSide
@@ -45,7 +45,7 @@ def engine_bevels(side1, side2, z1=17, z2=31):
 
 
 def pair_mesh(cls, *args, **kwargs):
-    return cls(*args, placement=TILT, direction=DIRECTION, **kwargs).mesh()
+    return cls(*args, placement=TILT, direction=DIRECTION, **kwargs)._mesh
 
 
 MESHES = {
@@ -132,13 +132,13 @@ def test_textbook_values():
         for z in (20, 40)
     )
     expected = length / (PI * np.cos(alpha))
-    assert pair.transverse_contact_ratio() == pytest.approx(expected, abs=1e-9)
+    assert pair.contact.transverse_ratio() == pytest.approx(expected, abs=1e-9)
 
     pair = CycloidGearPair((20, 20), 1, 5, rolling_radius=2.5)
     # tip circle, radius 11, with a circle of 2.5 rolling on a radius of 10
     angle = np.arccos(1 - (11**2 - 10**2) / (2 * 2.5 * 12.5))
     expected = 2 * 2.5 * angle / PI
-    assert pair.transverse_contact_ratio() == pytest.approx(expected, abs=1e-9)
+    assert pair.contact.transverse_ratio() == pytest.approx(expected, abs=1e-9)
 
 
 def test_bevel_is_close_to_virtual_spur_gears():
@@ -151,29 +151,13 @@ def test_bevel_is_close_to_virtual_spur_gears():
         length -= radius * np.sin(alpha)
     virtual = length / (PI * np.cos(alpha))
     # similar in every section
-    ratios = [pair.transverse_contact_ratio(w) for w in (0, 1)]
+    ratios = [pair.contact.transverse_ratio(w) for w in (0, 1)]
     assert ratios == pytest.approx([virtual] * 2, rel=0.005)
     assert ratios[0] == pytest.approx(ratios[1], abs=1e-6)
 
 
-def test_matches_old_wrapper():
-    params = dict(module=2, root_fillet=0.1, tip_fillet=0.1)
-    old1 = old.SpurGear(20, height=5, **params)
-    old2 = old.SpurGear(40, height=5, **params)
-    old2.mesh_to(old1, backlash=0.1)  # in modules
-    pair = SpurGearPair(
-        (20, 40), width=5, backlash=0.2, backlash_type="along_line_of_action", **params
-    )
-    expected = old.get_contact_ratio_2D(old1, old2)
-    assert pair.transverse_contact_ratio() == pytest.approx(expected, abs=1e-4)
-
-    lines = pair.mesh().line_of_action()
-    lengths = [line.length for line in old.generate_line_of_action(old1, old2)]
-    assert [line.length for line in lines] == pytest.approx(lengths, abs=1e-6)
-
-
 def test_line_of_action_touches_the_base_circles():
-    mesh = SpurGearPair((20, 40), 2, 5, profile_shift=0.2).mesh()
+    mesh = SpurGearPair((20, 40), 2, 5, profile_shift=0.2)._mesh
     for line in mesh.line_of_action():
         for gear, end in ((mesh.gear1, 0), (mesh.gear2, 1)):
             radius = line(end) - gear.placement.translation
@@ -188,13 +172,13 @@ def test_errors():
     with pytest.raises(ValueError, match="not in mesh"):
         CylindricalMesh(SpurGear(20, module=2), tilted).transverse_contact_ratio()
     with pytest.raises(ValueError, match="path_of_contact"):
-        CycloidGearPair((20, 30), 2, 5).mesh().line_of_action()
+        CycloidGearPair((20, 30), 2, 5).contact.line_of_action()
 
 
 @pytest.mark.parametrize("pair", [SpurGearPair, SpurRackPair, SpurRingPair])
 def test_wrong_center_distance_warns(pair):
     """The contact is the one at the distance of the mesh."""
-    mesh = pair((20, 50), 2, 5).mesh()
+    mesh = pair((20, 50), 2, 5)._mesh
     expected = np.array([curve(0.5) for curve in mesh.path_of_contact()])
     placed = mesh.gear2.placement
     mesh.gear2.placement = Placement(x=0.1) * placed
@@ -225,14 +209,14 @@ def test_sections_past_the_end_faces(name, w):
 
 def test_end_chamfer_past_the_end_faces():
     """The section next to a chamfered gear is the one on its end face."""
-    gear = SpurGear(20, 2, 10, end_chamfer=0.1)
+    gear = SpurGear(20, module=2, width=10, end_chamfer=0.1)
     for inside, outside in ((0, -0.5), (1, 1.5)):
         expected = gear.section_at(inside).heights()
         assert gear.section_at(outside).heights().h_tip == pytest.approx(expected.h_tip)
 
 
 def test_section_past_a_narrow_gear():
-    mesh = SpurGearPair((20, 30), 2, (10, 5)).mesh()
+    mesh = SpurGearPair((20, 30), 2, (10, 5))._mesh
     heights = [
         gear.section_at(w).placement.z * gear.scale + gear.placement.z
         for gear, w in zip(
@@ -245,18 +229,77 @@ def test_section_past_a_narrow_gear():
     )
 
 
+@pytest.mark.parametrize("w", [None, 0, 1])
+@pytest.mark.parametrize("name", MESHES)
+def test_operating_pitch_circles_touch(name, w):
+    """They touch in one point of the paths of contact, where these cross."""
+    mesh = MESHES[name]()
+    s = np.linspace(0, 1, 2001)
+    path1, path2 = (curve(s) for curve in mesh.path_of_contact(w))
+    crossing = path1[np.argmin(np.linalg.norm(path1 - path2, axis=1))]
+    tangents = []
+    for circle in mesh.operating_pitch_circles(w):
+        s_near = minimize_scalar(
+            lambda s, circle=circle: np.linalg.norm(circle(s) - crossing),
+            bounds=nearest_range(circle, crossing),
+            method="bounded",
+            options={"xatol": 1e-12},
+        ).x
+        assert circle(s_near) == pytest.approx(crossing, abs=0.02)
+        tangents.append(circle.derivative(s_near))
+    tangent1, tangent2 = (t / np.linalg.norm(t) for t in tangents)
+    assert abs(tangent1 @ tangent2) == pytest.approx(1, abs=1e-5)
+
+
+def nearest_range(curve, point, n=1000):
+    """Range of s around the point of a curve nearest to a point."""
+    s = np.linspace(0, 1, n + 1)
+    nearest = s[np.argmin(np.linalg.norm(curve(s) - point, axis=1))]
+    return nearest - 1 / n, nearest + 1 / n
+
+
+def test_operating_pitch_radii():
+    """Their radii have the ratio of the teeth and add up to the center distance."""
+    mesh = MESHES["spur"]()
+    distance = mesh.backlash.center_distance
+    radii = [circle.radius for circle in mesh.operating_pitch_circles()]
+    assert radii == pytest.approx([distance * 12 / 43, distance * 31 / 43])
+    assert radii[0] > mesh.gear1.pitch_radius() + 0.1
+
+    ring = SpurRingPair((20, 60), 2, 5, backlash=0.1)._mesh
+    radii = [circle.radius for circle in ring.operating_pitch_circles()]
+    assert radii[1] - radii[0] == pytest.approx(ring.backlash.center_distance)
+    assert radii[1] / radii[0] == pytest.approx(3)
+
+
+def test_operating_pitch_line_of_a_rack():
+    """The pinion keeps its reference circle, the line of the rack moves."""
+    mesh = SpurRackPair((20, 10), 2, 5, profile_shift=0.3)._mesh
+    circle, line = mesh.operating_pitch_circles()
+    assert circle.radius == pytest.approx(20)
+    assert line(0.5)[0] == pytest.approx(20)
+    assert mesh.gear2.circles().pitch(0.5)[0] > 20.5
+
+
 @pytest.mark.parametrize("name", ["spur", "rack", "octoid", "cycloid ring"])
 def test_cad_curves(name):
-    from py_gearworks.output.cad import contact_curves
+    from py_gearworks.output.cad import contact_shapes
 
     mesh = MESHES[name]()
-    curves = {child.label: child for child in contact_curves(mesh).children}
+    curves = mesh.contact_curves()
+    shapes = contact_shapes(curves)
     involute = name in ("spur", "rack")
-    assert ("line_of_action_primary" in curves) == involute
-    assert ("base_1" in curves) == involute
-    assert ("base_2" in curves) == (name == "spur")
-    length = sum(edge.length for edge in curves["path_of_contact_primary"].edges())
-    assert length == pytest.approx(mesh.path_of_contact()[0].length, rel=1e-5)
+    assert (shapes.common.line_of_action is not None) == involute
+    assert (shapes.circles[0].base is not None) == involute
+    assert (shapes.circles[1].base is not None) == (name == "spur")
+    for wire, curve in zip(
+        shapes.common.path_of_contact, curves.common.path_of_contact, strict=True
+    ):
+        assert wire.length == pytest.approx(curve.length, rel=1e-5)
+    labels = {child.label for child in shapes.compound().children}
+    assert {"path_of_contact_primary", "tip_1", "root_2"} <= labels
+    assert {"operating_pitch_1", "operating_pitch_2"} <= labels
+    assert ("line_of_action_secondary" in labels) == involute
 
 
 def test_doctests():

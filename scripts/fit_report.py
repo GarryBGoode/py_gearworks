@@ -19,15 +19,15 @@ radians.
     python scripts/fit_report.py --json report.json  # full report to a file
     python scripts/fit_report.py --sweep spur_z35    # fit parameter sweep
 
-``--detail`` aggregates over the measured z levels: the worst value per segment
-label (profile, at fitted levels; surface, between them) and per tangent join.
+``--detail`` aggregates over the measured places along the width: the worst value per
+segment label (profile, at the slices; surface, between them) and per tangent join.
 
-``--sweep`` refits with ``GearToSplines`` directly (no solid), varying
-``n_points_hz`` (auto = ``fit_defs.recommend_n_points`` per segment, then fixed
-counts) at the gear's default ``n_points_vert`` (``fit_defs.recommend_n_points_vert``),
-then ``n_points_vert`` one below / above the default and ``oversampling_ratio``,
-with auto ``n_points_hz``. Shows where the defaults sit on the error curve. Slow
-for twisted gears.
+``--sweep`` refits with ``output.spline.fit_gear`` directly (no solid), varying the
+control points of the fitted profile segments (auto = ``fit_defs.recommend_n_points``
+per segment, then fixed counts) at the gear's default width sampling, then the control
+rows along the width, one below / above the default, and ``oversampling_ratio``, with
+auto control points. Shows where the defaults sit on the error curve. Slow for twisted
+gears.
 """
 
 import argparse
@@ -36,13 +36,20 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 import fit_metrics as fm  # noqa: E402
 from gear_cases import GEAR_CASES, GEAR_CASES_BY_NAME  # noqa: E402
-from py_gearworks.conv_spline import GearToSplines  # noqa: E402
+from py_gearworks.fit_defs import (  # noqa: E402
+    DEFAULT_SURFACE_FIT,
+    SurfaceFitOptions,
+    recommend_n_points,
+)
+from py_gearworks.output import spline  # noqa: E402
+from py_gearworks.presets.common import VARYING_PROFILE_FIT  # noqa: E402
 
 SUMMARY_COLUMNS = [
     ("profile_dev_max", "prof dev", "{:.2e}"),
@@ -96,14 +103,14 @@ def print_detail(name, report):
         return "-" if x is None else f"{x:.2e}"
 
     for r in report["profile_segments"]:
-        w = entry((r["z_seg"], r["label"]))
+        w = entry((r["w_seg"], r["label"]))
         w["dev"] = max(w["dev"] or 0.0, r["dev_max"])
         w["tan"] = max(w["tan"] or 0.0, r["tan_max"])
         if r["sphere_max"] is not None:
             w["sphere"] = max(w["sphere"] or 0.0, r["sphere_max"])
         w["exact"] = r["converted_exactly"]
     for r in report["surface_patches"]:
-        w = entry((r["z_seg"], r["label"]))
+        w = entry((r["w_seg"], r["label"]))
         w["surf"] = max(w["surf"] or 0.0, r["dev_max"])
     rows = [
         [
@@ -113,50 +120,76 @@ def print_detail(name, report):
         ]
         for (zi, label), w in sorted(worst.items())
     ]
-    print_table(["z seg", "segment", "prof dev", "prof tan", "sphere", "surf dev"], rows)
+    print_table(["w seg", "segment", "prof dev", "prof tan", "sphere", "surf dev"], rows)
 
     joins = {}
     for j in report["joins"]:
         if j["tangent"]:
-            key = (j["z_seg"], j["labels"])
+            key = (j["w_seg"], j["labels"])
             joins[key] = max(joins.get(key, 0.0), j["fitted"])
-    seams = {(s["z_seg"], s["labels"]): s["angle_max"] for s in report["seams"]}
+    seams = {(s["w_seg"], s["labels"]): s["angle_max"] for s in report["seams"]}
     if joins:
         print()
         rows = [
             [str(zi), labels, f"{ang:.2e}", f"{seams.get((zi, labels), float('nan')):.2e}"]
             for (zi, labels), ang in sorted(joins.items())
         ]
-        print_table(["z seg", "tangent join", "profile", "seam"], rows)
+        print_table(["w seg", "tangent join", "profile", "seam"], rows)
+
+
+def refit(gear, n_hz, n_extra_rows, oversampling):
+    """Fit a gear with other settings than its own, returns its spline data.
+
+    n_hz : control points of every fitted profile segment, None for the default rule.
+    n_extra_rows : control rows added in every width segment, at least 2 stay.
+    """
+    sampling = gear.width_sampling()
+    sampling = spline.WidthSampling(
+        sampling.stations, [max(n + n_extra_rows, 2) for n in sampling.n_points_vert]
+    )
+
+    def n_points(curve):
+        return recommend_n_points(curve) if fm._is_exact_conversion(curve) else n_hz
+
+    rule = recommend_n_points if n_hz is None else n_points
+    with mock.patch.object(spline, "recommend_n_points", rule):
+        return spline.fit_gear(
+            gear,
+            sampling,
+            VARYING_PROFILE_FIT if gear.nominal.varies_profile else None,
+            SurfaceFitOptions(oversampling_ratio=oversampling),
+        )
 
 
 def sweep(case):
     """Refit one case over fit parameters; returns table rows."""
     gear = case.build()
-    gear.build_part()
-    n_vert_default = gear.builder.n_points_vert
-    osr_default = gear.builder.oversamp_ratio
-    variants = [(n_hz, n_vert_default, osr_default) for n_hz in (None, 3, 4, 5, 6)]
-    variants += [(None, n_vert_default + k, osr_default) for k in (-1, 1, 2)]
-    if n_vert_default > 2:
-        variants += [(None, n_vert_default, osr) for osr in (3, 4)]
-    variants = [v for v in variants if v[1] >= 2]
+    rows_default = gear.width_sampling().n_points_vert
+    osr_default = DEFAULT_SURFACE_FIT.oversampling_ratio
+    variants = [(n_hz, 0, osr_default) for n_hz in (None, 3, 4, 5, 6)]
+    variants += [(None, k, osr_default) for k in (-1, 1, 2)]
+    if max(rows_default) > 2:
+        variants += [(None, 0, osr) for osr in (3, 4)]
+    else:
+        variants.remove((None, -1, osr_default))
     rows = []
-    for n_hz, n_vert, osr in variants:
+    for n_hz, n_extra, osr in variants:
         start = time.perf_counter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            builder = GearToSplines(
-                gear.gearcore, n_points_hz=n_hz, n_points_vert=n_vert, oversampling_ratio=osr
-            )
-        fit_time = time.perf_counter() - start
-        s = fm.measure_builder(builder)["summary"]
-        default = (n_hz, n_vert, osr) == (None, n_vert_default, osr_default)
+            try:
+                data = refit(gear, n_hz, n_extra, osr)
+            except RuntimeError as error:  # weights that are not positive
+                print(f"n_hz {n_hz}, rows {n_extra:+d}, oversamp {osr}: {error}")
+                continue
+            fit_time = time.perf_counter() - start
+            s = fm.measure_fit(gear, data)["summary"]
+        default = (n_hz, n_extra, osr) == (None, 0, osr_default)
         label = "auto" if n_hz is None else str(n_hz)
         rows.append(
             [
                 f"{label}{' *' if default else ''}",
-                str(n_vert),
+                str(max(data.sampling.n_points_vert)),
                 str(osr),
                 *(fmt.format(s[key]) for key, _, fmt in SUMMARY_COLUMNS[:6]),
                 f"{s['weight_min']:.3f}",
@@ -183,7 +216,7 @@ def main():
         for case in cases:
             print(f"\n== {case.name} (* = default)")
             print_table(
-                ["n_hz", "n_vert", "oversamp", *(h for _, h, _ in SUMMARY_COLUMNS[:6]), "w min", "fit s"],
+                ["n_hz", "max rows", "oversamp", *(h for _, h, _ in SUMMARY_COLUMNS[:6]), "w min", "fit s"],
                 sweep(case),
             )
         return

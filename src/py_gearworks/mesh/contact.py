@@ -12,6 +12,7 @@ plane.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 import numpy as np
 from scipy.optimize import brentq
@@ -27,35 +28,50 @@ from py_gearworks.defs import (
 )
 from py_gearworks.engine.domain import GearDomain
 from py_gearworks.engine.flanks import CycloidToothSide
-from py_gearworks.engine.gear import Gear
+from py_gearworks.engine.gear import GearCircles
 from py_gearworks.engine.profile import ProfileHeights, ProfileSlot, ToothSideGen
 from py_gearworks.engine.section import GearSection
 from py_gearworks.gearmath.contact import (
-    base_circle_height,
     base_tangent_angle,
     octoid_contact_limit,
 )
 from py_gearworks.mesh.backlash import Backlash, InvoluteBacklash
 from py_gearworks.mesh.tooth_form import INVOLUTE_SIDES
 
+C = TypeVar("C")
+D = TypeVar("D")
+
 FLANK_LABELS = (LABEL_INVOLUTE_FLANK, LABEL_OCTOID_FLANK, LABEL_CYCLOID_FLANK)
 """Parts of a tooth side that can be in contact: no fillets, chamfers or undercut."""
 
 
-def reference_curves(gear: Gear, w: float) -> dict[str, crv.Curve]:
-    """Tip, pitch, root and base circle of a gear at w, in world coordinates.
+@dataclass(frozen=True)
+class CommonCurves(Generic[C, D]):
+    """Contact curves that depend on both gears."""
 
-    Straight lines for a rack. The tip and the root are where the finished profile ends,
-    which can be below the nominal addendum on pointed teeth. "base" is only there for
-    involute teeth, and not for a rack.
+    operating_pitch: tuple[C, C]
+    """Circles of gear 1 and gear 2 that roll on each other.
+
+    They touch at the pitch point. The same as the reference pitch circles, unless an
+    involute pair has another center distance than the reference one. A rack has a line.
     """
-    section = gear.section_at(w)
-    heights = section.heights()
-    values = {"tip": heights.h_tip, "pitch": 0.0, "root": heights.h_root}
-    domain, side = section.domain, section.primary_side
-    if isinstance(side, INVOLUTE_SIDES) and domain.bend.kappa != 0:
-        values["base"] = base_circle_height(domain.r, domain.gamma, side.pressure_angle)
-    return {name: gear.height_curve_at(h, w) for name, h in values.items()}
+    path_of_contact: tuple[D, D]
+    """Where the primary and the secondary flanks touch, from root to tip of gear 1."""
+    line_of_action: tuple[D, D] | None
+    """The lines that the paths of contact are on, between the base circles.
+
+    For the primary and the secondary flanks. None if the teeth are not involutes.
+    """
+
+
+@dataclass(frozen=True)
+class ContactCurves(Generic[C, D]):
+    """Curves that show the contact of two gears in one section, world coordinates."""
+
+    circles: tuple[GearCircles[C], GearCircles[C]]
+    """Tip, pitch, root, outside and base circles of gear 1 and gear 2."""
+    common: CommonCurves[C, D]
+    """Operating pitch circles, path of contact and line of action."""
 
 
 @dataclass
@@ -150,7 +166,7 @@ class TheoreticalPath:
 
 
 @dataclass
-class _PitchPoint:
+class PitchPoint:
     """The pitch point of two sections and the directions there, in the mesh frame.
 
     Attributes
@@ -187,7 +203,7 @@ def theoretical_path(
         SECONDARY one has to be mirrored.
     """
     side = _side(gear1, slot)
-    pitch_point = _pitch_point(gear1, backlash)
+    pitch_point = find_pitch_point(gear1, backlash)
     if isinstance(side, CycloidToothSide):
         return _cycloid_path(gear1, side, pitch_point)
     if isinstance(side, INVOLUTE_SIDES):
@@ -205,16 +221,17 @@ def _side(gear: SectionInMesh, slot: ProfileSlot) -> ToothSideGen:
     return gear.section.primary_side
 
 
-def _pitch_point(gear1: SectionInMesh, backlash: Backlash) -> _PitchPoint:
+def find_pitch_point(gear1: SectionInMesh, backlash: Backlash) -> PitchPoint:
+    """Return the point where the operating pitch circles touch."""
     domain = gear1.domain
     if domain.gamma == 0:
         radius = backlash.radius1 * backlash.operating_module / backlash.module
         height = gear1.to_mesh.offset[2]
-        return _PitchPoint(np.array([radius, 0.0, height]), np.array([1.0, 0.0, 0.0]))
+        return PitchPoint(np.array([radius, 0.0, height]), np.array([1.0, 0.0, 0.0]))
     gamma = domain.gamma
     # not with to_mesh: the section of a spiral gear is turned around the axis
     center = gear1.to_mesh.offset
-    return _PitchPoint(
+    return PitchPoint(
         point=center + np.array([domain.r, 0.0, 0.0]) * gear1.scale,
         out=np.array([np.cos(gamma), 0.0, np.sin(gamma)]),
         apex=center + np.array([0.0, 0.0, domain.apex_height]) * gear1.scale,
@@ -225,7 +242,7 @@ def _involute_path(
     gear1: SectionInMesh,
     gear2: SectionInMesh,
     backlash: InvoluteBacklash,
-    pitch_point: _PitchPoint,
+    pitch_point: PitchPoint,
 ) -> TheoreticalPath:
     """Line of action, between the points where it touches the base circles.
 
@@ -259,7 +276,7 @@ def _spherical_involute_path(
     gear1: SectionInMesh,
     gear2: SectionInMesh,
     side: ToothSideGen,
-    pitch_point: _PitchPoint,
+    pitch_point: PitchPoint,
 ) -> TheoreticalPath:
     """Line of action on a sphere: a great circle arc, tangent to both base cones."""
     alpha = side.pressure_angle
@@ -281,7 +298,7 @@ def _spherical_involute_path(
 
 
 def _cycloid_path(
-    gear1: SectionInMesh, side: CycloidToothSide, pitch_point: _PitchPoint
+    gear1: SectionInMesh, side: CycloidToothSide, pitch_point: PitchPoint
 ) -> TheoreticalPath:
     """Half of both rolling circles, they touch at the pitch point.
 
@@ -318,7 +335,7 @@ def _octoid_path(
     gear1: SectionInMesh,
     gear2: SectionInMesh,
     side: ToothSideGen,
-    pitch_point: _PitchPoint,
+    pitch_point: PitchPoint,
 ) -> TheoreticalPath:
     """Part of the figure-eight path of octoids where both gears can touch."""
     alpha = side.pressure_angle

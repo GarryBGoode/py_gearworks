@@ -13,8 +13,11 @@ from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.profile import SIDE_SLOTS, ProfileSlot
 from py_gearworks.mesh.backlash import Backlash
 from py_gearworks.mesh.contact import (
+    CommonCurves,
+    ContactCurves,
     SectionInMesh,
     TheoreticalPath,
+    find_pitch_point,
     theoretical_path,
 )
 from py_gearworks.mesh.tooth_form import INVOLUTE_SIDES
@@ -126,6 +129,48 @@ class GearMesh(ABC):
             for path, slot in zip(paths, SIDE_SLOTS, strict=True)
         ]
         return curves[0], curves[1]
+
+    def operating_pitch_circles(
+        self, w: float | None = None
+    ) -> tuple[crv.ArcCurve, crv.ArcCurve]:
+        """Circles of gear 1 and gear 2 that roll on each other, in one section.
+
+        They touch at the pitch point. Different from the reference pitch circles if an
+        involute pair has another center distance than the reference one. With a rack it
+        is the line of the rack that moves, and the pinion keeps its reference circle.
+
+        Returns
+        -------
+        tuple[ArcCurve, ArcCurve]
+            In world coordinates. A LineCurve for a rack.
+        """
+        sections = self._sections(w)
+        point = find_pitch_point(sections[0], self.backlash).point
+        circle1, circle2 = (
+            gear.height_curve_at(section.height_of(point), w_gear)
+            for gear, section, w_gear in zip(
+                (self.gear1, self.gear2),
+                sections,
+                self.section_positions(w),
+                strict=True,
+            )
+        )
+        return circle1, circle2
+
+    def contact_curves(
+        self, w: float | None = None
+    ) -> ContactCurves[crv.ArcCurve, crv.Curve]:
+        """All curves of the contact in one section, by name."""
+        w1, w2 = self.section_positions(w)
+        involute = isinstance(self.gear1.section.primary_side, INVOLUTE_SIDES)
+        return ContactCurves(
+            circles=(self.gear1.circles(w1), self.gear2.circles(w2)),
+            common=CommonCurves(
+                operating_pitch=self.operating_pitch_circles(w),
+                path_of_contact=self.path_of_contact(w),
+                line_of_action=self.line_of_action(w) if involute else None,
+            ),
+        )
 
     def section_positions(self, w: float | None = None) -> tuple[float, float]:
         """Width parameters of the sections of gear 1 and gear 2 that touch each other.

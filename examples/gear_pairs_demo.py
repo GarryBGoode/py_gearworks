@@ -28,8 +28,8 @@ def spur_pair():
     """Set the backlash, the center distance follows. Then change some parameters."""
     pair = SpurGearPair((12, 24), M, WIDTH, backlash=0.025, direction=UP)
     for shift in (0.0, 0.2, 0.4):
-        pair.profile_shift[0] = shift
-        distance = pair.mesh().backlash.center_distance
+        pair.targets.profile_shift[0] = shift
+        distance = pair.center_distance
         print(f"Spur pair: x1 = {shift}, center distance {distance:.3f}")
     return pair
 
@@ -47,9 +47,7 @@ def helical_pair():
         direction=UP,
         placement=Placement(x=SPACING),
     )
-    mesh = pair.mesh()
-    thinning = mesh.gear1.nominal.thinning
-    backlash = mesh.backlash.coefficient
+    thinning, backlash = pair.thinning[0], pair.backlash.coefficient
     print(f"Helical pair: thinning {thinning:.4f}, backlash {backlash:.4f} modules")
     return pair
 

@@ -45,6 +45,24 @@ def transverse_coefficient(coefficient_n, beta):
     return coefficient_n * np.cos(beta)
 
 
+def pointed_rack_height(half_thickness, alpha):
+    """Height above the pitch line where the two flanks of a rack tooth meet.
+
+    Parameters
+    ----------
+    half_thickness : float or np.ndarray
+        Half of the tooth thickness on the pitch line. The result has the same unit.
+    alpha : float or np.ndarray
+        Pressure angle.
+
+    Examples
+    --------
+    >>> round(float(pointed_rack_height(np.pi / 4, np.radians(20))), 3)
+    2.158
+    """
+    return half_thickness / np.tan(alpha)
+
+
 def cone_angle_from_teeth(
     num_teeth_1: int, num_teeth_2: int, axis_angle: float = np.pi / 2
 ):

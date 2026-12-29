@@ -1,32 +1,32 @@
 {
  "meta": {
-  "snapshot_version": 1,
-  "commit": "54f4bae0e28b98c70ae0ab52d081710a6a330443",
+  "snapshot_version": 2,
+  "commit": "2c1bf96621e9185a053335cb58ba65ba6f4d6644",
   "dirty": true,
   "python": "3.14.7",
   "platform": "Windows-10-10.0.19045-SP0"
  },
  "case": "spur_z10_shift_truncated",
  "summary": {
-  "profile_dev_max": 5.879386787185773e-06,
-  "profile_dev_max_at": "tooth[1].InvoluteCurve[involute_flank]",
-  "profile_tan_max": 0.00013291859380503535,
-  "profile_tan_max_at": "mirror[1].InvoluteCurve[involute_flank]",
-  "join_tan_max": 1.436610437989141e-07,
-  "join_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
+  "profile_dev_max": 5.664078168643822e-06,
+  "profile_dev_max_at": "primary[1].InvoluteCurve",
+  "profile_tan_max": 0.00013801803672640393,
+  "profile_tan_max_at": "primary[1].InvoluteCurve",
+  "join_tan_max": 6.198108802230353e-14,
+  "join_tan_max_at": "dedendum[0].ArcCurve | primary[0].InvoluteCurve",
   "join_gap_max": 0.0,
-  "join_gap_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
-  "exact_join_gap_max": 1.0903966478289928e-06,
-  "exact_join_gap_max_at": "tooth[0].InvoluteCurve[undercut] | tooth[1].InvoluteCurve[involute_flank]",
+  "join_gap_max_at": "primary[0].InvoluteCurve | primary[1].InvoluteCurve",
+  "exact_join_gap_max": 9.930136612989092e-16,
+  "exact_join_gap_max_at": "primary[1].InvoluteCurve | addendum[0].ArcCurve",
   "profile_sphere_max": 0.0,
   "profile_sphere_max_at": "",
   "exact_sphere_max": 0.0,
   "exact_sphere_max_at": "",
-  "surface_dev_max": 5.4624220573944695e-06,
-  "surface_dev_max_at": "mirror[1].InvoluteCurve[involute_flank]",
-  "seam_tan_max": 1.4366103342837023e-07,
-  "seam_tan_max_at": "rd.ArcCurve | tooth[0].InvoluteCurve[undercut]",
-  "weight_min": 0.8898480084383552,
+  "surface_dev_max": 5.664078170019668e-06,
+  "surface_dev_max_at": "primary[1].InvoluteCurve",
+  "seam_tan_max": 6.29028583585428e-14,
+  "seam_tan_max_at": "dedendum[0].ArcCurve | primary[0].InvoluteCurve",
+  "weight_min": 0.889567126000108,
   "weight_max": 1.0
  },
  "optimizer": {
@@ -34,7 +34,7 @@
   "profile_status_counts": {
    "0": 4
   },
-  "profile_nit_max": 69,
+  "profile_nit_max": 76,
   "surface_fits": 0,
   "surface_status_counts": {}
  }

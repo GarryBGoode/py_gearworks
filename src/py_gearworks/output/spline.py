@@ -1,7 +1,7 @@
 """Rational Bezier data of an engine Gear, kernel-neutral.
 
 The outline of each section is fitted at slices along the width, and the side
-surfaces are lofted through the fitted outlines (``conv_spline.fit_bezier_rows``).
+surfaces are lofted through the fitted outlines (``bezier_surface.fit_bezier_rows``).
 Each profile slot of the reference tooth is fitted once; the teeth are copies of
 it, moved by the tooth motion (``GearSection.toothed_loop_parts_unit``). Only the
 closure curves of a partial gear or rack are fitted on their own. A similarity
@@ -18,7 +18,6 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 import py_gearworks.curves as crv
-from py_gearworks.conv_spline import RationalBezierSurfaceData, fit_bezier_rows
 from py_gearworks.defs import DELTA, PI
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
@@ -32,6 +31,10 @@ from py_gearworks.fit_defs import (
     recommend_n_points,
 )
 from py_gearworks.functions import calc_ratbezier_arc
+from py_gearworks.output.bezier_surface import (
+    RationalBezierSurfaceData,
+    fit_bezier_rows,
+)
 
 ARC_PIECE_ANGLE = PI / 2
 """Arcs longer than this are split into pieces of at most this angle. Below 180
@@ -251,7 +254,7 @@ def fit_gear(
 
     flat = [section for row in sections for section in row]
     unit_index, unit_sections = _distinct_unit_sections(flat)
-    outlines = [_outline(section) for section in unit_sections]
+    outlines = [outline_parts(section) for section in unit_sections]
     _check_topology(outlines, unit_sections)
     fitted = _fit_outlines(outlines, curve_options)
 
@@ -379,7 +382,7 @@ class _Part:
     segments: list[crv.Curve]
 
 
-def _outline(section: GearSection) -> list[list[_Part]]:
+def outline_parts(section: GearSection) -> list[list[_Part]]:
     """Pieces of each loop, center frame (unit module): toothed loop, then rims."""
     bend = section.domain.bend
     to_center = bend.transform_to_center().to_affine_transform()

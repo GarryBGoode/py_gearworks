@@ -16,25 +16,32 @@ from py_gearworks.curves import *
 import build123d as bd
 from py_gearworks.conv_spline import *
 from py_gearworks.base_classes import *
+from py_gearworks.output.shapes import (
+    make_planar_face,
+    make_wire_ordered,
+    solid_from_faces,
+)
 from scipy.spatial.transform import Rotation as scp_Rotation
-from OCP.BRepAlgoAPI import BRepAlgoAPI_BuilderAlgo
-from OCP.BRepBuilderAPI import (
+# direct OCCT access, from the binding build123d uses (OCP or nanocct)
+from py_gearworks._occt import (
+    BRepAlgoAPI_BuilderAlgo,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Sewing,
+    BRepPrimAPI_MakePrism,
+    ShapeFix_Face,
+    ShapeFix_Solid,
+    TopAbs_SHELL,
+    TopoDS,
+    gp_Ax3,
+    gp_Dir,
+    gp_Pln,
+    gp_Pnt,
+    gp_Sphere,
+    gp_Vec,
+    new_shape_list,
 )
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-from OCP.ShapeFix import ShapeFix_Face, ShapeFix_Solid
-from OCP.TopAbs import TopAbs_SHELL
-from OCP.TopoDS import TopoDS
-
-try:
-    # OCP >= 8.0 (OCCT 8) moved the NCollection list bindings to OCP.collections
-    from OCP.collections import List_TopoDS_Shape as TopTools_ListOfShape
-except ImportError:
-    from OCP.TopTools import TopTools_ListOfShape
-from OCP.gp import gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Sphere, gp_Vec
 from typing import Callable
 import dataclasses
 import numpy as np
@@ -250,7 +257,7 @@ class GearBuilder(GearToSplines):
         # The center faces are included so that their r_o circle edges get merged
         # with the coinciding edges of the cover rings.
         fuse = BRepAlgoAPI_BuilderAlgo()
-        arguments = TopTools_ListOfShape()
+        arguments = new_shape_list()
         # Side surfaces go in a single compound argument. OCCT does not compute
         # interferences between sub-shapes of the same argument, so the side faces
         # are only intersected with the covers, not with each other (they only touch
@@ -521,33 +528,6 @@ def cover_profile_curve(spline_stack: GearRefProfileExtended):
     return curve
 
 
-def make_wire_ordered(edges: list[bd.Edge]):
-    """Joins edges that are already ordered head-to-tail into a Wire.
-    Skips the edge sorting and cleaning of bd.Wire(), falls back to it on failure."""
-    wire_builder = BRepBuilderAPI_MakeWire()
-    for edge in edges:
-        wire_builder.Add(edge.wrapped)
-    if wire_builder.IsDone():
-        return bd.Wire(wire_builder.Wire())
-    return bd.Wire(edges)
-
-
-def make_planar_face(z: float, outer_wire: bd.Wire, inner_wires=()):
-    """Makes a face on the XY plane offset to z. Skips the planarity search and
-    wire fixing of bd.Face(), since the plane is known."""
-    plane = gp_Pln(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1))
-    face_builder = BRepBuilderAPI_MakeFace(plane, outer_wire.wrapped, True)
-    if not inner_wires:
-        return bd.Face(face_builder.Face())
-    for inner_wire in inner_wires:
-        face_builder.Add(inner_wire.wrapped)
-    # inner wires need to be oriented opposite to outer wire
-    face_fix = ShapeFix_Face(face_builder.Face())
-    face_fix.FixOrientation()
-    face_fix.Perform()
-    return bd.Face(TopoDS.Face(face_fix.Result()))
-
-
 @dataclasses.dataclass
 class SphereCover:
     """Spherical ring of a bevel gear's top or bottom cover. It spans from the r_o
@@ -658,57 +638,6 @@ def fuse_fragments(fuse: BRepAlgoAPI_BuilderAlgo, face: bd.Face) -> list[bd.Face
     if modified.IsEmpty():
         return [face]
     return [bd.Face(TopoDS.Face(fragment)) for fragment in modified]
-
-
-def solid_from_faces(
-    faces: list[bd.Face],
-    ref_face: bd.Face,
-    outward: Callable[[bd.Vector], bd.Vector],
-):
-    """Sews faces into a closed Solid. Orientation of the Solid is set via ref_face,
-    whose outward direction at a point p is known to be outward(p).
-    This avoids the costly point classification of ShapeFix_Solid.
-    Raises RuntimeError if the faces don't form a single closed shell."""
-    sewing = BRepBuilderAPI_Sewing()
-    for face in faces:
-        sewing.Add(face.wrapped)
-    sewing.Perform()
-    sewed_shape = sewing.SewedShape()
-    if sewed_shape.ShapeType() != TopAbs_SHELL or sewing.NbFreeEdges() > 0:
-        # debug data, visualize e.g. with ocp_vscode show(sewed, free_edges)
-        free_edges = [
-            bd.Edge(sewing.FreeEdge(i)) for i in range(1, sewing.NbFreeEdges() + 1)
-        ]
-        multiple_edges = [
-            bd.Edge(sewing.MultipleEdge(i))
-            for i in range(1, sewing.NbMultipleEdges() + 1)
-        ]
-        if sewed_shape.ShapeType() == TopAbs_SHELL:
-            sewed = bd.Shell(TopoDS.Shell(sewed_shape))
-        else:
-            sewed = bd.Compound(sewed_shape)
-        error = RuntimeError(
-            f"Sewing faces did not result in a closed shell, "
-            f"found {len(free_edges)} free edges, "
-            f"{len(multiple_edges)} multiple edges."
-        )
-        error.free_edges = free_edges
-        error.multiple_edges = multiple_edges
-        error.sewed_shape = sewed
-        raise error
-    shell = TopoDS.Shell(sewed_shape)
-    solid = BRepBuilderAPI_MakeSolid(shell).Solid()
-
-    ref_sewn = sewing.Modified(ref_face.wrapped)
-    for face in bd.Solid(solid).faces():
-        if face.wrapped.IsSame(ref_sewn):
-            normal = face.normal_at(0.5, 0.5)
-            if normal.dot(outward(face.position_at(0.5, 0.5))) < 0:
-                solid.Reverse()
-            return bd.Solid(solid)
-
-    # reference face not found, fall back to the slow but robust method
-    return bd.Solid(ShapeFix_Solid().SolidFromShell(shell))
 
 
 def transform2Location(transform: GearTransform):

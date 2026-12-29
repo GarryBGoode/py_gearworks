@@ -4,7 +4,6 @@ import build123d as bd
 import numpy as np
 import pytest
 
-import py_gearworks.wrapper as old
 from py_gearworks.defs import PI
 from py_gearworks.engine import Placement
 from py_gearworks.fit_defs import FIT_TOLERANCE
@@ -33,7 +32,7 @@ def test_tooth_range_centers_a_tooth(n, start):
 
 
 def test_limits_are_normal_lengths():
-    rack = HelicalRack(5, 2, helix_angle=BETA, rim_thickness=1.5)
+    rack = HelicalRack(5, module=2, helix_angle=BETA, rim_thickness=1.5)
     limits = rack.section.domain.h_limits
     lengths = rack.scale * np.array([limits.h_a, limits.h_d, limits.h_o])
     np.testing.assert_allclose(lengths, 2 * np.array([1, -1.2, -2.7]))
@@ -72,54 +71,18 @@ def test_rack_spline_labels():
 
 # --- solids -----------------------------------------------------------------------
 
-FILLETS = dict(root_fillet=0.3, tip_fillet=0.1)
-ANGLES = dict(pressure_angle=0.4, dedendum_coefficient=1.4)
-OLD_CASES = {
-    "odd": (SpurRack(7, width=3), lambda: old.InvoluteRack(7, height=3)),
-    "even_module2": (
-        SpurRack(8, 2, 6),
-        lambda: old.InvoluteRack(8, height=6, module=2),
-    ),
-    "fillets": (
-        SpurRack(6, width=2, **FILLETS),
-        lambda: old.InvoluteRack(6, height=2, **FILLETS),
-    ),
-    "pressure_angle": (
-        SpurRack(3, width=2, **ANGLES),
-        lambda: old.InvoluteRack(3, height=2, **ANGLES),
-    ),
-    # the old helix angle has the opposite sign, and the old rim is one transverse
-    # module thick
-    "helical": (
-        HelicalRack(7, 2, 6, helix_angle=-BETA, rim_thickness=1 / np.cos(BETA)),
-        lambda: old.HelicalRack(7, height=6, module=2, helix_angle=BETA),
-    ),
-    "herringbone": (
-        HelicalRack(
-            7, 2, 6, helix_angle=-BETA, rim_thickness=1 / np.cos(BETA), herringbone=True
-        ),
-        lambda: old.HelicalRack(
-            7, height=6, module=2, helix_angle=BETA, herringbone=True
-        ),
-    ),
-}
-
-
-@pytest.mark.parametrize(("rack", "ref"), OLD_CASES.values(), ids=OLD_CASES.keys())
-def test_matches_old_wrapper(rack, ref):
-    part, expected = rack.build_part(), ref().build_part()
-    assert cad.is_valid(part)
-    assert part.volume == pytest.approx(expected.volume, rel=1e-8)
-    assert (part - expected).volume + (expected - part).volume < 1e-6
-
 
 @pytest.mark.parametrize(
     "rack",
     [
         SpurRack(1, width=5, tip_chamfer=0.1),
-        SpurRack(4, 2, 10, crowning=0.02, end_chamfer=0.2, end_length=0.5),
-        HelicalRack(4, 2, 10, crowning=0.02, end_chamfer=0.2, root_fillet=0.2),
-        HelicalRack(4, 2, 10, crowning=0.02, herringbone=True, thinning=0.05),
+        SpurRack(4, module=2, width=10, crowning=0.02, end_chamfer=0.2, end_length=0.5),
+        HelicalRack(
+            4, module=2, width=10, crowning=0.02, end_chamfer=0.2, root_fillet=0.2
+        ),
+        HelicalRack(
+            4, module=2, width=10, crowning=0.02, herringbone=True, thinning=0.05
+        ),
     ],
     ids=["single_tooth", "spur_all", "helical_all", "herringbone"],
 )
@@ -153,7 +116,7 @@ def test_end_length_adds_root_land():
 @pytest.mark.parametrize("anchor", [0.0, 0.5, 1.0])
 @pytest.mark.parametrize("herringbone", [False, True])
 def test_anchor(anchor, herringbone):
-    rack = HelicalRack(5, 2, 10, anchor=anchor, herringbone=herringbone)
+    rack = HelicalRack(5, module=2, width=10, anchor=anchor, herringbone=herringbone)
     np.testing.assert_allclose(
         rack.section_at(anchor).placement.affine_matrix, np.eye(4), atol=1e-12
     )
