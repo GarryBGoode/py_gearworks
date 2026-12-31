@@ -21,7 +21,6 @@ from py_gearworks.pairs import (
     InvoluteResults,
     SpurPlanetarySet,
 )
-from py_gearworks.planetary_gearset import PlanetaryGearset, PlanetaryGearType
 from py_gearworks.presets import (
     CycloidRingGear,
     HelicalRingGear,
@@ -145,18 +144,6 @@ def test_speeds():
     for names in (("sun", "sun", "ring"), ("sun", "carrier", "planet")):
         with pytest.raises(ValueError, match="different ones"):
             plm.planetary_ratio(18, 20, 60, *names)
-
-
-def test_old_gearset_uses_the_same_calculations():
-    gearset = PlanetaryGearset(n_sun=20, n_ring=60, n_planet=20, num_planets=3)
-    sun, ring, carry = (PlanetaryGearType[n] for n in ("SUN", "RING", "CARRY"))
-    assert gearset.get_ratio(1, sun, ring).carry == pytest.approx(0.25)
-    assert gearset.get_ratio(1, carry, ring).sun == pytest.approx(4)
-    assert gearset.get_ratio(1, ring, carry).sun == pytest.approx(-3)
-    assert gearset.max_num_planets() == 5
-    np.testing.assert_allclose(
-        gearset.get_planet_angles_distributed(), plm.planet_angles(20, 60, 3)
-    )
 
 
 # --- sets -------------------------------------------------------------------------

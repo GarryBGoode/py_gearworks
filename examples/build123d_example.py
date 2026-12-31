@@ -39,10 +39,9 @@ gear1, gear2 = pair.gears()
 
 
 # py_gearworks uses numpy arrays for vectors, build123d uses its own Vector class
-# np2v() is shorthand for nppoint2Vector(), which makes the conversion
-gear1_center_vector = pgw.np2v(gear1.center)
-gear2_center_vector = pgw.np2v(gear2.center)
-axial_distance_vector = pgw.np2v(gear1.center - gear2.center)
+gear1_center_vector = Vector(*gear1.center)
+gear2_center_vector = Vector(*gear2.center)
+axial_distance_vector = gear1_center_vector - gear2_center_vector
 
 with BuildPart() as gear1_part:
     # creating gear part

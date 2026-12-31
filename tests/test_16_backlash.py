@@ -9,7 +9,6 @@ from py_gearworks.engine import Gear, GearDomain, GearSection
 from py_gearworks.engine.flanks import CycloidToothSide
 from py_gearworks.engine.gear import straight_extrusion
 from py_gearworks.gearmath.backlash import internal_tip_clearance
-from py_gearworks.gearmath.meshing import calc_involute_mesh_distance
 from py_gearworks.mesh import Backlash, InvoluteBacklash
 from py_gearworks.presets import (
     BevelGear,
@@ -92,23 +91,6 @@ def test_inverse_involute_function():
     np.testing.assert_allclose(inverse[:2], alpha[:2], atol=1e-5)
     assert np.ndim(fn.inverse_involute_function(0.01)) == 0
     assert np.isnan(fn.inverse_involute_function(-0.01))
-
-
-@pytest.mark.parametrize("pair", [spur_pair, helical_pair])
-@pytest.mark.parametrize("j", [0.0, 0.12, 1.0])
-def test_distance_matches_old_code(pair, j):
-    gears = pair()
-    backlash = InvoluteBacklash.from_gears(*gears)
-    backlash.along_line_of_action = j
-
-    alpha = backlash.pressure_angle
-    radii = np.array([backlash.radius1, backlash.radius2])
-    half = np.array([backlash.half_thickness1, backlash.half_thickness2])
-    angles = half * backlash.module / radii + fn.involute_function(alpha)
-    old = calc_involute_mesh_distance(
-        *(radii * np.cos(alpha)), *angles, 2 * PI / 31, backlash=j
-    )
-    assert backlash.center_distance == pytest.approx(old, abs=1e-8)
 
 
 def test_rack_is_a_large_gear():

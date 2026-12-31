@@ -1,63 +1,36 @@
 # Retiring the old engine
 
-Plan for deleting `wrapper.py` and the engine below it, and making `presets/`, `pairs/`
-and `engine/` the package. Part of REWORK_PLAN M3.5. Finished steps are removed from here;
-section 4 is the raw material for the migration note.
+`wrapper.py` and the engine below it are deleted, `presets/`, `pairs/` and `engine/` are the
+package (2026-12-31). Part of REWORK_PLAN M3.5. This is what is left until the release.
+Finished steps are removed from here; section 4 is the raw material for the migration note.
 
 Status legend as in REWORK_PLAN: **[open]**, **[proposed]**, **[decided]**.
 
-## 1. Where it stands
+## 1. Decisions  [decided]
 
-The new code doesn't need the old one. Only the `__init__.py` of the package and of
-`gearmath` import it, to re-export it. Tests, snapshots and fit baselines are on the new
-API, compared with the last release before the rework (v0.0.26) in `test_23`. Speed and
-features are good enough for the switch. What is left are the examples, the docs and the
-switch itself.
+- **Top-level names:** an explicit `__all__` with presets, pairs, `Placement`, the
+  directions, `PI`, `DEG2RAD`, `RAD2DEG` and `cone_angle_from_teeth`. The rest comes from its
+  subpackage. Without `np`. More can be added if needed.
+- **`cut_sim.py`** doesn't run until its rework, test_02 skips it.
+- **`main` is not merged.** `rack_fix` only concerns the old rack. The content of
+  `nanocct_compatibility` is on this branch, except for `misc/nanocct/` (report and scripts
+  of the comparison).
 
-To be deleted: `wrapper.py`, `core.py`, `conv_build123d.py`, `base_classes.py`,
-`gearteeth.py`, `conv_spline.py`, `gearmath/meshing.py`, `planetary_gearset.py`, and
-`flank_reference_trajectories` and `recommend_n_points_vert` in `fit_defs.py`.
+## 2. Steps left  [proposed]
 
-## 2. Open decisions
-
-1. **Top-level names.** `from py_gearworks import *` exports everything now, `np` included.
-   Proposal: an explicit `__all__` with presets, pairs, `Placement`, the constants and
-   `cone_angle_from_teeth`; the rest from its subpackage.
-2. **`cut_sim.py`** imports from the old top level, and test_02 runs every example. It
-   isn't to be touched, so test_02 has to skip it from the switch on.
-
-## 3. Steps  [proposed]
-
-The old code stays usable until step 3. Each step ends with a passing default test run.
-Examples and docs come before the deletion, because test_02 runs the examples.
-
-1. **CI.** A job that installs the wheel in a clean environment and imports it. CI should
+1. **Docs.** `docs/source/examples.py` with its images, `examples.rst`,
+   `build123d_examples.rst`, `index.rst`, `architecture.rst`, `testing.rst`, the `gendocs`
+   pages, the README feature list. Write the migration note.
+2. **CI.** A job that installs the wheel in a clean environment and imports it. CI should
    also cover the oldest and the newest build123d (`OCP` and nanocct).
-2. **Port the users.** The old examples but `cut_sim.py` (the user cleans them up), the
-   README snippet, `docs/source/examples.py` with its images, `architecture.rst`,
-   `testing.rst`, the `gendocs` pages. Imports from `py_gearworks.presets` until step 3.
-   Write the migration note.
-   - Split-ring planetary: port by hand, with separate gears and `InvoluteBacklash`.
-   - Herringbone bevel (`fishbone_bevels`): works with an extra `placement.yaw` overlay,
-     port as an engine example.
-   - `helical_gears` and `worm_approx` (crossed helical) are dropped.
-3. **Switch.**
-   - Tag the last commit with the old engine.
-   - New top-level `__init__.py`, delete the modules of section 1, their ruff exceptions,
-     and the tests that need them: the doctests of the old modules in test_02 and
-     `test_old_gearset_uses_the_same_calculations` in test_20.
-   - Merge `main` (`rack_fix`, `nanocct_compatibility`). The conflicts are all in old code
-     or `examples.py`. The curve and flank fixes are here already, the rack is replaced,
-     and `_occt.py` here has all names of the one on `main`: keep our side.
-   - `grep` for the deleted names in `src`, `tests`, `examples`, `scripts`, `docs`, README.
-   - Delete the TODO section "Old engine".
+3. **Examples.** `helical_gears` and `worm_approx` (crossed helical) are empty, to be
+   dropped. Split-ring planetary and herringbone bevel (`fishbone_bevels`) could be ported.
 4. **Release.** New version with the migration note, after installing the wheel in a clean
    environment and running the README example with it.
 
 **Done when**
 
-- No import of a deleted module anywhere, and the default run and the slow matrix pass.
-- The default tests pass with build123d on `OCP` and on nanocct.
+- No mention of a deleted module in `docs`.
 - The README example runs from an installed wheel.
 - Everything in section 4 is in the migration note.
 
@@ -99,6 +72,7 @@ Examples and docs come before the deletion, because test_02 runs the examples.
 | `get_contact_ratio_2D`, line of action / contact | `pair.contact` |
 | `adapt_cycloid_radii` | `rolling_radius` of the cycloid pairs |
 | `PlanetaryGearset` | `SpurPlanetarySet`, ...; formulas in `gearmath/planetary.py` |
+| `np2v(...)` | `Vector(*...)` of build123d |
 | Callable parameters (`shape_recipe`) | `OverlayLaw`, paramaps |
 | `copy()` | `copy.copy`, or a pair |
 | `p2z(...)` | not needed, `w` is the ratio |

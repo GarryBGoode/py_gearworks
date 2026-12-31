@@ -66,7 +66,7 @@ class RackNominal(CylindricalNominal):
         """Domain of the transverse section.
 
         A tooth is centered on the origin. With an even count, the extra tooth goes to
-        +Y, as in the old wrapper.
+        +Y.
         """
         n = self.number_of_teeth
         unit = np.cos(self.helix_angle)

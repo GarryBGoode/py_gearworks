@@ -20,8 +20,8 @@ profiles of a few z slices. This module holds the numbers they work with:
 - ``CurveFitOptions``, ``SurfaceFitOptions``: sample placement and solver settings.
 - ``recommend_n_points``: the smallest number of control points expected to meet
   the tolerance, from the curve's own natural parameters.
-- ``recommend_n_points_vert``: the same along the gear height, from the flank angle
-  offsets of the gear recipe.
+- ``n_points_vert_for_trajectories``: the same along the width, from the paths of a
+  few flank points.
 
 How the rules were found (2026-11-22, ~640 tooth curves of spur, ring, bevel and
 cycloid gears, z = 3..200, see REWORK_PLAN 5.2): fit at n = 3..7, measure
@@ -39,7 +39,6 @@ a lower degree would (seen on octoid flanks and long arcs at n = 6..7).
 import dataclasses
 
 import numpy as np
-from scipy.interpolate import BarycentricInterpolator
 
 from py_gearworks.defs import PI
 from py_gearworks.functions import bezier_diff_p
@@ -397,58 +396,6 @@ def recommend_n_points(curve, tol: float = FIT_TOLERANCE) -> int:
 # --- n_points_vert rule -----------------------------------------------------------
 
 
-def flank_reference_trajectories(gear, z0: float, z1: float, n_samples: int = 17):
-    """Paths of the left and right tooth flank along a z segment, at the tip and the
-    root radius.
-
-    Per z, the recipe gives the flank angle offset at the pitch circle: the left and
-    right flank sit at ``transform.angle -+ pitch_intersect_angle``. Twist (helix,
-    spiral) moves both flanks the same way, crowning or anything else that widens or
-    narrows the tooth moves them in opposite directions. The reference points at
-    the tip and root radius are placed by the slice transform, so the bevel scaling
-    toward the cone apex is included too (a straight line, unless twisted).
-
-    Parameters
-    ----------
-    gear : core.Gear
-    z0, z1 : float
-        The z segment.
-    n_samples : int
-        Recipe evaluations, at Chebyshev-Lobatto nodes. The paths are smooth, their
-        barycentric interpolant is accurate far below the fit tolerance.
-
-    Returns
-    -------
-    scipy.interpolate.BarycentricInterpolator
-        Maps u in [0, 1] (position along the segment), shape (k,), to the
-        reference points, shape (k, 12): 4 points (tip/root x right/left) x xyz,
-        in module units.
-    """
-    u = chebyshev_lobatto(n_samples)
-    rows = []
-    for z in z0 + u * (z1 - z0):
-        recipe = gear.shape_recipe(z)
-        generator = recipe.tooth_generator
-        r_p = getattr(generator, "pitch_radius", gear.tooth_param.num_teeth / 2)
-        offset = getattr(generator, "pitch_intersect_angle", 0.0)
-        limits = recipe.limits
-        matrix = recipe.transform.affine_matrix
-        points = []
-        for radius in (abs(r_p + limits.h_a), abs(r_p - limits.h_d)):
-            for side in (-1, 1):
-                local = np.array(
-                    [
-                        radius * np.cos(side * offset),
-                        radius * np.sin(side * offset),
-                        0,
-                        1,
-                    ]
-                )
-                points.append((matrix @ local)[:3])
-        rows.append(np.concatenate(points))
-    return BarycentricInterpolator(u, np.array(rows))
-
-
 def _point_polyline_distance(points: np.ndarray, polyline: np.ndarray) -> np.ndarray:
     """Distance of each point, shape (k, 3), to a polyline, shape (m, 3)."""
     a, ab = polyline[:-1], np.diff(polyline, axis=0)
@@ -498,42 +445,6 @@ def trajectory_fit_error(trajectories, n_points_vert: int, options=None) -> floa
     return float(error)
 
 
-def recommend_n_points_vert(gear, tol: float = FIT_TOLERANCE, options=None) -> int:
-    """Recommended number of control rows of the side surfaces along the height.
-
-    The smallest n_points_vert for which the flank reference trajectories
-    (``flank_reference_trajectories``: left/right flank angle offsets at the tip and
-    root radius, placed by the slice transform) fit within
-    ``VERTICAL_RULE_MARGIN * VERTICAL_BUDGET * tol``, emulating the surface fit
-    (``trajectory_fit_error``). The largest over the z segments of the gear.
-
-    This covers twist (helical, spiral, worm-like screws), lead crowning or any
-    other z-dependent tooth thickness, and the bevel scaling: a profile that only
-    scales toward the cone apex moves along straight lines, which gives 2 (ruled
-    surface between the end profiles). Spur gears without modification get 2 too.
-
-    Checked against the real surface fit (2026-11-22, see REWORK_PLAN 5.2):
-    the trajectory error tracks the side surface deviation, so the rule
-    lands at the smallest n_points_vert within the vertical budget, or one above.
-
-    Parameters
-    ----------
-    gear : core.Gear
-    tol : float
-        Deviation target, module units.
-    options : SurfaceFitOptions, optional
-
-    Returns
-    -------
-    int
-    """
-    n_vert = 2
-    for k in range(len(gear.z_vals) - 1):
-        paths = flank_reference_trajectories(gear, gear.z_vals[k], gear.z_vals[k + 1])
-        n_vert = n_points_vert_for_trajectories(paths, tol, options, n_min=n_vert)
-    return n_vert
-
-
 def n_points_vert_for_trajectories(
     trajectories, tol: float = FIT_TOLERANCE, options=None, n_min: int = 2
 ) -> int:
@@ -542,6 +453,10 @@ def n_points_vert_for_trajectories(
     The vertical part of the error budget, with the rule margin:
     ``VERTICAL_RULE_MARGIN * VERTICAL_BUDGET * tol``. ``MAX_N_POINTS_VERT`` if none
     is good enough.
+
+    Checked against the real surface fit (2026-11-22, see REWORK_PLAN 5.2): the
+    trajectory error tracks the side surface deviation, so the rule lands at the
+    smallest n_points_vert within the vertical budget, or one above.
 
     Parameters
     ----------

@@ -1,6 +1,6 @@
 """Gear pairs and planetary sets: parameters of mating gears, which generate them.
 
-See REWORK_PLAN 2.5. Not exported from the package top level yet.
+See REWORK_PLAN 2.5. Also exported from the package top level.
 """
 
 from py_gearworks.pairs.base import BacklashType, GearParameters, PairTargets, PerGear

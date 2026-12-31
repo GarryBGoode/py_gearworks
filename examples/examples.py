@@ -10,20 +10,19 @@
 # limitations under the License.
 
 from py_gearworks import *
-from py_gearworks.engine import Placement
-from py_gearworks.pairs import (
-    BevelGearPair,
-    CycloidGearPair,
-    HelicalGearPair,
-    HelicalRackPair,
-    SpurGearPair,
-    SpurRackPair,
-    SpurRingPair,
+from py_gearworks.engine import (
+    CycloidToothSide,
+    Gear,
+    GearDomain,
+    GearSection,
 )
-from py_gearworks.pairs.planetary import HelicalPlanetarySet
+from py_gearworks.mesh import BevelMesh
+from py_gearworks.output.cad import build_part
+from py_gearworks.output.spline import placement_sampling
+from py_gearworks.paramaps import PitchSurface, helical_paramap
 from ocp_vscode import show, set_port
-import time
 import logging
+import numpy as np
 from build123d import *
 
 # These examples are meant to showcase the functionality of the library,
@@ -149,82 +148,63 @@ def gear_and_ring():
 
 
 def spur_gear_backlash():
-    module = 4
-    backlash = 0.1
-
-    # backlash assigned to tooth width
-    # half of it to gear_1, half to gear_2
-    gear_1 = SpurGear(
-        number_of_teeth=7,
-        module=module,
-        profile_shift=0.7,
-        height=5,
-        backlash=backlash / 2,
+    # the same gears with 3 kinds of backlash
+    common = dict(
+        number_of_teeth=(7, 25),
+        module=4,
+        width=5,
+        profile_shift=(0.7, 0.3),
+        direction=RIGHT,
+        bias=1.0,
     )
-    gear_2 = SpurGear(
-        number_of_teeth=25,
-        module=module,
-        profile_shift=0.3,
-        height=5,
-        backlash=backlash / 2,
-    )
-    # mesh gears together with backlash consideration
-    # when no backlash parameter is given here,
-    # the sum of the gear backlash values will be used
-    gear_2.mesh_to(gear_1, target_dir=RIGHT, angle_bias=1.0)
-    print(
-        f"Center distance with backlash: {np.linalg.norm(gear_2.center - gear_1.center)}"
-    )
+    # full teeth, touching on both sides
+    tight = SpurGearPair(**common, thinning=0, backlash=0)
+    print(f"Center distance without backlash: {tight.center_distance}")
 
-    gear_part_1 = gear_1.build_part()
-    gear_part_2 = gear_2.build_part()
-
-    # move gear_1
-    gear_1.center = DOWN * gear_2.addendum_radius * 2
-    # update mesh, with zero backlash this time
-    gear_2.mesh_to(gear_1, target_dir=RIGHT, backlash=0.0, angle_bias=1.0)
-    print(
-        f"Center distance without backlash: {np.linalg.norm(gear_2.center - gear_1.center)}"
+    # backlash from thinner teeth: the center distance is given, thinning is not
+    thin = SpurGearPair(
+        **common,
+        center_distance=tight.center_distance,
+        backlash=0.1,
+        backlash_type="normal",
     )
+    print(f"Thinning of the gears: {thin.thinning}")
 
-    gear_part_21 = gear_1.build_part()
-    gear_part_22 = gear_2.build_part()
-
-    return (
-        gear_part_1,
-        gear_part_2,
-        gear_part_21,
-        gear_part_22,
+    # backlash from the distance: the teeth are given, the center distance is not
+    apart = SpurGearPair(
+        **common,
+        thinning=0,
+        backlash=0.1,
+        backlash_type="normal",
+        placement=Placement(y=-100),
     )
+    print(f"Center distance with backlash: {apart.center_distance}")
+
+    return (*thin.build_parts(), *apart.build_parts())
 
 
 def mesh_offsets():
     # this example tests the mesh_to() function with different axial offsets
     # the key question is if angular adjustment due to helix angle is correct
 
-    gear0 = HelicalGear(number_of_teeth=12, helix_angle=PI / 4, height=50, z_anchor=0.5)
-    gear1 = HelicalGear(number_of_teeth=16, helix_angle=-PI / 4, height=5, z_anchor=0.5)
-    gear2 = HelicalGear(number_of_teeth=8, helix_angle=-PI / 4, height=5, z_anchor=0.5)
-    gear3 = HelicalGear(number_of_teeth=20, helix_angle=-PI / 4, height=5, z_anchor=0.5)
-    gear4 = HelicalRingGear(
-        number_of_teeth=50, helix_angle=PI / 4, height=5, z_anchor=0.5
-    )
+    # anchor=0.5: gears are positioned by the middle of their width
+    common = dict(width=5, anchor=0.5)
+    gear0 = HelicalGear(12, helix_angle=PI / 4, width=50, anchor=0.5)
+    gear1 = HelicalGear(16, helix_angle=-PI / 4, **common)
+    gear2 = HelicalGear(8, helix_angle=-PI / 4, **common)
+    gear3 = HelicalGear(20, helix_angle=-PI / 4, **common)
+    # a ring has the same helix angle as the gear inside of it
+    gear4 = HelicalRingGear(50, helix_angle=PI / 4, **common)
 
     gear1.mesh_to(
-        gear0, target_dir=LEFT, axial_offset=-25 + 2.5, backlash=0.1, angle_bias=-1
+        gear0, direction=LEFT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1
     )
-    gear2.mesh_to(gear0, target_dir=RIGHT, axial_offset=5, backlash=0.1, angle_bias=-1)
-    gear3.mesh_to(gear0, target_dir=UP, axial_offset=20, backlash=0.1, angle_bias=-1)
+    gear2.mesh_to(gear0, direction=RIGHT, axial_offset=5, backlash=0.1, bias=-1)
+    gear3.mesh_to(gear0, direction=UP, axial_offset=20, backlash=0.1, bias=-1)
     gear4.mesh_to(
-        gear0, target_dir=RIGHT, axial_offset=-25 + 2.5, backlash=0.1, angle_bias=-1
+        gear0, direction=RIGHT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1
     )
-
-    gear_part_0 = gear0.build_part()
-    gear_part_1 = gear1.build_part()
-    gear_part_2 = gear2.build_part()
-    gear_part_3 = gear3.build_part()
-    gear_part_4 = gear4.build_part()
-    return [gear_part_0, gear_part_1, gear_part_2, gear_part_3, gear_part_4]
+    return [gear.build_part() for gear in (gear0, gear1, gear2, gear3, gear4)]
 
 
 def helical_gears(): ...
@@ -389,45 +369,36 @@ def cycloid_bearing():
     # I saw something like this in a video, someone used 3d printed rollers
     # in the shape of herringbone bevel gears for a self-locking thrust bearing.
     # He used involute gears, but I think cycloid is better.
+    # There is no preset for cycloid bevels, so these are made from engine parts.
     n1 = 6 * 11
     n2 = 6
-    height = 10
+    width = 10
 
-    gamma = np.arctan2(n1, n2)
-    gamma2 = np.pi / 2 - gamma
-    gear1 = CycloidGear(
-        number_of_teeth=n1,
-        height=height,
-        cone_angle=gamma * 2,
-        inside_cycloid_coefficient=1 / n1 / 2,
-        outside_cycloid_coefficient=1 / n1 / 2,
-        addendum_coefficient=4,
-        dedendum_coefficient=4,
-        helix_angle=PI / 4,
-        tip_truncation=0,
-        herringbone=True,
+    def herringbone_bevel(number_of_teeth, cone_angle, helix_angle):
+        gamma = cone_angle / 2
+        # The cycloids end 2 rolling radii from the pitch circle, half a module here.
+        # The limits are beyond that, so the two sides of a tooth meet in the lobes.
+        domain = GearDomain.create_external(
+            number_of_teeth, gamma, h_a=0.6, h_d=-0.6, h_o=-1.2
+        )
+        side = CycloidToothSide(rolling_radius_a=0.25, rolling_radius_d=0.25)
+        pitch = PitchSurface.cone(domain.bend.kappa, gamma, width)
+        law = pitch.gen_paramap() + helical_paramap(
+            helix_angle, pitch, herringbone=True
+        )
+        return Gear(GearSection(domain, side), law)
+
+    # the cone angles for a shaft angle of 90 degrees
+    cone_angle_1, cone_angle_2 = cone_angle_from_teeth(n1, n2)
+    gear1 = herringbone_bevel(n1, cone_angle_1, PI / 4)
+    gear2 = herringbone_bevel(n2, cone_angle_2, -PI / 4)
+    gear2.placement = BevelMesh(gear1, gear2).mating_placement(direction=RIGHT)
+
+    # the stations of the width law include the apex of the herringbone
+    return tuple(
+        build_part(gear, placement_sampling(gear, gear.width_law.stations))
+        for gear in (gear1, gear2)
     )
-    gear2 = CycloidGear(
-        number_of_teeth=n2,
-        height=height,
-        cone_angle=gamma2 * 2,
-        inside_cycloid_coefficient=1 / n2 / 2,
-        outside_cycloid_coefficient=1 / n2 / 2,
-        addendum_coefficient=4,
-        dedendum_coefficient=4,
-        helix_angle=-PI / 4,
-        tip_truncation=0,
-        herringbone=True,
-    )
-
-    gear2.adapt_cycloid_radii(gear1)
-
-    gear2.mesh_to(gear1, target_dir=RIGHT)
-
-    gear_part_2 = gear2.build_part()
-    gear_part_1 = gear1.build_part()
-
-    return (gear_part_1, gear_part_2)
 
 
 if __name__ == "__main__":

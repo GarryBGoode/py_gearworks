@@ -39,8 +39,8 @@ without touching the core each time.
 ## 1. Status
 
 M0 (safety net), M1 (Bézier rename), M2 (curves) and the content of M3 and M5 are done:
-the engine, output, presets, pairs and planetary sets work next to the old code. Current
-work is **M3.5**, the switch to the new API (section 3).
+the engine, output, presets, pairs and planetary sets have replaced the old code, which is
+deleted. Current work is **M3.5** (section 3).
 
 ---
 
@@ -256,7 +256,7 @@ Where each planned feature lands. If a row needs a change to an `engine/` module
      reuse (2.4), segment labels (TODO "Engine"), a developer docs page for the engine in
      place of `docs/source/development/architecture.rst`.
   2. *Architecture review.*
-  3. *Examples and docs, switch, release:* [RETIREMENT_PLAN.md](RETIREMENT_PLAN.md).
+  3. *Docs, CI, release* (examples and switch are done): [RETIREMENT_PLAN.md](RETIREMENT_PLAN.md).
 - **M4. Strength and the first design loop.** ISO 21771 geometry formulas, ISO 6336-2
   pitting and ISO 6336-3 root bending (method level to be decided), `GearMaterial` with ISO
   6336-5 values, `LoadCase`, units at the boundary. Design helper: optimize the profile

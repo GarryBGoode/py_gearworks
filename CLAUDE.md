@@ -34,29 +34,33 @@ Windows, PowerShell. The virtual environment is in `venv/`.
 
 ## Codebase map (src/py_gearworks/)
 
-- `wrapper.py`: user-facing API (SpurGear, HelicalGear, BevelGear, CycloidGear,
-  racks, `mesh_to()`).
-- `core.py`: gear engine. `Gear` class, profile recipes, fillets, reference circles.
-- `gearteeth.py`: tooth flank generators (involute, octoid, undercut).
+- `__init__.py`: the user API. Exports presets, pairs, `Placement`, directions and `PI`,
+  `cone_angle_from_teeth`; everything else is imported from its subpackage.
+- `presets/`: gears from nominal parameters (SpurGear, HelicalGear, BevelGear,
+  CycloidGear, racks, rings, `mesh_to()`).
+- `pairs/`: gear pairs and planetary sets. Inputs in `targets`, the rest are results.
+- `mesh/`: placement, backlash and contact of finished gears.
+- `engine/`: gear engine. `Gear`, `GearSection`, `WidthLaw`, `Placement`, profile mods,
+  tooth sides in `flanks/` (involute, octoid, cycloid).
+- `paramaps.py`: user-level parameters to width-law entries (helix, crowning, ...).
+- `output/`: `spline.py` and `bezier_surface.py` (fitting), `cad.py` (build123d solids),
+  `shapes.py`, `animation.py`.
+- `_occt.py`: OCCT names from the binding build123d uses, `OCP` or nanocct.
 - `curves/`: curve engine. `curve_base.py` (`Curve`, `AnalyticCurve`, `CurveChain`,
   transforms), `curve_lib.py` (concrete curves), `curve_ops.py` (intersections,
   fillets, rational Bézier fitting).
 - `fit_defs.py`: fit tolerance and degree (n_points) rules.
-- `gearmath/`: gear calculations. `basic_gearmath.py` (normal / transverse
-  conversions, cone angles), `meshing.py` (mesh distance, backlash, placement of gear
-  pairs).
+- `gearmath/`: pure gear calculations (normal / transverse conversions, cone angles,
+  backlash, contact, planetary).
 - `functions.py`: vector helpers and math functions, `vectorize` decorator.
-- `base_classes.py`: transforms, z-function mixin.
-- `conv_spline.py`: gear profile to rational Bezier surface data (fitting, z-stacking).
-- `conv_build123d.py`: rational Bezier data to build123d / OCP solids.
-- `planetary_gearset.py`: planetary gear assembly.
 - `defs.py`: constants (`UP`, `RIGHT`, `OUT`, `PI`, ...).
 
 ## Examples
 `examples` folder contains not just user examples, but also miscelaneous tests of the package.
 `examples/cut_sim.py` is an experiment in gear-cutting simulation. It produces smooth
 curves and uses shapely only for checking. It will later be split into package and
-test content.
+test content. It still imports from the deleted old engine, so it doesn't run until its
+rework, and test_02 skips it.
 
 Examples use `ocp_vscode` for viewing.
 

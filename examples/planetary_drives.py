@@ -14,6 +14,7 @@ from py_gearworks import *
 from ocp_vscode import show, Animation
 from copy import deepcopy
 from build123d import *
+import numpy as np
 from scipy.spatial.transform import Rotation as scp_Rotation
 from scipy.optimize import minimize
 
