@@ -124,16 +124,16 @@ class InvoluteRack(CylindricalGear):
             Module coefficient of the circumferential backlash, the same as the
             `backlash` of the pairs: the arc that the rack can move on its pitch line
             while the gear is held still, divided by the module. 0.1 at module 2 is a
-            play of 0.2 (on helical teeth in the normal section, like the module). The
-            distance is set to reach it, the teeth don't change.
+            play of 0.2 mm (on helical teeth in the normal section, like the module).
+            The distance is set to reach it, the teeth don't change.
             None: what the thinning gives.
 
-            For another definition, e.g. a real length or an angle, use the `backlash`
-            of a `RackMesh`.
+            For another definition, e.g. in mm or radians, use the `backlash` of a
+            `RackMesh`.
         bias : float
             Where this rack is moved within the backlash, -1 to 1.
         axial_offset : float
-            Height of the reference section of this rack above that of the gear.
+            Height of the reference section of this rack above that of the gear, in mm.
         teeth : int
             Moves the rack by this many teeth in its +Y direction.
         """
@@ -159,10 +159,10 @@ class SpurRack(InvoluteRack):
     number_of_teeth : int
         Length of the rack in teeth. Whole number, at least 1.
     module : float
-        Size of the teeth: tooth pitch / pi. A real length. The mating gear needs the
-        same one.
+        Size of the teeth in mm: tooth pitch / pi. The mating gear needs the same one.
+        Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     pressure_angle : float
         Pressure angle, radians. Mating gears need the same one.
     addendum_coefficient : float
@@ -173,7 +173,8 @@ class SpurRack(InvoluteRack):
         Material below the dedendum, down to the back of the rack. Module coefficient,
         larger than end_chamfer.
     end_length : float
-        Toothless length at both ends of the rack at root level, in tooth pitches.
+        Toothless length at both ends of the rack at root level, in tooth pitches. One
+        pitch is pi * module.
     thinning : float
         Length on the pitch line taken off each side of the teeth, for backlash. Module
         coefficient: the half thickness is pi / 4 - thinning. Negative makes the teeth
@@ -185,8 +186,8 @@ class SpurRack(InvoluteRack):
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -194,15 +195,16 @@ class SpurRack(InvoluteRack):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         rack. The reference section lies in the XY plane of the rack, with a tooth
         centered on the X axis. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the rack. None: the pitch line is the Y axis and the
-        teeth point to +X.
+        Position (mm) and orientation (radians) of the rack. None: the pitch line is the
+        Y axis and the teeth point to +X.
 
     Examples
     --------
@@ -267,10 +269,10 @@ class HelicalRack(InvoluteRack):
     number_of_teeth : int
         Length of the rack in teeth. Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. The normal module, measured perpendicular to
-        the teeth. The mating gear needs the same one.
+        Size of the teeth in mm. The normal module, measured perpendicular to the teeth.
+        The mating gear needs the same one. Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     helix_angle : float
         Slant of the teeth, radians. The mating gear has the opposite sign.
     herringbone : bool
@@ -285,20 +287,22 @@ class HelicalRack(InvoluteRack):
         Material below the dedendum, down to the back of the rack. Module coefficient,
         larger than end_chamfer.
     end_length : float
-        Toothless length at both ends of the rack at root level, in tooth pitches.
+        Toothless length at both ends of the rack at root level, in tooth pitches. One
+        pitch is pi * module, with the transverse module.
     thinning : float
         Length on the pitch line taken off each side of the teeth, for backlash. Module
-        coefficient: the half thickness is pi / 4 - thinning. Negative makes the teeth
-        thicker. The sides cross lower on thinner teeth, so pointed teeth get shorter
-        too.
+        coefficient: the half thickness is pi / 4 - thinning. On helical teeth the
+        number is the same in the normal section (normal module) and in the transverse
+        section (transverse module). Negative makes the teeth thicker. The sides cross
+        lower on thinner teeth, so pointed teeth get shorter too.
     root_fillet : float
         Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
         Can't be None: the generated root is not supported here.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -306,15 +310,16 @@ class HelicalRack(InvoluteRack):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         rack. The reference section lies in the XY plane of the rack, with a tooth
         centered on the X axis. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the rack. None: the pitch line is the Y axis and the
-        teeth point to +X.
+        Position (mm) and orientation (radians) of the rack. None: the pitch line is the
+        Y axis and the teeth point to +X.
 
     Examples
     --------

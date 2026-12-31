@@ -245,7 +245,7 @@ def planetary_cases():
     for inputs in sets.values():
         inputs["addendum_coefficient"] = (1, 1, 0.9)
     # one tooth less than the space for it, made up with profile shifts
-    sets["18x20x60"] |= {"profile_shift": (0.4, 0.4, -0.2), "number_of_planets": 4}
+    sets["18x20x60"] |= {"profile_shift": (0.4, None, -0.2), "number_of_planets": 4}
     tips = {k: SMALL_TIPS[k] for k in ("", "tipfillet")}
     yield from product("planetary", cls, z=sets, tip=tips, helix=HELICES)
 

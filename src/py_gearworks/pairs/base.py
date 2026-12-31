@@ -1,28 +1,29 @@
 """Shared parts of pairs and planetary sets: base classes, parameters per gear."""
 
+import copy
 import inspect
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, field, fields, is_dataclass, replace
 from numbers import Real
-from typing import Any, ClassVar, Generic, Literal, TypeVar
+from typing import Any, ClassVar, Generic, Literal, Self, TypeVar
 
 import numpy as np
 
 from py_gearworks.defs import RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
-from py_gearworks.mesh import GearMesh
+from py_gearworks.mesh import Backlash, GearMesh
 from py_gearworks.presets.common import PresetGear
 
 T = TypeVar("T")
 
 BacklashType = Literal[
-    "coefficient",  # arc on the operating pitch circles, in modules
-    "circumferential",  # the same arc, real length
-    "along_line_of_action",  # gap between the inactive flanks, transverse, real length
-    "normal",  # the same gap perpendicular to the teeth (feeler gauge), real length
+    "coefficient",  # arc on the operating pitch circles, module coefficient
+    "circumferential",  # the same arc in mm, transverse
+    "along_line_of_action",  # gap between the inactive flanks in mm, transverse
+    "normal",  # the same gap perpendicular to the teeth (feeler gauge) in mm
     "angle1",  # play of gear 1 while gear 2 is held, radians
     "angle2",  # play of gear 2 while gear 1 is held, radians
 ]
@@ -37,6 +38,9 @@ _NO_DEFAULT: Any = object()
 
 DEFAULT_BACKLASH = 0.1
 """Default backlash of the pairs, circumferential, in modules."""
+
+THICKNESS_TOLERANCE = 1e-6
+"""Differences in tooth thickness that count as none, module coefficient."""
 
 
 class PerGear(Generic[T]):
@@ -82,79 +86,96 @@ class GearParameters(ABC):
     because others may have to change too.
 
     Every parameter is described at its definition. Some take one value for all gears,
-    or one for each, see `PerGear`. The others are shared. Lengths are module
-    coefficients, unless the description says that they are real lengths.
+    or one for each, see `PerGear`. The others are shared. Lengths are in mm or module
+    coefficients, which are multiplied by the module. The descriptions say which.
     """
 
     number_of_teeth: PerGear[int] = PerGear()
     """Whole numbers, at least 1. One value for all gears, or one for each."""
     module: float = 1.0
-    """Size of the teeth, a real length.
+    """Size of the teeth: the module, in mm.
 
     All gears have the same one. The normal module for helical teeth, the transverse one
-    at the large end for bevel gears.
+    at the large end for bevel gears. Inputs that are module coefficients are multiplied
+    by it: 0.1 at module 2 is 0.2 mm.
     """
     width: PerGear[float] = PerGear(1.0)
-    """Face width, a real length (not a module coefficient).
+    """Face width in mm, not a module coefficient.
 
-    One value for all gears, or one for each.
+    Along the pitch cone for bevel gears. One value for all gears, or one for each.
     """
     _: KW_ONLY
     addendum_coefficient: PerGear[float] = PerGear(1.0)
-    """Tooth height above the pitch circle, before any profile shift.
+    """Tooth height above the pitch circle, module coefficient.
 
-    Module coefficient. One value for all gears, or one for each.
+    Before any profile shift. One value for all gears, or one for each.
     """
     dedendum_coefficient: PerGear[float] = PerGear(1.2)
-    """Tooth depth below the pitch circle, before any profile shift.
+    """Tooth depth below the pitch circle, module coefficient.
 
-    Module coefficient. One value for all gears, or one for each.
+    Before any profile shift. One value for all gears, or one for each.
     """
-    thinning: PerGear[float] = PerGear(0.0)
-    """Arc length on the pitch circle taken off each side of the teeth, for backlash.
+    thinning: PerGear[float | None] = PerGear(None)
+    """Arc taken off each side of the teeth for backlash, module coefficient.
 
-    Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
-    teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get shorter
-    too. One value for all gears, or one for each.
+    None: calculated if `backlash` needs it, otherwise 0. Several gears with None get
+    the same where that is possible. It is never negative then. A number is kept as it
+    is, 0 too.
+
+    Measured on the pitch circle: the half thickness is pi / 4 - thinning, in modules.
+    On helical teeth the number is the same in the normal section (normal module) and in
+    the transverse section (transverse module). Negative makes the teeth thicker. The
+    sides cross lower on thinner teeth, so pointed teeth get shorter too. One value for
+    all gears, or one for each.
     """
     tip_fillet: PerGear[float] = PerGear(0.0)
-    """Fillet radius at the tip corners, 0 for none.
+    """Fillet radius at the tip corners, module coefficient. 0 for none.
 
-    Module coefficient. One value for all gears, or one for each.
+    One value for all gears, or one for each.
     """
     tip_chamfer: PerGear[float] = PerGear(0.0)
-    """Chamfer length at the tip corners, 0 for none.
+    """Chamfer length at the tip corners, module coefficient. 0 for none.
 
-    Module coefficient. Not together with tip_fillet. One value for all gears, or one
-    for each.
+    Measured along each side of the corner. Not together with tip_fillet. One value for
+    all gears, or one for each.
     """
     tip_reduction: PerGear[float] = PerGear(0.1)
-    """Lowers the tip of pointed teeth this much below where the sides cross.
+    """Lowers the tip of pointed teeth, module coefficient.
 
-    Module coefficient. Negative values do nothing, with a warning. One value for all
-    gears, or one for each.
+    It ends up this much below where the sides cross. Negative values do nothing, with a
+    warning. One value for all gears, or one for each.
     """
     crowning: PerGear[float] = PerGear(0.0)
-    """Lead crowning: how much each flank recedes at both ends of the width.
+    """How much the flanks recede at both ends of the width, module coefficient.
 
-    Measured along its normal. Module coefficient. One value for all gears, or one for
-    each.
+    Lead crowning, measured along the normal of each flank. One value for all gears, or
+    one for each.
     """
     backlash: float | None = DEFAULT_BACKLASH
-    """The backlash to reach, `backlash_type` says what it measures.
+    """The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
 
-    None: what the other parameters give. The backlash is reached with thinner teeth, on
-    top of `thinning`. Involute pairs change the center distance instead, if their
-    `center_distance` is None.
+    None: what the other parameters give. Otherwise it is reached with thinner teeth, on
+    the gears with `thinning` None.
     """
     backlash_type: BacklashType = "coefficient"
-    """What `backlash` measures, and its unit: see `BacklashType` for the choices.
+    """What `backlash` measures: a module coefficient, mm or radians.
 
-    The default is an arc in modules: for a real length use "circumferential",
-    "along_line_of_action" or "normal".
+    Always the total play, from touching on one side of the teeth to touching on the
+    other.
+
+    - "coefficient": arc on the operating pitch circles, module coefficient. 0.1 at
+      module 2 is 0.2 mm, in the normal section of helical teeth.
+    - "circumferential": the same arc in mm, in the transverse section.
+    - "along_line_of_action": gap between the inactive flanks in mm, in the transverse
+      section. Involute teeth only.
+    - "normal": the same gap in mm, perpendicular to the teeth, as a feeler gauge
+      measures it. Involute teeth only.
+    - "angle1": how far gear 1 can turn while gear 2 is held, radians. Pairs only.
+    - "angle2": how far gear 2 can turn while gear 1 is held, radians. Pairs only, and
+      not for a rack.
     """
     placement: Placement = Placement()
-    """Position and orientation of the first gear.
+    """Position (mm) and orientation (radians) of the first gear.
 
     The others are placed relative to it. For a rack pair, see `fixed`.
     """
@@ -172,6 +193,8 @@ class GearParameters(ABC):
     """Gear parameters with the same value on all gears."""
     OPPOSITE: ClassVar[tuple[str, ...]] = ()
     """Gear parameters given for the first gear, the others have the opposite sign."""
+    CALCULATED: ClassVar[tuple[str, ...]] = ("thinning",)
+    """Gear parameters that are calculated for the backlash where they are None."""
 
     def __setattr__(self, name: str, value):
         # a typo would be ignored silently otherwise
@@ -184,23 +207,46 @@ class GearParameters(ABC):
         return replace(self)
 
     @abstractmethod
-    def _unplaced_mesh(self):
-        """Generate the gears with the right thickness, not in their places yet."""
+    def _solved(self) -> Self:
+        """Copy with numbers in place of the None in `CALCULATED`."""
+
+    def _draft(self) -> Self:
+        """Copy with 0 in place of the None in `CALCULATED`."""
+        draft = copy.copy(self)
+        for name in self.CALCULATED:
+            setattr(draft, name, filled(getattr(self, name), 0.0))
+        return draft
+
+    def _unreachable(self, missing: float) -> ValueError:
+        """Error for a backlash that the given parameters rule out.
+
+        `missing` is the thinning it needs, the total for the two gears of a mesh.
+        """
+        change = "thinner" if missing > 0 else "thicker"
+        ways = self._ways_out(missing)
+        names = " or ".join(filter(None, (", ".join(ways[:-1]), ways[-1])))
+        return ValueError(
+            f"A backlash of {self.backlash:g} ({self.backlash_type}) doesn't fit the "
+            f"other parameters: it needs {change} teeth, by {abs(missing):.4g} modules "
+            "per side, the sum of two gears in mesh. Calculate another parameter by "
+            f"setting it to None: {names}."
+        )
+
+    def _ways_out(self, missing: float) -> list[str]:
+        """Parameters that can be set to None if the backlash can't be reached."""
+        return ["thinning", "backlash"] if missing > 0 else ["backlash"]
 
     @abstractmethod
     def _placed_mesh(self):
         """Generate the gears in their places."""
 
-    def _make_gears(self, extra_thinning=0.0) -> tuple[PresetGear, ...]:
-        """Generate the gears, with some thinning added: one value for all, or each."""
-        extra = np.broadcast_to(extra_thinning, len(self.GEARS))
-        return tuple(self._make_gear(i, float(t)) for i, t in enumerate(extra))
+    def _make_gears(self) -> tuple[PresetGear, ...]:
+        """Generate the gears. Not with None in `CALCULATED`, see `_solved`."""
+        return tuple(self._make_gear(i) for i in range(len(self.GEARS)))
 
-    def _make_gear(self, i: int, extra_thinning: float = 0.0) -> PresetGear:
+    def _make_gear(self, i: int) -> PresetGear:
         """Generate gear i, counted from 0."""
-        parameters = self._gear_parameters(i)
-        parameters["thinning"] += extra_thinning
-        return self.GEARS[i](**parameters)
+        return self.GEARS[i](**self._gear_parameters(i))
 
     def _gear_parameters(self, i: int) -> dict[str, Any]:
         """Preset parameters of gear i, counted from 0."""
@@ -225,8 +271,8 @@ class GearParameters(ABC):
 class PairTargets(GearParameters):
     """The inputs of a pair of gears, and how the gears are generated from them.
 
-    If the center distance is not free, `backlash` is reached with thinner teeth, by the
-    same amount on both gears and on top of `thinning`.
+    `backlash` is reached with thinner teeth, on the gears with `thinning` None.
+    Involute pairs have other ways too.
 
     See Also
     --------
@@ -289,7 +335,7 @@ class PairTargets(GearParameters):
 
     def _placed_mesh(self) -> GearMesh:
         """Generate the gears in their places."""
-        mesh = self._unplaced_mesh()
+        mesh = self._solved()._unplaced_mesh()
         self._place(mesh)
         return mesh
 
@@ -297,25 +343,40 @@ class PairTargets(GearParameters):
     def _place(self, mesh: GearMesh) -> None:
         """Assign the placements of the two gears of a mesh."""
 
-    @property
-    def _thins_for_backlash(self) -> bool:
-        """True if `backlash` is reached with thinner teeth."""
-        return self.backlash is not None
-
     def _unplaced_mesh(self) -> GearMesh:
-        thinning = 0.0
-        if self._thins_for_backlash:
-            with warnings.catch_warnings():
-                # the final mesh repeats them if they still hold
-                warnings.simplefilter("ignore")
-                draft = self._mesh_with(0.0).backlash
-            target = draft.to_circumferential(self.backlash_type, self.backlash)
-            thinning = draft.thinning_for(target) / 2
-        return self._mesh_with(thinning)
+        """Generate the gears, not in their places yet. See `_solved` for None."""
+        return self.MESH(*self._make_gears())
 
-    def _mesh_with(self, extra_thinning: float) -> GearMesh:
-        """Mesh of the gears, each with this much thinning added."""
-        return self.MESH(*self._make_gears(extra_thinning))
+    def _solved(self) -> Self:
+        solved = self._draft()
+        if self.backlash is None:
+            return solved
+        missing = self._missing_thinning()
+        free = is_free(self.thinning)
+        if missing < -THICKNESS_TOLERANCE:
+            raise self._unreachable(missing)
+        if any(free):
+            share = max(missing, 0.0) / sum(free)
+            solved.thinning = filled(self.thinning, share)
+        elif missing > THICKNESS_TOLERANCE:
+            raise self._unreachable(missing)
+        return solved
+
+    def _missing_thinning(self) -> float:
+        """Thinning the backlash needs, with 0 in place of the None in `CALCULATED`.
+
+        The total for the two gears, negative for thicker teeth.
+        """
+        draft = self._draft()
+        with warnings.catch_warnings():
+            # the final gears repeat them if they still hold
+            warnings.simplefilter("ignore")
+            backlash = draft._draft_backlash()
+        return missing_thinning(backlash, self.backlash_type, self.backlash)
+
+    def _draft_backlash(self) -> Backlash:
+        """Backlash of the gears as they are, at the center distance of the pair."""
+        return self._unplaced_mesh().backlash
 
     @classmethod
     def _read_nominals(cls, nominal1, nominal2) -> dict[str, Any]:
@@ -328,6 +389,31 @@ class PairTargets(GearParameters):
             name: (getattr(nominal1, name), getattr(nominal2, name))
             for name in cls._per_gear_names()
         } | {name: getattr(nominal1, name) for name in cls.SHARED + cls.OPPOSITE}
+
+
+def is_free(values) -> list[bool]:
+    """Which values of a parameter are None. A single value counts as a list of one."""
+    return [value is None for value in np.atleast_1d(np.array(values, dtype=object))]
+
+
+def filled(values, calculated):
+    """Parameter with the None replaced: by one number, or by one for each gear."""
+    if not isinstance(values, list):
+        return float(calculated) if values is None else values
+    return [
+        float(new) if value is None else value
+        for value, new in zip(
+            values, np.broadcast_to(calculated, len(values)), strict=True
+        )
+    ]
+
+
+def missing_thinning(backlash: Backlash, backlash_type: str, value: float) -> float:
+    """Thinning a mesh needs for a backlash, at its current center distance.
+
+    The total for its two gears, module coefficient. Negative for thicker teeth.
+    """
+    return backlash.thinning_for(backlash.to_circumferential(backlash_type, value))
 
 
 def _same(a, b) -> bool:

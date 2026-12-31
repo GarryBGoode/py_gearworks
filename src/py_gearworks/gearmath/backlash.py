@@ -35,6 +35,27 @@ def circumferential_backlash(module, half_thickness_1, half_thickness_2):
     return 2 * module * (np.pi / 2 - half_thickness_1 - half_thickness_2)
 
 
+def equivalent_profile_shift(thinning, alpha):
+    """Profile shift with the same involute flanks as thinner teeth, in modules.
+
+    Only the flanks are the same, a shift also moves the tips and the roots. Negative
+    for thinner teeth.
+
+    Parameters
+    ----------
+    thinning : float or np.ndarray
+        Arc taken off each side of the teeth on the pitch circle, in modules.
+    alpha : float or np.ndarray
+        Pressure angle in the section of the module, radians.
+
+    Examples
+    --------
+    >>> round(float(equivalent_profile_shift(0.1, np.radians(20))), 4)
+    -0.2747
+    """
+    return -thinning / np.tan(alpha)
+
+
 def involute_backlash(center_distance, base_radius_sum, alpha, backlash_ref):
     """Backlash of two gears along the line of action.
 

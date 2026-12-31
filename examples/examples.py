@@ -17,6 +17,8 @@ from py_gearworks.pairs import (
     HelicalGearPair,
     HelicalRackPair,
     SpurGearPair,
+    SpurRackPair,
+    SpurRingPair,
 )
 from py_gearworks.pairs.planetary import HelicalPlanetarySet
 from ocp_vscode import show, set_port
@@ -57,6 +59,7 @@ def spur_gears():
     gearpair.targets.direction = RIGHT
     # set new profile shift
     gearpair.targets.profile_shift = (0.3, -0.1)
+    # targets and actual values are separated within the structure
     print(f"Center distance target: {gearpair.targets.center_distance}")
     print(f"Center distance actual: {gearpair.center_distance}")
 
@@ -86,41 +89,63 @@ def spur_gears():
 
 
 def gear_and_rack():
-    m = 1
-    gear1 = HelicalGear(
-        number_of_teeth=13,
+    m = 2
+    # 10-tooth gear with 20-tooth rack
+    pair = SpurRackPair(
+        number_of_teeth=(10, 20),
         module=m,
-        helix_angle=PI / 6,
-        height=10,
-        profile_shift=0.3,
-        herringbone=True,
-    )
-    rack1 = HelicalRack(
-        number_of_teeth=41,
-        module=m,
-        helix_angle=PI / 6,
-        height=12,
-        herringbone=True,
-    )
-    # racks can mesh to gears, but gears can't (yet) mesh to racks
-    # axial offset used to center the rack, adjust for different heights (10 vs 12)
-    # automatic alignment of herringbone geometry is not supported yet
-    rack1.mesh_to(gear1, target_dir=RIGHT, axial_offset=-1)
-
-    gear2 = SpurGear(number_of_teeth=20, module=m, height=10, backlash=0.05)
-    gear2.center = LEFT * 150
-    rack2 = InvoluteRack(number_of_teeth=40, module=m, height=14, backlash=0.05)
-    # offset parameter moves the rack further along
-    # axial offset shifts rack relative to gear's axial direction
-    rack2.mesh_to(
-        gear2, target_dir=RIGHT, offset=0, backlash=0.2, angle_bias=1, axial_offset=-2
+        width=20.0,
+        tip_fillet=0.1,
+        backlash=0.1,
+        backlash_type="normal",
+        fixed="rack",  # rack is fixed, middle tooth on x axis
+        pinion_travel=m * PI * 5,  # pinion moves +y 5 teeth worth of distance
+        end_length=1,  # extension of rack beyond the last tooth, 1 pitch length
     )
 
-    gear_part_1 = gear1.build_part()
-    rack_part_1 = rack1.build_part()
-    gear_part_2 = gear2.build_part()
-    rack_part_2 = rack2.build_part()
-    return (gear_part_1, rack_part_1, gear_part_2, rack_part_2)
+    # build contact and reference circles and lines
+    curves = pair.build_contact_curves(-0.01).compound()
+
+    # in all rack-like pair tuples, the first part is the gear,the second is the rack
+    gear_part, rack_part = pair.build_parts()
+
+    pair2 = HelicalRackPair(
+        number_of_teeth=(10, 20),
+        module=m,  # normal module for helicals, not transverse
+        width=20.0,
+        tip_fillet=0.1,
+        backlash=0.1,
+        backlash_type="normal",  # backlash in normal direction (surface gap)
+        fixed="pinion",  # pinion is fixed, rack moves
+        rack_tooth_offset=5,  # travel of the rack in -y direction
+        end_length=1,
+        helix_angle=PI / 6,
+        herringbone=True,
+        placement=Placement(x=m * 20),
+    )
+
+    gear_part2, rack_part2 = pair2.build_parts()
+    return gear_part, rack_part, curves, gear_part2, rack_part2
+
+
+def gear_and_ring():
+    pair = SpurRingPair(
+        number_of_teeth=(11, 20),
+        module=2,
+        width=4,
+        addendum_coefficient=(1.0, 1.0),
+        dedendum_coefficient=(1.2, 1.0),
+        rim_thickness=1.0,
+        profile_shift=(0.3, -0.3),
+        root_fillet=(None, 0.05),
+        tip_fillet=(0.15, 0.15),
+        anchor=(0.5, 0.5),
+        bias=1,
+        backlash=0.1,
+        direction=np.array([-1, 0, 0]),
+    )
+    gear1, gear2 = pair.build_parts()
+    return gear1, gear2
 
 
 def spur_gear_backlash():
@@ -202,63 +227,41 @@ def mesh_offsets():
     return [gear_part_0, gear_part_1, gear_part_2, gear_part_3, gear_part_4]
 
 
-def helical_gears():
-    # a test of helical gears meshing with different helix angles
-    # z_anchor=0.5 places the gear symmetrically on the XY plane, makes meshing easier
-    helix_angle = 30 * PI / 180
-    start = time.time()
-    gear0 = HelicalGear(number_of_teeth=12, helix_angle=0, height=15, z_anchor=0.5)
-    gear1 = HelicalGear(
-        number_of_teeth=12, helix_angle=helix_angle, height=15, z_anchor=0.5
-    )
-    gear2 = HelicalGear(number_of_teeth=24, helix_angle=0, height=15, z_anchor=0.5)
-    gear3 = HelicalGear(
-        number_of_teeth=12, helix_angle=helix_angle, height=15, z_anchor=0.5
-    )
-    gear4 = HelicalGear(
-        number_of_teeth=24, helix_angle=helix_angle, height=15, z_anchor=0.5
-    )
-    gear1.mesh_to(gear2, target_dir=LEFT)
-    gear0.mesh_to(gear1, target_dir=LEFT)
-    gear3.mesh_to(gear2, target_dir=RIGHT)
-    gear4.mesh_to(gear3, target_dir=RIGHT)
-    gear_part_0 = gear0.build_part()
-    gear_part_1 = gear1.build_part()
-    gear_part_2 = gear2.build_part()
-    gear_part_3 = gear3.build_part()
-    gear_part_4 = gear4.build_part()
-    print(f"gear build time: {time.time() - start}")
-    return [gear_part_0, gear_part_1, gear_part_2, gear_part_3, gear_part_4]
+def helical_gears(): ...
 
 
-def worm_approx():
-    # this example is stressing the helical gear geometry a bit, and approximates
-    # a worm drive
-    gear0 = HelicalGear(
-        number_of_teeth=3, helix_angle=PI / 2 * 0.85, height=20, z_anchor=0.5
-    )
-    gear1 = HelicalGear(
-        number_of_teeth=45, helix_angle=PI / 2 * 0.15, height=10, z_anchor=0.5
-    )
-    gear0.mesh_to(gear1, target_dir=RIGHT)
-    gear_part_0 = gear0.build_part()
-    gear_part_1 = gear1.build_part()
-    return [gear_part_0, gear_part_1]
+# cross helicals not implemented at the moment
+
+
+def worm_approx(): ...
+
+
+# cross helicals not implemented at the moment
 
 
 def planetary_helical_gear():
     m = 2
 
+    # planetary set with unconventional tooth numbers
+    # nearest conventional tooth-set for 3 planets would be 9, 33, 75
+    # planets are still placed close to evenly (but not exactly evenly)
+    # around the sun gear
     planetset = HelicalPlanetarySet(
-        number_of_teeth=(8, 33, 78),
+        number_of_teeth=(7, 33, 75),
+        number_of_planets=3,
         module=m,
         width=15,
         helix_angle=15 * PI / 180,
-        profile_shift=(0.8, 0.6, 0.0),
         bias=1,
         backlash=0.1,
+        backlash_type="along_line_of_action",
+        thinning=0,
+        profile_shift=(0.5, None, 0.0),
+        # None values indicate parameters that will be solved for, to satisfy backlash
+        # Multiple None shifts will result in equal value after solving for backlash
     )
 
+    print(f"Profile shift of sun, planet, ring: {planetset.profile_shift}")
     print(
         f"Backlash of planet ring: {planetset.planet_ring.backlash.along_line_of_action}"
     )
@@ -266,80 +269,42 @@ def planetary_helical_gear():
         f"Backlash of planet sun: {planetset.sun_planet.backlash.along_line_of_action}"
     )
 
-    gears = planetset.build_parts()
-    return gears
+    print(f"Thinning of planet: {planetset.gears()[1][1].nominal.thinning}")
+    print(f"Thinning of sun: {planetset.gears()[0].nominal.thinning}")
+    print(f"Thinning of ring: {planetset.gears()[2].nominal.thinning}")
+    print(f"Shift of sun: {planetset.profile_shift[0]}")
+    print(f"Shift of planet: {planetset.profile_shift[1]}")
+    print(f"Shift of ring: {planetset.profile_shift[2]}")
 
-    # # this example is for playing around with planetary gearsets
-    # # PlanetaryGearset class can adjust positioning of planets for any tooth number
-    # # due to involute geometry, profile shifting is possible to some extent,
-    # # and the number of teeth on planets don't necessarily need to align with radius constraints
+    gears_1 = planetset.build_parts()
 
-    # n_ring = 105
-    # n_sun = 10
-
-    # # total profile shifts have to follow:
-    # # shift_sun + 2*shift_planet - shift_ring = -shift_tooth
-    # # e.g. shift_tooth = -1 means 1 planet is 1 tooth smaller which needs to be covered by profile shifts
-    # shift_tooth = np.mod(n_ring - n_sun, 2) * 0.5 - 2
-    # shift_sun = 0.5
-    # shift_ring = -0.3
-    # n_planet = int(np.floor((n_ring - n_sun) / 2 + shift_tooth))
-    # shift_planet = (-shift_tooth - shift_sun + shift_ring) / 2
-    # beta = 15 * PI / 180
-    # herringbone = True
-
-    # height = 15
-    # # this hacky correction needs a better treatment later
-    # angle_correction = PI / n_ring * ((n_planet + 1) % 2)
-
-    # gearset = PlanetaryGearset(n_sun, n_ring, n_planet, 1)
-    # gearset.num_planets = gearset.max_num_planets(addendum_ratio=1.1 + shift_planet)
-
-    # gear_ring = HelicalRingGear(
-    #     number_of_teeth=n_ring,
-    #     module=m,
-    #     height=height,
-    #     helix_angle=beta,
-    #     angle=angle_correction,
-    #     herringbone=herringbone,
-    #     profile_shift=shift_ring,
-    # )
-    # gear_sun = HelicalGear(
-    #     number_of_teeth=n_sun,
-    #     module=m,
-    #     height=height,
-    #     helix_angle=-beta,
-    #     herringbone=herringbone,
-    #     profile_shift=shift_sun,
-    # )
-    # gear_planet1 = HelicalGear(
-    #     number_of_teeth=n_planet,
-    #     module=m,
-    #     height=height,
-    #     helix_angle=beta,
-    #     herringbone=herringbone,
-    #     profile_shift=shift_planet,
-    # )
-
-    # # when number of teeth on ring and sun are not divisible by number of planets,
-    # # the planets will not be perfectly evenly distributed
-    # # this functions returns the best possible distribution of planets
-    # angles = gearset.get_planet_angles_distributed()
-
-    # start = time.time()
-    # planets_cad = []
-    # for i in range(gearset.num_planets):
-    #     gear_planet1.mesh_to(gear_sun, target_dir=rotate_vector(RIGHT, angles[i]))
-    #     planets_cad.append(gear_planet1.build_part())
-    # gear_sun_cad = gear_sun.build_part()
-    # gear_ring_cad = gear_ring.build_part()
-    # print(f"gear build time: {time.time() - start}")
-
-    # return (
-    #     gear_ring_cad,
-    #     gear_sun_cad,
-    #     *planets_cad,
-    # )
+    # close to 1:2 ratio with a large number of planets
+    planetset2 = HelicalPlanetarySet(
+        number_of_teeth=(41, 19, 80),
+        module=m,
+        width=15,
+        helix_angle=15 * PI / 180,
+        bias=1,
+        backlash=0.1,
+        backlash_type="along_line_of_action",
+        thinning=0,
+        profile_shift=(0.0, None, 0.0),
+        placement=Placement(x=m * 80 + 20),
+    )
+    # maximum number is calculated based on the available space for planets
+    # after object has been created
+    planetset2.targets.number_of_planets = planetset2.max_number_of_planets
+    print(f"Number of planets: {planetset2.targets.number_of_planets}")
+    # shift of planets was solved for satisfying backlash
+    print(f"Shift of planet in set 2: {planetset2.profile_shift[1]}")
+    print(
+        f"Ratio sun to carrier:{planetset2.ratio(driver='sun', driven='carrier', fixed='ring')}"
+    )
+    print(
+        f"Ratio sun to ring:{planetset2.ratio(driver='sun', driven='ring', fixed='carrier')}"
+    )
+    gears_2 = planetset2.build_parts()
+    return [gears_1, gears_2]
 
 
 def bevel_gear():
@@ -394,165 +359,29 @@ def bevel_gear():
     return (gear_part_1, gear_part_2, pair.build_contact_curves(0).compound())
 
 
-def bevel_chain():
-    # This example is meant to showcase and test the mesh_to function for bevel gears.
-    gear = BevelGear(
-        number_of_teeth=10,
-        cone_angle=PI / 4,
-        profile_shift=0.0,
-        height=5,
-        module=1.5,
-    )
-    n_gears = 6
-    gears = [gear.copy() for i in range(n_gears)]
-    angles = np.linspace(0, PI, n_gears)
-    for i in range(1, n_gears):
-        gears[i].mesh_to(gears[i - 1], target_dir=rotate_vector(RIGHT, angles[i]))
-    gear_parts = [gear.build_part() for gear in gears]
-    return gear_parts
-
-
-def fishbone_bevels():
-    # This example was meant to stress the library a bit, and to generate
-    # interlocking bevel gears. In theory it should be possible to design them in a way
-    # that they form a 'ball' that mechanically locks together.
-    #
-    # It is a bit slow to build the gear so time measurements are thrown in here
-    start = time.time()
-
-    num_teeth = 9
-    # module
-    m = 1
-    # half cone angle
-    gamma = PI / 4
-    beta = 0.65
-
-    gear_base = Gear(
-        z_vals=np.array([0, 2, 4]),
-        tooth_param=GearToothParam(num_teeth=num_teeth),
-        cone=ConicData(cone_angle=gamma * 2),
-        module=m,
-    )
-
-    gear_base.shape_recipe.limits.h_a = 1.0
-    gear_base.shape_recipe.limits.h_d = 1.1
-    gear_base.shape_recipe.limits.h_o = 1.6
-    gear_base.shape_recipe.fillet.tip_reduction = 0.0
-    gear_base.shape_recipe.fillet.tip_fillet = 0.1
-    gear_base.shape_recipe.transform.angle = lambda z: np.abs(z - 2) * beta
-
-    tooth_generator = InvoluteUndercutTooth(
-        pressure_angle=35 * PI / 180,
-        pitch_radius=gear_base.shape_recipe.tooth_generator.pitch_radius,
-        pitch_intersect_angle=gear_base.shape_recipe.tooth_generator.pitch_intersect_angle,
-        cone_angle=gamma * 2,
-        ref_limits=gear_base.shape_recipe.limits,
-        pitch_angle=gear_base.pitch_angle,
-    )
-
-    gear_base.shape_recipe.tooth_generator = tooth_generator
-
-    gear_cad = GearBuilder(
-        gear=gear_base,
-        n_points_vert=4,
-        n_points_hz=4,
-        oversampling_ratio=2.5,
-    )
-
-    print(f"gear build time: {time.time() - start}")
-
-    gear2 = gear_base.copy()
-    gear2.mesh_to(gear_base, target_dir=rotate_vector(RIGHT, 0))
-    gear3 = gear_base.copy()
-    gear3.mesh_to(
-        gear_base,
-        target_dir=rotate_vector(
-            RIGHT,
-            np.round(2 * PI / 3 / gear_base.pitch_angle) * gear_base.pitch_angle,
-        ),
-    )
-    gear4 = gear_base.copy()
-    gear4.mesh_to(
-        gear_base,
-        target_dir=rotate_vector(
-            RIGHT, np.round(4 * PI / 3 / gear_base.pitch_angle) * gear_base.pitch_angle
-        ),
-    )
-
-    solid1 = gear_cad.part_transformed
-    solid2 = apply_transform_part(gear_cad.solid.mirror(Plane.XZ), gear2.transform)
-    solid3 = apply_transform_part(gear_cad.solid.mirror(Plane.XZ), gear3.transform)
-    solid4 = apply_transform_part(gear_cad.solid.mirror(Plane.XZ), gear4.transform)
-    solid5 = solid1.rotate(Axis((0, 0, gear_base.center_sphere[2]), (0, 1, 0)), 180)
-    # export_step(solid1,"fishbone_bevel_left.step")
-    # solid1b = solid1.mirror(Plane.XZ)
-    # export_step(solid1b,"fishbone_bevel_right.step")
-    return (solid1, solid2, solid3, solid4, solid5)
-
-
 def cycloid_gear():
-    # The cycloid coefficients determine the radius of the rolling circle
-    # relative to the pitch circle.
-    # The inside coefficient of 0.5 means the rolling circle is half the pitch circle.
-    # This is special for cycloidal gears, for an insider rolling circle with half the
-    # radius results in a straight line.
-    gear1 = CycloidGear(
-        number_of_teeth=12,
-        inside_cycloid_coefficient=0.5,
-        height=4,
-    )
-    gear2 = CycloidGear(
-        number_of_teeth=22,
-        inside_cycloid_coefficient=0.5,
-        height=4,
-    )
-    # Cycloid gears need to have the same rolling radii to mesh properly.
-    # This function adapts the outside rolling circle of both gears to match.
-    gear1.adapt_cycloid_radii(gear2)
-    gear1.mesh_to(gear2, target_dir=UP)
-    gear_part_1 = gear1.build_part()
-    gear_part_2 = gear2.build_part()
-    return (gear_part_1, gear_part_2)
 
-
-def cycloid_drive():
-    # This is a kind of experimental setup to test cycloids when the
-    # addendum / dedendum limits cannot apply and the teeth are entirely cycloid curves.
-    n = 17
-    diff = 1
-    beta = 3 * PI / 8 * 1
-    h = 30
-    c1 = 1 / 2 / (n - diff)
-    c2 = 1 / 2 / (n)
-    gear1 = CycloidGear(
-        number_of_teeth=n - diff,
-        inside_cycloid_coefficient=c1,
-        outside_cycloid_coefficient=c1,
-        tip_truncation=0.0,
-        addendum_coefficient=c1 * n * 1.25,
-        dedendum_coefficient=c1 * n * 1.25,
-        cone_angle=0 * PI / 2,
-        height=h,
-        helix_angle=beta,
+    # Cycloids need to specify rolling radii.
+    # The inside radius is specified per gear.
+    # The outside radius is adapted to the other gear.
+    # Setting r=num_teeth/4 gives straight lines on the lower half of teeth.
+    pair = CycloidGearPair(
+        number_of_teeth=(12, 22),
+        rolling_radius=(12 / 4, 22 / 4),
+        # module is a scaling factor for cycloids too
+        # Diameter = number_of_teeth * module
+        module=2,
+        width=2,
+        addendum_coefficient=1.25,
+        dedendum_coefficient=1.4,
+        root_fillet=0.1,
     )
-    gear2 = CycloidGear(
-        number_of_teeth=n,
-        module=1.000,  # adding a little bit of clearance
-        inside_cycloid_coefficient=c2,
-        outside_cycloid_coefficient=c2,
-        addendum_coefficient=c2 * n * 1.25,
-        dedendum_coefficient=c2 * n * 1.25,
-        tip_truncation=0.0,
-        cone_angle=0 * PI / 2,
-        inside_teeth=True,
-        height=h,
-        helix_angle=beta,
-    )
-    gear2.adapt_cycloid_radii(gear1)
-    gear2.mesh_to(gear1, target_dir=RIGHT)
-    gear_part_1 = gear1.build_part()
-    gear_part_2 = gear2.build_part()
-    return (gear_part_1, gear_part_2)
+    gear_part_1, gear_part_2 = pair.build_parts()
+    # reference circles and path of contact are available for cycloids too
+    ref_curves = pair.build_contact_curves(0).compound()
+    # Contact ratio is also available for cycloids.
+    print(f"Contact ratio: {pair.contact.transverse_ratio()}")
+    return (gear_part_1, gear_part_2, ref_curves)
 
 
 def cycloid_bearing():
@@ -605,4 +434,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(planetary_helical_gear(), deviation=0.05, angular_tolerance=0.1)
+    show(gear_and_ring(), deviation=0.05, angular_tolerance=0.1)

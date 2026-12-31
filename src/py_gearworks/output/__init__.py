@@ -6,4 +6,5 @@ Modules:
 - bezier_surface: the loft through the fitted slices.
 - cad: build123d / OCP solids from that data.
 - shapes: fast builders for wires, faces and solids.
+- animation: moves the gears of a pair or planetary set in ocp_vscode.
 """

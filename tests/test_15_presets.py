@@ -211,6 +211,12 @@ def test_solid(gear, tol):
             assert max(shell.distance_to(bd.Vector(*p)) for p in points) < tol
 
 
+def test_part_label():
+    gear = SpurGear(20)
+    assert gear.build_part().label == "spur_gear_z20"
+    assert gear.build_part(label="pinion").label == "pinion"
+
+
 def test_crowned_spiral_bevel():
     """Crowning only turns the flanks of a bevel: every slice gets the same fit.
 

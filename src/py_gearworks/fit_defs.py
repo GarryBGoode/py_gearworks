@@ -24,7 +24,7 @@ profiles of a few z slices. This module holds the numbers they work with:
   offsets of the gear recipe.
 
 How the rules were found (2026-11-22, ~640 tooth curves of spur, ring, bevel and
-cycloid gears, z = 3..200, see TODO.md "Curve fit rework"): fit at n = 3..7, measure
+cycloid gears, z = 3..200, see REWORK_PLAN 5.2): fit at n = 3..7, measure
 the two-sided deviation, pick the thresholds so the profile deviation stays below
 ``PROFILE_BUDGET * FIT_TOLERANCE``. The rest of the budget is left to the surface
 fit. Errors are in module units, because profiles are built at module 1 and scaled
@@ -512,8 +512,8 @@ def recommend_n_points_vert(gear, tol: float = FIT_TOLERANCE, options=None) -> i
     scales toward the cone apex moves along straight lines, which gives 2 (ruled
     surface between the end profiles). Spur gears without modification get 2 too.
 
-    Checked against the real surface fit (2026-11-22, see TODO.md "Surface fit
-    rework"): the trajectory error tracks the side surface deviation, so the rule
+    Checked against the real surface fit (2026-11-22, see REWORK_PLAN 5.2):
+    the trajectory error tracks the side surface deviation, so the rule
     lands at the smallest n_points_vert within the vertical budget, or one above.
 
     Parameters

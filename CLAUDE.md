@@ -28,6 +28,9 @@ Windows, PowerShell. The virtual environment is in `venv/`.
 - Tests: see Testing below.
 - README examples: `python scripts/sync_readme_examples.py --check`. CI fails if the
   README code examples and their source drift apart.
+- Parameter docs of pairs and planetary sets: `python scripts/sync_parameter_docs.py`
+  after changing a field of a targets class or its docstring. `test_24` fails if they
+  drift apart.
 
 ## Codebase map (src/py_gearworks/)
 

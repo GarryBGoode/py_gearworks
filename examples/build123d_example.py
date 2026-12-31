@@ -11,8 +11,10 @@
 
 
 import py_gearworks as pgw
+from py_gearworks.pairs.involute import HelicalGearPair
 from build123d import *
 from ocp_vscode import *
+import numpy as np
 
 # this example demonstrates how to create a simple pair of gears and
 # add additional features to them, and then assemble them on a baseplate
@@ -23,28 +25,32 @@ pin_diameter = 2
 sleeve_height = 7
 sleeve_thickness = 3
 
-gear1 = pgw.HelicalGear(
-    number_of_teeth=13, module=gearmodule, height=gearheight, helix_angle=pgw.PI / 12
+
+pair = HelicalGearPair(
+    number_of_teeth=(31, 13),
+    module=gearmodule,
+    width=gearheight,
+    helix_angle=np.pi / 12,
+    backlash=0.1,
+    bias=1,
+    direction=pgw.DOWN,
 )
-gear2 = pgw.HelicalGear(
-    number_of_teeth=31, module=gearmodule, height=gearheight, helix_angle=-pgw.PI / 12
-)
-gear1.mesh_to(gear2, target_dir=pgw.DOWN, backlash=0.1, angle_bias=1)
+gear1, gear2 = pair.gears()
+
 
 # py_gearworks uses numpy arrays for vectors, build123d uses its own Vector class
 # np2v() is shorthand for nppoint2Vector(), which makes the conversion
 gear1_center_vector = pgw.np2v(gear1.center)
 gear2_center_vector = pgw.np2v(gear2.center)
-axial_distance_vector = gear1_center_vector - gear2_center_vector
+axial_distance_vector = pgw.np2v(gear1.center - gear2.center)
 
 with BuildPart() as gear1_part:
     # creating gear part
     insert(gear1.build_part())
-    # note: gear1 is moved and rotated to be meshed with gear2 by the mesh_to() method
     # the alignment of the sleeve and pinhole may need to be adjusted
-    with Locations((gear1.center_location_top)):
+    with Locations((gear1.center_location(1))):
         # note: location of top-center is aligned with tooth no. 0 of the gear
-        # the angle is changed from the mesh_to() method and the helix angle as well
+        # the angle might not align with any axis, it follows the meshing of the gears
         sleeve = Cylinder(
             radius=bore_diameter / 2 + sleeve_thickness,
             height=sleeve_height,
@@ -68,9 +74,8 @@ with BuildPart() as gear1_part:
 
 with BuildPart() as gear2_part:
     insert(gear2.build_part())
-    with Locations((gear2.center_location_top)):
+    with Locations((gear2.center_location(1))):
         # note: location of top-center is aligned with tooth no. 0 of the gear
-        # the angle is changed from the helix angle
         Cylinder(
             radius=bore_diameter / 2 + sleeve_thickness,
             height=sleeve_height,

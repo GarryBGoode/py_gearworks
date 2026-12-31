@@ -81,7 +81,7 @@ def test_targets_and_results_are_separate(pair):
     assert pair.center_distance > 60
     pair.targets.center_distance = 60
     assert pair.center_distance == 60
-    assert pair.targets.thinning == [0, 0]
+    assert pair.targets.thinning == [None, None]
     assert pair.thinning[0] == pair.thinning[1] > 0
     assert pair.backlash.coefficient == pytest.approx(0.1)
 

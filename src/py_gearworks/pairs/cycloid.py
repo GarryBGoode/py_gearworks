@@ -1,4 +1,8 @@
-"""CycloidGearPair and CycloidRingPair: cycloid teeth on parallel axes."""
+"""CycloidGearPair and CycloidRingPair: cycloid teeth on parallel axes.
+
+The Parameters sections are written by scripts/sync_parameter_docs.py. To change them,
+edit the docstrings under the fields and run it.
+"""
 
 from dataclasses import dataclass
 from typing import Any, ClassVar, TypeVar
@@ -14,22 +18,67 @@ from py_gearworks.presets import CycloidGear, CycloidRingGear
 class CycloidGearTargets(PairTargets):
     """Inputs of a CycloidGearPair: the ones of a CycloidGear, and the ones of the pair.
 
+    Parameters
+    ----------
+    number_of_teeth : int, or one for each gear
+        Whole numbers, at least 1. One value for all gears, or one for each.
+    module : float, default 1.0
+        Size of the teeth: the module, in mm.
+    width : float, or one for each gear, default 1.0
+        Face width in mm, not a module coefficient.
+    addendum_coefficient : float, or one for each gear, default 1.0
+        Tooth height above the pitch circle, module coefficient.
+    dedendum_coefficient : float, or one for each gear, default 1.2
+        Tooth depth below the pitch circle, module coefficient.
+    thinning : float or None, or one for each gear, default None
+        Arc taken off each side of the teeth for backlash, module coefficient.
+    tip_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the tip corners, module coefficient. 0 for none.
+    tip_chamfer : float, or one for each gear, default 0.0
+        Chamfer length at the tip corners, module coefficient. 0 for none.
+    tip_reduction : float, or one for each gear, default 0.1
+        Lowers the tip of pointed teeth, module coefficient.
+    crowning : float, or one for each gear, default 0.0
+        How much the flanks recede at both ends of the width, module coefficient.
+    backlash : float or None, default 0.1
+        The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
+    backlash_type : BacklashType, default "coefficient"
+        What `backlash` measures: a module coefficient, mm or radians.
+    placement : Placement, default Placement()
+        Position (mm) and orientation (radians) of the first gear.
+    direction : np.ndarray, default RIGHT
+        Where the second gear is, seen from the first one.
+    bias : float, default 0.0
+        Where gear 2 is within the backlash, -1 to 1.
+    rolling_radius : float, or one for each gear, default 2.0
+        Radius of the circle rolling inside each pitch circle, module coefficient.
+    root_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the root corners, module coefficient. 0: sharp corners.
+    helix_angle : float, default 0.0
+        Helix angle of gear 1 at the pitch circle, radians.
+    herringbone : bool, default False
+        True: the helix turns back at the middle of the width, on all gears.
+    anchor : float, or one for each gear, default 0.0
+        Where the reference section is along the width, 0 to 1.
+    axial_offset : float, default 0.0
+        Height of the reference section of gear 2 above that of gear 1, in mm.
+
     See Also
     --------
     PairTargets, GearParameters : The other attributes.
     """
 
     rolling_radius: PerGear[float] = PerGear(2.0)
-    """Radius of the circle that rolls inside the pitch circle of each gear.
+    """Radius of the circle rolling inside each pitch circle, module coefficient.
 
-    Module coefficient. It draws the dedendum of this gear and the addendum of the
+    It draws the dedendum of this gear and the addendum of the
     other. number_of_teeth / 4 (half the pitch radius) gives straight radial roots on a
     spur gear. One value for all gears, or one for each.
     """
     root_fillet: PerGear[float] = PerGear(0.0)
-    """Fillet radius at the root corners, 0 leaves them sharp.
+    """Fillet radius at the root corners, module coefficient. 0: sharp corners.
 
-    Module coefficient. One value for all gears, or one for each.
+    One value for all gears, or one for each.
     """
     helix_angle: float = 0.0
     """Helix angle of gear 1 at the pitch circle, radians.
@@ -47,9 +96,9 @@ class CycloidGearTargets(PairTargets):
     all gears, or one for each.
     """
     axial_offset: float = 0.0
-    """Height of the reference section of gear 2 above that of gear 1.
+    """Height of the reference section of gear 2 above that of gear 1, in mm.
 
-    A real length, see `anchor`.
+    See `anchor` for the reference section.
     """
 
     GEARS: ClassVar = (CycloidGear, CycloidGear)
@@ -95,14 +144,112 @@ class CycloidPair(CylindricalResults, GearPair[TargetsT]):
 class CycloidGearPair(CycloidPair[CycloidGearTargets]):
     """Two external cycloid gears with straight, helical or herringbone teeth.
 
-    The parameters are the inputs described in CycloidGearTargets: the ones of a
-    CycloidGear, with one or two values, and the ones that belong to the pair. They are
-    kept in `targets`, see `GearStage`.
+    The parameters are the inputs listed below: the ones of a CycloidGear, with one or
+    two values, and the ones that belong to the pair. They are kept in `targets`, see
+    `GearStage`.
 
     The difference to a single gear is in the rolling circles: there are two in a pair,
     and each of them draws the dedendum of one gear and the addendum of the other.
 
     The center distance is fixed, so `backlash` is reached with thinner teeth.
+
+    Parameters
+    ----------
+    number_of_teeth : int, or one for each gear
+        Whole numbers, at least 1. One value for all gears, or one for each.
+    module : float, default 1.0
+        Size of the teeth: the module, in mm.
+        All gears have the same one. The normal module for helical teeth, the transverse
+        one at the large end for bevel gears. Inputs that are module coefficients are
+        multiplied by it: 0.1 at module 2 is 0.2 mm.
+    width : float, or one for each gear, default 1.0
+        Face width in mm, not a module coefficient.
+        Along the pitch cone for bevel gears. One value for all gears, or one for each.
+    addendum_coefficient : float, or one for each gear, default 1.0
+        Tooth height above the pitch circle, module coefficient.
+        Before any profile shift. One value for all gears, or one for each.
+    dedendum_coefficient : float, or one for each gear, default 1.2
+        Tooth depth below the pitch circle, module coefficient.
+        Before any profile shift. One value for all gears, or one for each.
+    thinning : float or None, or one for each gear, default None
+        Arc taken off each side of the teeth for backlash, module coefficient.
+        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
+        get the same where that is possible. It is never negative then. A number is kept
+        as it is, 0 too.
+
+        Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
+        modules. On helical teeth the number is the same in the normal section (normal
+        module) and in the transverse section (transverse module). Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too. One value for all gears, or one for each.
+    tip_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the tip corners, module coefficient. 0 for none.
+        One value for all gears, or one for each.
+    tip_chamfer : float, or one for each gear, default 0.0
+        Chamfer length at the tip corners, module coefficient. 0 for none.
+        Measured along each side of the corner. Not together with tip_fillet. One value
+        for all gears, or one for each.
+    tip_reduction : float, or one for each gear, default 0.1
+        Lowers the tip of pointed teeth, module coefficient.
+        It ends up this much below where the sides cross. Negative values do nothing,
+        with a warning. One value for all gears, or one for each.
+    crowning : float, or one for each gear, default 0.0
+        How much the flanks recede at both ends of the width, module coefficient.
+        Lead crowning, measured along the normal of each flank. One value for all gears,
+        or one for each.
+    backlash : float or None, default 0.1
+        The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
+        None: what the other parameters give. Otherwise it is reached with thinner
+        teeth, on the gears with `thinning` None.
+    backlash_type : BacklashType, default "coefficient"
+        What `backlash` measures: a module coefficient, mm or radians.
+        Always the total play, from touching on one side of the teeth to touching on the
+        other.
+
+        - "coefficient": arc on the operating pitch circles, module coefficient. 0.1 at
+          module 2 is 0.2 mm, in the normal section of helical teeth.
+        - "circumferential": the same arc in mm, in the transverse section.
+        - "along_line_of_action": gap between the inactive flanks in mm, in the
+          transverse section. Involute teeth only.
+        - "normal": the same gap in mm, perpendicular to the teeth, as a feeler gauge
+          measures it. Involute teeth only.
+        - "angle1": how far gear 1 can turn while gear 2 is held, radians. Pairs only.
+        - "angle2": how far gear 2 can turn while gear 1 is held, radians. Pairs only,
+          and not for a rack.
+    placement : Placement, default Placement()
+        Position (mm) and orientation (radians) of the first gear.
+        The others are placed relative to it. For a rack pair, see `fixed`.
+    direction : np.ndarray, default RIGHT
+        Where the second gear is, seen from the first one.
+        Shape (3,), in world coordinates, any length. It points from the center of the
+        first gear to the center of the second one. For bevel gears it points to the
+        pitch point, for a planetary set to the first planet.
+    bias : float, default 0.0
+        Where gear 2 is within the backlash, -1 to 1.
+        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
+        positive or negative direction.
+    rolling_radius : float, or one for each gear, default 2.0
+        Radius of the circle rolling inside each pitch circle, module coefficient.
+        It draws the dedendum of this gear and the addendum of the other.
+        number_of_teeth / 4 (half the pitch radius) gives straight radial roots on a
+        spur gear. One value for all gears, or one for each.
+    root_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the root corners, module coefficient. 0: sharp corners.
+        One value for all gears, or one for each.
+    helix_angle : float, default 0.0
+        Helix angle of gear 1 at the pitch circle, radians.
+        The sign is the hand of the teeth. Gear 2 has the opposite. 0 is a spur gear.
+    herringbone : bool, default False
+        True: the helix turns back at the middle of the width, on all gears.
+    anchor : float, or one for each gear, default 0.0
+        Where the reference section is along the width, 0 to 1.
+        0 is the bottom face, 0.5 the middle, 1 the top face. Values outside of 0 to 1
+        put it next to the gear. The reference section lies in the XY plane of the gear,
+        with a tooth centered on the X axis. It is meant to be the one to mesh with. One
+        value for all gears, or one for each.
+    axial_offset : float, default 0.0
+        Height of the reference section of gear 2 above that of gear 1, in mm.
+        See `anchor` for the reference section.
 
     Examples
     --------
@@ -125,6 +272,53 @@ class CycloidGearPair(CycloidPair[CycloidGearTargets]):
 class CycloidRingTargets(CycloidGearTargets):
     """Inputs of a CycloidRingPair: the ones of both presets and of the pair.
 
+    Parameters
+    ----------
+    number_of_teeth : int, or one for each gear
+        Whole numbers, at least 1. One value for all gears, or one for each.
+    module : float, default 1.0
+        Size of the teeth: the module, in mm.
+    width : float, or one for each gear, default 1.0
+        Face width in mm, not a module coefficient.
+    addendum_coefficient : float, or one for each gear, default 1.0
+        Tooth height above the pitch circle, module coefficient.
+    dedendum_coefficient : float, or one for each gear, default 1.2
+        Tooth depth below the pitch circle, module coefficient.
+    thinning : float or None, or one for each gear, default None
+        Arc taken off each side of the teeth for backlash, module coefficient.
+    tip_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the tip corners, module coefficient. 0 for none.
+    tip_chamfer : float, or one for each gear, default 0.0
+        Chamfer length at the tip corners, module coefficient. 0 for none.
+    tip_reduction : float, or one for each gear, default 0.1
+        Lowers the tip of pointed teeth, module coefficient.
+    crowning : float, or one for each gear, default 0.0
+        How much the flanks recede at both ends of the width, module coefficient.
+    backlash : float or None, default 0.1
+        The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
+    backlash_type : BacklashType, default "coefficient"
+        What `backlash` measures: a module coefficient, mm or radians.
+    placement : Placement, default Placement()
+        Position (mm) and orientation (radians) of the first gear.
+    direction : np.ndarray, default RIGHT
+        Where the second gear is, seen from the first one.
+    bias : float, default 0.0
+        Where gear 2 is within the backlash, -1 to 1.
+    rolling_radius : float, or one for each gear, default 2.0
+        Radii of the two rolling circles, module coefficients.
+    root_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the root corners, module coefficient. 0: sharp corners.
+    helix_angle : float, default 0.0
+        Helix angle of both gears at the pitch circle, radians.
+    herringbone : bool, default False
+        True: the helix turns back at the middle of the width, on all gears.
+    anchor : float, or one for each gear, default 0.0
+        Where the reference section is along the width, 0 to 1.
+    axial_offset : float, default 0.0
+        Height of the reference section of gear 2 above that of gear 1, in mm.
+    rim_thickness : float, default 1.0
+        Material outside of the dedendum of the ring, module coefficient.
+
     See Also
     --------
     CycloidGearTargets, PairTargets, GearParameters : The other attributes.
@@ -145,9 +339,9 @@ class CycloidRingTargets(CycloidGearTargets):
     gear.
     """
     rim_thickness: float = 1.0
-    """Material outside of the dedendum of the ring.
+    """Material outside of the dedendum of the ring, module coefficient.
 
-    Module coefficient, larger than its end_chamfer.
+    Has to be positive.
     """
 
     GEARS: ClassVar = (CycloidGear, CycloidRingGear)
@@ -167,13 +361,116 @@ class CycloidRingTargets(CycloidGearTargets):
 class CycloidRingPair(CycloidPair[CycloidRingTargets]):
     """A cycloid pinion in a ring gear, straight, helical or herringbone.
 
-    The parameters are the inputs described in CycloidRingTargets: the ones of a
-    CycloidGear and a CycloidRingGear, and the ones that belong to the pair. They are
-    kept in `targets`, see `GearStage`.
+    The parameters are the inputs listed below: the ones of a CycloidGear and a
+    CycloidRingGear, and the ones that belong to the pair. They are kept in `targets`,
+    see `GearStage`.
 
     The center distance is fixed, so `backlash` is reached with thinner teeth.
     `direction` points from the pinion to the center of the ring, so the teeth meet on
     the opposite side of the pinion.
+
+    Parameters
+    ----------
+    number_of_teeth : int, or one for each gear
+        Whole numbers, at least 1. One value for all gears, or one for each.
+    module : float, default 1.0
+        Size of the teeth: the module, in mm.
+        All gears have the same one. The normal module for helical teeth, the transverse
+        one at the large end for bevel gears. Inputs that are module coefficients are
+        multiplied by it: 0.1 at module 2 is 0.2 mm.
+    width : float, or one for each gear, default 1.0
+        Face width in mm, not a module coefficient.
+        Along the pitch cone for bevel gears. One value for all gears, or one for each.
+    addendum_coefficient : float, or one for each gear, default 1.0
+        Tooth height above the pitch circle, module coefficient.
+        Before any profile shift. One value for all gears, or one for each.
+    dedendum_coefficient : float, or one for each gear, default 1.2
+        Tooth depth below the pitch circle, module coefficient.
+        Before any profile shift. One value for all gears, or one for each.
+    thinning : float or None, or one for each gear, default None
+        Arc taken off each side of the teeth for backlash, module coefficient.
+        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
+        get the same where that is possible. It is never negative then. A number is kept
+        as it is, 0 too.
+
+        Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
+        modules. On helical teeth the number is the same in the normal section (normal
+        module) and in the transverse section (transverse module). Negative makes the
+        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
+        shorter too. One value for all gears, or one for each.
+    tip_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the tip corners, module coefficient. 0 for none.
+        One value for all gears, or one for each.
+    tip_chamfer : float, or one for each gear, default 0.0
+        Chamfer length at the tip corners, module coefficient. 0 for none.
+        Measured along each side of the corner. Not together with tip_fillet. One value
+        for all gears, or one for each.
+    tip_reduction : float, or one for each gear, default 0.1
+        Lowers the tip of pointed teeth, module coefficient.
+        It ends up this much below where the sides cross. Negative values do nothing,
+        with a warning. One value for all gears, or one for each.
+    crowning : float, or one for each gear, default 0.0
+        How much the flanks recede at both ends of the width, module coefficient.
+        Lead crowning, measured along the normal of each flank. One value for all gears,
+        or one for each.
+    backlash : float or None, default 0.1
+        The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
+        None: what the other parameters give. Otherwise it is reached with thinner
+        teeth, on the gears with `thinning` None.
+    backlash_type : BacklashType, default "coefficient"
+        What `backlash` measures: a module coefficient, mm or radians.
+        Always the total play, from touching on one side of the teeth to touching on the
+        other.
+
+        - "coefficient": arc on the operating pitch circles, module coefficient. 0.1 at
+          module 2 is 0.2 mm, in the normal section of helical teeth.
+        - "circumferential": the same arc in mm, in the transverse section.
+        - "along_line_of_action": gap between the inactive flanks in mm, in the
+          transverse section. Involute teeth only.
+        - "normal": the same gap in mm, perpendicular to the teeth, as a feeler gauge
+          measures it. Involute teeth only.
+        - "angle1": how far gear 1 can turn while gear 2 is held, radians. Pairs only.
+        - "angle2": how far gear 2 can turn while gear 1 is held, radians. Pairs only,
+          and not for a rack.
+    placement : Placement, default Placement()
+        Position (mm) and orientation (radians) of the first gear.
+        The others are placed relative to it. For a rack pair, see `fixed`.
+    direction : np.ndarray, default RIGHT
+        Where the second gear is, seen from the first one.
+        Shape (3,), in world coordinates, any length. It points from the center of the
+        first gear to the center of the second one. For bevel gears it points to the
+        pitch point, for a planetary set to the first planet.
+    bias : float, default 0.0
+        Where gear 2 is within the backlash, -1 to 1.
+        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
+        positive or negative direction.
+    rolling_radius : float, or one for each gear, default 2.0
+        Radii of the two rolling circles, module coefficients.
+        The first one rolls inside both pitch circles: it draws the dedendum of the
+        pinion and the addendum of the ring. The second one rolls on the outside of
+        both: it draws the addendum of the pinion and the dedendum of the ring. If they
+        add up to more than the center distance, the tooth tips collide.
+    root_fillet : float, or one for each gear, default 0.0
+        Fillet radius at the root corners, module coefficient. 0: sharp corners.
+        One value for all gears, or one for each.
+    helix_angle : float, default 0.0
+        Helix angle of both gears at the pitch circle, radians.
+        The sign is the hand of the teeth, a pinion and its ring have the same. 0 is a
+        spur gear.
+    herringbone : bool, default False
+        True: the helix turns back at the middle of the width, on all gears.
+    anchor : float, or one for each gear, default 0.0
+        Where the reference section is along the width, 0 to 1.
+        0 is the bottom face, 0.5 the middle, 1 the top face. Values outside of 0 to 1
+        put it next to the gear. The reference section lies in the XY plane of the gear,
+        with a tooth centered on the X axis. It is meant to be the one to mesh with. One
+        value for all gears, or one for each.
+    axial_offset : float, default 0.0
+        Height of the reference section of gear 2 above that of gear 1, in mm.
+        See `anchor` for the reference section.
+    rim_thickness : float, default 1.0
+        Material outside of the dedendum of the ring, module coefficient.
+        Has to be positive.
 
     Examples
     --------

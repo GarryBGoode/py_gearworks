@@ -86,6 +86,16 @@ for anything stored or passed around, so the expected signature is documented.
 **5.2 One docstring format** (numpydoc, as most of the code already uses) across all
 modules.
 
+**5.3 Inputs are readable in one jump.** "Jump to definition" on a class that users create shows what all of its inputs mean. If inputs come from inheritance and the ancestor has the docstring, still list them in a Parameters section.
+Base classes and results don't strictly need one, though doc strings are encouraged in general.
+For pairs and planetary sets, scripts/sync_parameter_docs.py generates the section from the field docstrings: edit those, not the section. `test_24` checks these and the presets.
+
+*Why:* Users look at the definition for usage clues. Parameters inherited via multiple steps are difficult to track down. IDEs might have difficulty parsing inherited parameters' docstring.
+
+**5.4 Inputs state their unit.** The description of every number says what it is measured in: mm, module coefficient, radians, tooth pitches, or whatever is applicable. In a field docstring this belongs in the first sentence. `test_24` checks it.
+Where a length can be measured in more than one way, say which: arc or straight, along what, and in the normal or the transverse section.
+
+*Why:* Clarity, readability. Large creator classes have a variety of dimensions for their inputs, these need to be stated clearly to avoid confusion.
 
 ## 6. Errors and warnings
 

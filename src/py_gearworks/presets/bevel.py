@@ -49,11 +49,11 @@ class BevelNominal(InvoluteNominal):
     A mating gear has the opposite sign.
     """
     trace_curvature: float = 0.0
-    """Curvature of the tooth trace on the unrolled pitch cone, module / radius.
+    """Curvature of the tooth trace on the unrolled pitch cone, no unit.
 
-    0 is a straight line: a straight bevel, or a skew bevel with a spiral angle. Spiral
-    bevels normally have it with the sign of the spiral angle, a mating gear has the
-    opposite sign.
+    As module / radius. 0 is a straight line: a straight bevel, or a skew bevel with a
+    spiral angle. Spiral bevels normally have it with the sign of the spiral angle, a
+    mating gear has the opposite sign.
     """
 
     def __post_init__(self):
@@ -87,10 +87,11 @@ class BevelGear(PresetGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. The transverse module at the bottom (w = 0):
-        the large end, or the small end with a negative cone angle.
+        Size of the teeth in mm. The transverse module at the bottom (w = 0): the large
+        end, or the small end with a negative cone angle. Module coefficients are
+        multiplied by it.
     width : float
-        Face width along the pitch cone, a real length (not a module coefficient).
+        Face width along the pitch cone in mm, not a module coefficient.
     cone_angle : float
         Full angle of the pitch cone, radians. The cone angles of a pair add up to twice
         the shaft angle. PI is a crown gear. Negative: the cone points down, with the
@@ -99,16 +100,17 @@ class BevelGear(PresetGear):
         Spiral angle at the middle of the width, radians. A mating gear has the opposite
         sign.
     trace_curvature : float
-        Curvature of the tooth trace on the unrolled pitch cone, module / radius. 0 is a
-        straight line: a straight bevel, or a skew bevel with a spiral angle. Spiral
-        bevels normally have it with the sign of the spiral angle, a mating gear has the
-        opposite sign.
+        Curvature of the tooth trace on the unrolled pitch cone, as module / radius (no
+        unit). 0 is a straight line: a straight bevel, or a skew bevel with a spiral
+        angle. Spiral bevels normally have it with the sign of the spiral angle, a
+        mating gear has the opposite sign.
     pressure_angle : float
         Normal pressure angle at the middle of the width, radians. It only differs from
         the transverse one with a spiral angle.
     profile_shift : float
-        Profile shift coefficient x. Positive moves the teeth outwards and makes them
-        thicker, which also reduces undercut. The shifts of a pair should add up to 0.
+        Profile shift x, module coefficient. Positive moves the teeth outwards and makes
+        them thicker, which also reduces undercut. The shifts of a pair should add up to
+        0.
     addendum_coefficient : float
         Tooth height above the pitch circle, before any profile shift. Module
         coefficient.
@@ -127,8 +129,8 @@ class BevelGear(PresetGear):
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -140,8 +142,8 @@ class BevelGear(PresetGear):
         lower towards the apex. Experimental: the surface fit isn't reliable yet, the
         solid can deviate visibly.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------

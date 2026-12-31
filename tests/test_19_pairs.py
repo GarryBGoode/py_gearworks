@@ -180,6 +180,11 @@ def test_involute_backlash(name, backlash_type, extra):
         # a ring gets its backlash from less center distance
         extra = -extra if "ring" in name else extra
         targets.center_distance = reference + extra
+        if "rack" in name and extra > 0:
+            # further than the teeth reach: they only get thinner
+            with pytest.raises(ValueError, match="needs thicker teeth"):
+                pair.gears()
+            return
     backlash = pair._mesh.backlash
     assert getattr(backlash, backlash_type) == pytest.approx(value)
     thinning = [nominal.thinning for nominal in nominals(pair)]
@@ -188,9 +193,57 @@ def test_involute_backlash(name, backlash_type, extra):
     else:
         assert backlash.center_distance == pytest.approx(reference + extra)
         assert thinning[0] == pytest.approx(thinning[1])
-        assert thinning[0] != 0
+        assert thinning[0] > 0
     # the parameters stay as they were set
-    assert targets.thinning == [0, 0]
+    assert targets.thinning == [None, None]
+
+
+@pytest.mark.parametrize("backlash_type", ["coefficient", "normal"])
+@pytest.mark.parametrize("name", [n for n in PAIRS if n.split()[0] in INVOLUTE])
+@pytest.mark.parametrize("extra", [-0.4, 0.4])
+def test_calculated_profile_shift(name, backlash_type, extra):
+    """For a center distance and a backlash, in both directions and without thinning."""
+    rack = "rack" in name
+    pair = PAIRS[name](profile_shift=0.0 if rack else (0.1, 0.0))
+    targets = pair.targets
+    distance = pair._mesh.backlash.reference_center_distance + extra
+    targets.center_distance = distance
+    targets.backlash, targets.backlash_type = 0.05, backlash_type
+    for shift in (None,) if rack else ((None, 0.1), (0.1, None), None):
+        targets.profile_shift = shift
+        assert getattr(pair.backlash, backlash_type) == pytest.approx(0.05)
+        assert pair.center_distance == pytest.approx(distance)
+        assert pair.thinning == (0, 0)
+        if isinstance(shift, tuple):
+            assert pair.profile_shift[shift.index(0.1)] == 0.1
+        elif not rack:
+            assert pair.profile_shift[0] == pair.profile_shift[1]
+    # the input stays open, the generated gears have numbers
+    assert targets.profile_shift == (None if rack else [None, None])
+    # they work as inputs too
+    targets.profile_shift = pair.profile_shift[0] if rack else pair.profile_shift
+    assert getattr(pair.backlash, backlash_type) == pytest.approx(0.05)
+
+
+def test_given_thinning_is_kept():
+    pair = SpurGearPair((20, 40), 2, center_distance=60, thinning=(0.01, None))
+    assert pair.thinning == (0.01, pytest.approx(0.04))
+    pair.targets.thinning = 0
+    with pytest.raises(ValueError, match="needs thinner teeth, by 0.05 .* thinning"):
+        pair.gears()
+    # numbers that fit are fine
+    pair.targets.thinning = 0.025
+    assert pair.backlash.coefficient == pytest.approx(0.1)
+    # with the center distance free, the thinning doesn't have to change
+    pair.targets.thinning, pair.targets.center_distance = 0, None
+    assert pair.backlash.coefficient == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("missing", ["backlash", "center_distance"])
+def test_profile_shift_needs_both(missing):
+    inputs = {"backlash": 0.1, "center_distance": 61, missing: None}
+    with pytest.raises(ValueError, match="give both"):
+        SpurGearPair((20, 40), 2, profile_shift=(None, 0), **inputs)
 
 
 def test_center_distance_sets_the_backlash():
@@ -201,8 +254,9 @@ def test_center_distance_sets_the_backlash():
 
 @pytest.mark.parametrize("name", ["cycloid", "cycloid ring", "bevel"])
 def test_backlash_from_thinning(name):
-    """On top of the thinning, which stays the difference of the two gears."""
-    pair = PAIRS[name](thinning=(0.0, 0.02), backlash=None)
+    """On the gears that leave their thinning open."""
+    pair = PAIRS[name](thinning=(None, 0.02), backlash=None)
+    assert pair.thinning == (0, 0.02)
     assert pair.backlash.circumferential > 0
     targets = pair.targets
     placement = pair.gears()[1].placement
@@ -210,7 +264,14 @@ def test_backlash_from_thinning(name):
     assert pair.backlash.circumferential == pytest.approx(0.2)
     np.testing.assert_allclose(pair.gears()[1].center, placement.translation)
     thinning = [nominal.thinning for nominal in nominals(pair)]
-    assert thinning[1] - thinning[0] == pytest.approx(0.02)
+    assert thinning[0] > 0
+    assert thinning[1] == 0.02
+    targets.thinning = 0.02
+    with pytest.raises(ValueError, match="needs thinner teeth"):
+        pair.gears()
+    targets.thinning = (None, 0.2)
+    with pytest.raises(ValueError, match="needs thicker teeth"):
+        pair.gears()
     targets.backlash_type = "normal"
     with pytest.raises(ValueError, match="normal"):
         pair.gears()
@@ -236,7 +297,9 @@ def test_from_gears_round_trip(make):
 
 def test_from_gears_with_parameters():
     gears = SpurGear(20, module=2), SpurGear(40, module=2)
-    pair = SpurGearPair.from_gears(*gears, backlash=0.1, center_distance=60)
+    pair = SpurGearPair.from_gears(
+        *gears, backlash=0.1, center_distance=60, thinning=None
+    )
     assert pair.backlash.coefficient == pytest.approx(0.1)
     with pytest.raises(AttributeError, match="backlsh"):
         SpurGearPair.from_gears(*gears, backlsh=0.1)
@@ -295,7 +358,7 @@ def test_same_as_meshing_presets():
 
     pair = HelicalRackPair((17, 12), 2, 10, helix_angle=BETA, axial_offset=2, **place)
     rack = HelicalRack(12, module=2, width=10, helix_angle=-BETA)
-    pair.targets.teeth = 1
+    pair.targets.rack_tooth_offset = 1
     mesh = RackMesh(gear1, rack)
     expected = mesh.mating_rack_placement(direction, 0.5, 2, 1)
     assert pair.gears()[1].placement == expected
@@ -310,7 +373,7 @@ def test_same_as_meshing_presets():
 
 
 def test_fixed_rack():
-    pair = SpurRackPair((20, 10), 2, 5, fixed="rack", placement=TILT, travel=4)
+    pair = SpurRackPair((20, 10), 2, 5, fixed="rack", placement=TILT, pinion_travel=4)
     pair.targets.backlash = None
     pinion, rack = pair.gears()
     assert rack.placement == TILT
@@ -318,11 +381,11 @@ def test_fixed_rack():
     pair.targets.axial_offset = 3
     local = TILT.invert() * pair.gears()[0].placement
     np.testing.assert_allclose(local.translation, [20, 4, -3], atol=1e-9)
-    pair.targets.teeth = 1
-    with pytest.raises(ValueError, match="teeth"):
+    pair.targets.rack_tooth_offset = 1
+    with pytest.raises(ValueError, match="rack_tooth_offset"):
         pair.gears()
-    with pytest.raises(ValueError, match="travel"):
-        SpurRackPair((20, 10), travel=1).gears()
+    with pytest.raises(ValueError, match="pinion_travel"):
+        SpurRackPair((20, 10), pinion_travel=1).gears()
     with pytest.raises(ValueError, match="fixed"):
         SpurRackPair((20, 10), fixed="gear").gears()
 
@@ -354,6 +417,16 @@ def test_build_parts(name):
     assert all(cad.is_valid(part) for part in parts)
     common = parts[0] & parts[1]
     assert common is None or sum(s.volume for s in common.solids()) < 1e-3
+
+
+def test_part_labels():
+    pair = PAIRS["spur"]()
+    assert [part.label for part in pair.build_parts()] == ["gear1", "gear2"]
+    parts = pair.build_parts(labels=("pinion", "wheel"))
+    assert [part.label for part in parts] == ["pinion", "wheel"]
+    for labels in ("ab", ("pinion",)):
+        with pytest.raises(ValueError, match="labels needs 2 strings"):
+            pair.build_parts(labels=labels)
 
 
 def test_crowned_cycloid():

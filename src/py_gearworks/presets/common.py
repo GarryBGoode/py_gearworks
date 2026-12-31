@@ -1,5 +1,6 @@
 """Shared parts of the presets: tooth parameters, base section, building."""
 
+import re
 import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -56,12 +57,12 @@ class ToothNominal:
     number_of_teeth: int
     """Whole number, at least 1."""
     module: float = 1.0
-    """Size of the teeth, a real length.
+    """Size of the teeth: the module, in mm.
 
     Which section it belongs to depends on the preset.
     """
     width: float = 1.0
-    """Face width, a real length (not a module coefficient)."""
+    """Face width in mm, not a module coefficient."""
     addendum_coefficient: float = 1.0
     """Tooth height above the pitch circle, before any profile shift.
 
@@ -82,7 +83,7 @@ class ToothNominal:
     tip_fillet: float = 0.0
     """Fillet radius at the tip corners, 0 for none. Module coefficient."""
     tip_chamfer: float = 0.0
-    """Chamfer length at the tip corners, 0 for none.
+    """Chamfer length along each side of the tip corners, 0 for none.
 
     Module coefficient. Not together with tip_fillet.
     """
@@ -133,7 +134,7 @@ class InvoluteNominal(ToothNominal):
     pressure_angle: float = 20 * PI / 180
     """Pressure angle, radians. Mating gears need the same one."""
     profile_shift: float = 0.0
-    """Profile shift coefficient x.
+    """Profile shift x, module coefficient.
 
     Positive moves the teeth outwards and makes them thicker, which also reduces
     undercut.
@@ -467,6 +468,15 @@ class PresetGear(Gear):
         return self.nominal.width
 
     @property
+    def standard_label(self) -> str:
+        """Label of the built Part by default: type and tooth number.
+
+        E.g. ``spur_gear_z20`` for a SpurGear with 20 teeth.
+        """
+        kind = re.sub(r"(?<!^)(?=[A-Z])", "_", type(self).__name__).lower()
+        return f"{kind}_z{self.number_of_teeth}"
+
+    @property
     def reference_w(self) -> float:
         """The anchor, where the gear is at its own placement. 0 without an anchor."""
         return self.pitch_surface.anchor
@@ -501,6 +511,7 @@ class PresetGear(Gear):
         sampling: WidthSampling | None = None,
         curve_options: CurveFitOptions | None = None,
         surface_options: SurfaceFitOptions | None = None,
+        label: str | None = None,
     ):
         """Build the gear as a build123d Part, in world coordinates.
 
@@ -513,6 +524,9 @@ class PresetGear(Gear):
             VARYING_PROFILE_FIT if the nominal parameters vary the profile.
         surface_options : SurfaceFitOptions or None
             Accuracy of the tooth surfaces along the width. None: the default fit.
+        label : str or None
+            Label of the Part, its name in viewers and in the paths of animations. None:
+            `standard_label`, e.g. ``spur_gear_z20``.
         """
         # local import: build123d / OCP only when building
         from py_gearworks.output.cad import build_part
@@ -521,7 +535,9 @@ class PresetGear(Gear):
             sampling = self.width_sampling(surface_options)
         if curve_options is None and self.nominal.varies_profile:
             curve_options = VARYING_PROFILE_FIT
-        return build_part(self, sampling, curve_options, surface_options)
+        if label is None:
+            label = self.standard_label
+        return build_part(self, sampling, curve_options, surface_options, label)
 
     def boundary_wires(
         self, w: float | None = None, curve_options: CurveFitOptions | None = None

@@ -8,7 +8,7 @@ import copy
 import functools
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -70,6 +70,9 @@ class GearStage(ABC, Generic[TargetsT]):
     TARGETS: ClassVar[type]
     """Dataclass of the inputs."""
 
+    LABELS: ClassVar[tuple[str, ...]]
+    """Labels of the built parts by default."""
+
     _targets: TargetsT
     _calculated: Any = None
     _calculated_for: TargetsT | None = None
@@ -104,6 +107,7 @@ class GearStage(ABC, Generic[TargetsT]):
         self,
         curve_options: CurveFitOptions | None = None,
         surface_options: SurfaceFitOptions | None = None,
+        labels: Sequence[str] | None = None,
     ) -> tuple:
         """Build the gears as build123d Parts, in their places.
 
@@ -114,13 +118,31 @@ class GearStage(ABC, Generic[TargetsT]):
             profile changes along the width.
         surface_options : SurfaceFitOptions or None
             Accuracy of the tooth surfaces along the width. None: the default fit.
+        labels : sequence of str or None
+            Labels of the Parts, their names in viewers and in the paths of animations.
+            One for each gear. None: ``("gear1", "gear2")``.
         """
+        labels = self._part_labels(labels)
         return tuple(
             gear.build_part(
-                curve_options=curve_options, surface_options=surface_options
+                curve_options=curve_options,
+                surface_options=surface_options,
+                label=label,
             )
-            for gear in self.gears()
+            for gear, label in zip(self.gears(), labels, strict=True)
         )
+
+    def _part_labels(self, labels: Sequence[str] | None) -> tuple[str, ...]:
+        """Labels for `build_parts`: the given ones, or LABELS for None."""
+        if labels is None:
+            return self.LABELS
+        # a single string would be taken apart into letters
+        if isinstance(labels, str) or len(labels) != len(self.LABELS):
+            raise ValueError(
+                f"labels needs {len(self.LABELS)} strings, like the default "
+                f"{self.LABELS}, got {labels!r}."
+            )
+        return tuple(labels)
 
     @property
     def _mesh(self) -> Any:
@@ -181,6 +203,8 @@ class GearPair(GearStage[PairTargetsT], MeshResults):
     MeshResults : The other results.
     """
 
+    LABELS = ("gear1", "gear2")
+
     def gears(self) -> tuple[PresetGear, PresetGear]:
         """Generate the gears in their places.
 
@@ -202,7 +226,8 @@ class GearPair(GearStage[PairTargetsT], MeshResults):
             Made by presets of the kind the pair generates. Only their nominal
             parameters are used, with a warning if a gear was modified since.
         **inputs
-            Inputs to set after that, e.g. `backlash` or `direction`.
+            Inputs to set after that, e.g. `direction`. To reach a `backlash` with
+            thinner teeth, `thinning` has to be None too.
         """
         pair = cls._from_targets(
             cls.TARGETS._from_gears(gear1, gear2, inputs, cls.__name__)
@@ -214,7 +239,7 @@ class GearPair(GearStage[PairTargetsT], MeshResults):
     def thinning(self) -> tuple[float, float]:
         """Thinning of the teeth of both gears, module coefficients.
 
-        The one in `targets`, and what was added to reach the backlash.
+        The one in `targets`, or what was calculated for None.
         """
         mesh = self._mesh
         return mesh.gear1.nominal.thinning, mesh.gear2.nominal.thinning

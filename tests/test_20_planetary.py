@@ -2,6 +2,7 @@
 
 import copy
 import inspect
+import itertools
 import warnings
 
 import numpy as np
@@ -337,6 +338,70 @@ def test_center_distance():
     assert mesh.planet_ring.backlash.coefficient < 0
 
 
+def backlash_values(planetary):
+    kind = planetary.targets.backlash_type
+    meshes = (planetary.sun_planet, planetary.planet_ring)
+    return [getattr(mesh.backlash, kind) for mesh in meshes]
+
+
+@pytest.mark.parametrize("backlash", [0.0, 0.05])
+@pytest.mark.parametrize("backlash_type", ["coefficient", "along_line_of_action"])
+@pytest.mark.filterwarnings("ignore:The 3 planets run into each other")
+def test_calculated_profile_shifts(backlash, backlash_type):
+    """For tooth counts that don't add up, without changing the thinning."""
+    planetary = HelicalPlanetarySet(
+        (8, 33, 75),
+        2,
+        15,
+        helix_angle=BETA,
+        backlash=backlash,
+        backlash_type=backlash_type,
+        profile_shift=None,
+        thinning=0,
+    )
+    targets = planetary.targets
+    for free in itertools.product((True, False), repeat=3):
+        targets.profile_shift = [None if f else 0.02 for f in free]
+        if not any(free):
+            with pytest.raises(ValueError, match="needs thicker teeth.*profile_shift"):
+                planetary.gears()
+            continue
+        assert backlash_values(planetary) == pytest.approx([backlash] * 2, abs=1e-9)
+        assert planetary.thinning == (0, 0, 0)
+        shifts = np.array(planetary.profile_shift)
+        assert np.all(shifts[~np.array(free)] == 0.02)
+        assert np.ptp(shifts[np.array(free)]) == 0
+    targets.profile_shift, targets.backlash = None, None
+    with pytest.raises(ValueError, match="calculated from backlash"):
+        planetary.gears()
+
+
+def test_calculated_shifts_at_a_center_distance():
+    planetary = SpurPlanetarySet(
+        (8, 33, 75), 2, 5, center_distance=42.0, profile_shift=(None, None, 0)
+    )
+    for shift in ((None, None, 0), (None, 0, None), None):
+        planetary.targets.profile_shift = shift
+        assert planetary.center_distance == 42
+        assert backlash_values(planetary) == pytest.approx([0.1, 0.1])
+        assert planetary.thinning == (0, 0, 0)
+    planetary.targets.profile_shift = (None, 0, 0)
+    with pytest.raises(ValueError, match="One profile_shift"):
+        planetary.gears()
+
+
+@every_set
+def test_given_thinning_is_kept(make):
+    planetary = make(thinning=(None, 0, None))
+    sun, planet, ring = planetary.thinning
+    assert planet == 0
+    assert sun > 0 and ring > 0
+    assert backlash_values(planetary) == pytest.approx([0.1, 0.1])
+    planetary.targets.thinning = 0
+    with pytest.raises(ValueError, match="needs thinner teeth"):
+        planetary.gears()
+
+
 def test_planet_positions():
     planetary = SpurPlanetarySet((20, 20, 60), 2, 5, number_of_planets=4, direction=UP)
     _, planets, _ = planetary.gears()
@@ -367,7 +432,7 @@ def test_follows_a_tilted_sun():
 
 def test_collisions_warn():
     planetary = SpurPlanetarySet((20, 20, 60), 2, 5, number_of_planets=6)
-    with pytest.warns(UserWarning, match="At most 5"):
+    with pytest.warns(UserWarning, match="The 6 planets run into each other"):
         planetary.gears()
     # one tooth too many, without profile shifts
     with pytest.warns(UserWarning, match="about -1"):
@@ -417,3 +482,13 @@ def test_set_parts(name):
         for mate in (sun, ring):
             common = planet & mate
             assert common is None or sum(s.volume for s in common.solids()) < 1e-3
+
+
+def test_part_labels():
+    planetary = SETS["spur"]()
+    sun, planets, ring = planetary.build_parts()
+    assert (sun.label, ring.label) == ("sun", "ring")
+    numbers = range(1, len(planets) + 1)
+    assert [planet.label for planet in planets] == [f"planet{k}" for k in numbers]
+    sun, planets, ring = planetary.build_parts(labels=("s", "p_", "r"))
+    assert (sun.label, planets[0].label, ring.label) == ("s", "p_1", "r")

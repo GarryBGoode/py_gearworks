@@ -4,6 +4,7 @@ Only tooth counts matter here, so it holds for every tooth form. One sun, one ri
 planets that mesh with both. Speeds are signed, in any unit, seen from outside.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -127,6 +128,55 @@ def planet_angles(z_sun: int, z_ring: int, number_of_planets: int) -> np.ndarray
     count = z_sun + z_ring
     even = np.arange(number_of_planets) * count / number_of_planets
     return np.round(even) * 2 * np.pi / count
+
+
+def split_thickness_change(
+    at_sun: float,
+    at_ring: float,
+    free: Sequence[bool],
+    lowest: float = -np.inf,
+    tolerance: float = 1e-6,
+) -> np.ndarray | None:
+    """Split what the two meshes of a planetary set need between the three gears.
+
+    The thickness of the planets counts in both meshes: sun + planet = at_sun, and
+    planet + ring = at_ring. Where that leaves a choice, the planet gets the value that
+    is closest to those of the sun and the ring.
+
+    Parameters
+    ----------
+    at_sun, at_ring : float
+        Total change needed in the sun-planet and in the planet-ring mesh. Any unit.
+    free : sequence of bool
+        Which of the sun, the planet and the ring can change.
+    lowest : float
+        Lowest value a free gear can have, e.g. 0 to only allow thinner teeth.
+    tolerance : float
+        How much a limit can be missed by.
+
+    Returns
+    -------
+    np.ndarray or None
+        Shape (3,): sun, planet, ring. None if it is not possible.
+
+    Examples
+    --------
+    >>> split_thickness_change(0.1, 0.1, (True, True, True)).round(3).tolist()
+    [0.05, 0.05, 0.05]
+    >>> split_thickness_change(0.1, 0.2, (True, False, True)).round(3).tolist()
+    [0.1, 0.0, 0.2]
+    >>> split_thickness_change(0.1, 0.2, (False, True, False)) is None
+    True
+    """
+    low = np.where(free, lowest, 0.0)
+    high = np.where(free, np.inf, 0.0)
+    # the planet decides the other two
+    planet_low = max(low[1], at_sun - high[0], at_ring - high[2])
+    planet_high = min(high[1], at_sun - low[0], at_ring - low[2])
+    if planet_low > planet_high + tolerance:
+        return None
+    planet = min(max((at_sun + at_ring) / 4, planet_low), planet_high)
+    return np.array([at_sun - planet, planet, at_ring - planet])
 
 
 def max_number_of_planets(center_distance: float, tip_radius: float) -> int:

@@ -1,7 +1,7 @@
 """PlanetaryMesh: a sun, planets and a ring in mesh."""
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 from scipy.optimize import brentq
@@ -154,29 +154,13 @@ class PlanetaryMesh:
 
     def _balanced_center_distance(self) -> float:
         """Center distance where both meshes have the same circumferential backlash."""
-        meshes = (self.sun_planet, self.planet_ring)
-
-        def difference(distance):
-            for mesh in meshes:
-                mesh.backlash.center_distance = distance
-            at_sun, at_ring = (mesh.backlash.circumferential for mesh in meshes)
-            return at_sun - at_ring
-
-        # both meshes exist from here: neither working pressure angle is below 0
-        lowest = max(
-            mesh.backlash.reference_center_distance
-            * np.cos(mesh.backlash.pressure_angle)
-            for mesh in meshes
-        ) * (1 + 1e-12)
-        highest = 2 * lowest
-        if difference(lowest) > 0 or difference(highest) < 0:
-            z_sun, z_planet, z_ring = self.tooth_counts
-            raise ValueError(
-                f"The planets don't fit between the sun and the ring: with {z_sun} and "
-                f"{z_ring} teeth on those, they need about {(z_ring - z_sun) / 2:g} "
-                f"teeth, got {z_planet}."
-            )
-        return float(brentq(difference, lowest, highest, xtol=1e-13))
+        sun_planet, planet_ring = self.sun_planet.backlash, self.planet_ring.backlash
+        return solve_center_distance(
+            sun_planet,
+            planet_ring,
+            lambda: sun_planet.circumferential - planet_ring.circumferential,
+            self.tooth_counts,
+        )
 
     @property
     def _planet_tip_radius(self) -> float:
@@ -192,8 +176,7 @@ class PlanetaryMesh:
         distance = 2 * self.center_distance * np.sin(min(gap, np.pi) / 2)
         if len(self.planets) > 1 and distance <= 2 * self._planet_tip_radius:
             warnings.warn(
-                f"The {len(self.planets)} planets run into each other. At most "
-                f"{self.max_number_of_planets} fit with even spacing.",
+                f"The {len(self.planets)} planets run into each other.",
                 stacklevel=3,
             )
         for mesh, name in (
@@ -210,6 +193,49 @@ class PlanetaryMesh:
                     f"{(z_ring - z_sun) / 2 - z_planet:g}.",
                     stacklevel=3,
                 )
+
+
+def solve_center_distance(
+    sun_planet: InvoluteBacklash,
+    planet_ring: InvoluteBacklash,
+    difference: Callable[[], float],
+    tooth_counts: Sequence[int],
+) -> float:
+    """Center distance where a condition on the two meshes of a planetary set holds.
+
+    Parameters
+    ----------
+    sun_planet, planet_ring : InvoluteBacklash
+        Moved while solving, and left at the result.
+    difference : callable
+        Is 0 where the condition holds, and grows with the center distance. Calculated
+        from the two backlashes where they are.
+    tooth_counts : sequence of int
+        Sun, planet, ring, for the error message.
+    """
+    meshes = (sun_planet, planet_ring)
+
+    def difference_at(distance: float) -> float:
+        for backlash in meshes:
+            backlash.center_distance = distance
+        return difference()
+
+    # both meshes exist from here: neither working pressure angle is below 0
+    lowest = max(
+        backlash.reference_center_distance * np.cos(backlash.pressure_angle)
+        for backlash in meshes
+    ) * (1 + 1e-12)
+    highest = 2 * lowest
+    if difference_at(lowest) > 0 or difference_at(highest) < 0:
+        z_sun, z_planet, z_ring = tooth_counts
+        raise ValueError(
+            f"The planets don't fit between the sun and the ring: with {z_sun} and "
+            f"{z_ring} teeth on those, they need about {(z_ring - z_sun) / 2:g} "
+            f"teeth, got {z_planet}."
+        )
+    distance = float(brentq(difference_at, lowest, highest, xtol=1e-13))
+    difference_at(distance)
+    return distance
 
 
 def _tip_clearance(mesh: CylindricalMesh) -> float:

@@ -40,7 +40,10 @@ class CylindricalNominal(InvoluteNominal, HelixNominal):
     """
 
     end_chamfer: float = 0.0
-    """Chamfer around the teeth at both end faces, 0 for none. Module coefficient."""
+    """Chamfer around the teeth at both end faces, 0 for none.
+
+    Leg length, module coefficient.
+    """
 
     @property
     def varies_profile(self) -> bool:
@@ -165,16 +168,16 @@ class CylindricalGear(PresetGear):
             Module coefficient of the circumferential backlash, the same as the
             `backlash` of the pairs: the arc that one gear can move on its operating
             pitch circle while the other is held still, divided by the module. 0.1 at
-            module 2 is a play of 0.2 (on helical gears in the normal section, like the
-            module). The distance is set to reach it, the teeth don't change.
+            module 2 is a play of 0.2 mm (on helical gears in the normal section, like
+            the module). The distance is set to reach it, the teeth don't change.
             None: what the thinning of the gears gives.
 
-            For another definition, e.g. a real length or an angle, use the `backlash`
-            of a `CylindricalMesh`.
+            For another definition, e.g. in mm or radians, use the `backlash` of a
+            `CylindricalMesh`.
         bias : float
             Where this gear is turned within the backlash, -1 to 1.
         axial_offset : float
-            Height of the reference section of this gear above that of the other.
+            Height of the reference section of this gear above that of the other, in mm.
         """
         mesh = CylindricalMesh(other, self)
         if backlash is not None:
@@ -193,15 +196,15 @@ class SpurGear(CylindricalGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth: pitch diameter / number of teeth. A real length. Mating gears
-        need the same one.
+        Size of the teeth in mm: pitch diameter / number of teeth. Mating gears need the
+        same one. Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     pressure_angle : float
         Pressure angle, radians. Mating gears need the same one.
     profile_shift : float
-        Profile shift coefficient x. Positive moves the teeth outwards and makes them
-        thicker, which also reduces undercut.
+        Profile shift x, module coefficient. Positive moves the teeth outwards and makes
+        them thicker, which also reduces undercut.
     addendum_coefficient : float
         Tooth height above the pitch circle, before any profile shift. Module
         coefficient.
@@ -220,8 +223,8 @@ class SpurGear(CylindricalGear):
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -229,15 +232,16 @@ class SpurGear(CylindricalGear):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------
@@ -299,10 +303,10 @@ class HelicalGear(CylindricalGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. The normal module, measured perpendicular to
-        the teeth. Mating gears need the same one.
+        Size of the teeth in mm. The normal module, measured perpendicular to the teeth.
+        Mating gears need the same one. Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     helix_angle : float
         Helix angle at the pitch circle, radians. The sign is the hand: mating external
         gears have opposite signs, a ring has the sign of its pinion. 0 is a spur gear.
@@ -311,8 +315,8 @@ class HelicalGear(CylindricalGear):
     pressure_angle : float
         Pressure angle in the normal section, radians. Mating gears need the same one.
     profile_shift : float
-        Profile shift coefficient x. Positive moves the teeth outwards and makes them
-        thicker, which also reduces undercut.
+        Profile shift x, module coefficient. Positive moves the teeth outwards and makes
+        them thicker, which also reduces undercut.
     addendum_coefficient : float
         Tooth height above the pitch circle, before any profile shift. Module
         coefficient.
@@ -321,9 +325,10 @@ class HelicalGear(CylindricalGear):
         coefficient.
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for backlash.
-        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
-        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
-        shorter too.
+        Module coefficient: the half thickness is pi / 4 - thinning. On helical teeth
+        the number is the same in the normal section (normal module) and in the
+        transverse section (transverse module). Negative makes the teeth thicker. The
+        sides cross lower on thinner teeth, so pointed teeth get shorter too.
     root_fillet : float or None
         None: the root a rack cutter generates, with undercut on small gears. A radius
         (module coefficient): a plain flank down to the root with a fillet, 0 leaves the
@@ -331,8 +336,8 @@ class HelicalGear(CylindricalGear):
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -340,15 +345,16 @@ class HelicalGear(CylindricalGear):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------

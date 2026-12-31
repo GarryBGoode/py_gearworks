@@ -69,16 +69,16 @@ class SpurRingGear(InvoluteRingGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth: pitch diameter / number of teeth. A real length. Mating gears
-        need the same one.
+        Size of the teeth in mm: pitch diameter / number of teeth. Mating gears need the
+        same one. Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     pressure_angle : float
         Pressure angle, radians. Mating gears need the same one.
     profile_shift : float
-        Profile shift coefficient x. Positive is towards the tips of the ring, so
-        inwards. It makes the teeth thicker, as on an external gear. Shifts that add up
-        to 0 keep the center distance of a pair.
+        Profile shift x, module coefficient. Positive is towards the tips of the ring,
+        so inwards. It makes the teeth thicker, as on an external gear. Shifts that add
+        up to 0 keep the center distance of a pair.
     addendum_coefficient : float
         Tooth height inside the pitch circle, towards the tips of the ring, before any
         profile shift. Module coefficient.
@@ -98,8 +98,8 @@ class SpurRingGear(InvoluteRingGear):
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -107,15 +107,16 @@ class SpurRingGear(InvoluteRingGear):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis, on the -X side. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------
@@ -182,10 +183,10 @@ class HelicalRingGear(InvoluteRingGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. The normal module, measured perpendicular to
-        the teeth. Mating gears need the same one.
+        Size of the teeth in mm. The normal module, measured perpendicular to the teeth.
+        Mating gears need the same one. Module coefficients are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     helix_angle : float
         Helix angle at the pitch circle, radians. The sign is the hand: the mating
         pinion has the same.
@@ -194,9 +195,9 @@ class HelicalRingGear(InvoluteRingGear):
     pressure_angle : float
         Pressure angle in the normal section, radians. Mating gears need the same one.
     profile_shift : float
-        Profile shift coefficient x. Positive is towards the tips of the ring, so
-        inwards. It makes the teeth thicker, as on an external gear. Shifts that add up
-        to 0 keep the center distance of a pair.
+        Profile shift x, module coefficient. Positive is towards the tips of the ring,
+        so inwards. It makes the teeth thicker, as on an external gear. Shifts that add
+        up to 0 keep the center distance of a pair.
     addendum_coefficient : float
         Tooth height inside the pitch circle, towards the tips of the ring, before any
         profile shift. Module coefficient.
@@ -207,17 +208,18 @@ class HelicalRingGear(InvoluteRingGear):
         Material outside of the dedendum. Module coefficient, larger than end_chamfer.
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for backlash.
-        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
-        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
-        shorter too.
+        Module coefficient: the half thickness is pi / 4 - thinning. On helical teeth
+        the number is the same in the normal section (normal module) and in the
+        transverse section (transverse module). Negative makes the teeth thicker. The
+        sides cross lower on thinner teeth, so pointed teeth get shorter too.
     root_fillet : float
         Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
         Can't be None: the generated root is not supported here.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -225,15 +227,16 @@ class HelicalRingGear(InvoluteRingGear):
         Lead crowning: how much each flank recedes at both ends of the width. Measured
         along its normal. Module coefficient.
     end_chamfer : float
-        Chamfer around the teeth at both end faces, 0 for none. Module coefficient.
+        Leg length of the chamfer around the teeth at both end faces, 0 for none. Module
+        coefficient.
     anchor : float
         Where the reference section is along the width, 0 to 1. 0 is the bottom face,
         0.5 the middle, 1 the top face. Values outside of 0 to 1 put it next to the
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis, on the -X side. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------

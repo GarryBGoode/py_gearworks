@@ -54,6 +54,7 @@ def build_part(
     sampling: WidthSampling,
     curve_options=None,
     surface_options=None,
+    label: str = "gear",
 ) -> bd.Part:
     """Build a gear as a build123d Part, in world coordinates.
 
@@ -64,6 +65,8 @@ def build_part(
         Stations and control rows along the width, usually from a preset.
     curve_options : fit_defs.CurveFitOptions, optional
     surface_options : fit_defs.SurfaceFitOptions, optional
+    label : str
+        Label of the Part.
 
     Returns
     -------
@@ -71,7 +74,9 @@ def build_part(
     """
     data = fit_gear(gear, sampling, curve_options, surface_options)
     solid = gear_solid(data)
-    return bd.Part() + to_world(solid, gear)
+    part = bd.Part() + to_world(solid, gear)
+    part.label = label
+    return part
 
 
 def gear_solid(data: GearSplineData) -> bd.Solid:

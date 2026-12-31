@@ -30,6 +30,18 @@ take one value for both, or two values:
 [10, 10]
 >>> parts = pair.build_parts()  # doctest: +SKIP
 
+The parts are labelled ``gear1`` and ``gear2``, which is how viewers and the animations of
+``ocp_vscode`` find them. ``build_parts(labels=("pinion", "wheel"))`` gives them other names.
+A gear built on its own gets its type and tooth number, e.g. ``spur_gear_z20``, or the
+``label`` given to ``build_part``.
+
+``animate_gears`` turns them in ``ocp_vscode``, one tooth per second. It finds the gears by
+their labels, and works for planetary sets too:
+
+>>> from py_gearworks.output.animation import animate_gears
+>>> show(*parts)  # doctest: +SKIP
+>>> animation = animate_gears(pair)  # doctest: +SKIP
+
 Parameters can be changed at any time, for both gears or for one of them. Results follow
 when they are read:
 
@@ -55,7 +67,8 @@ Backlash and center distance
 ``backlash`` is the arc gap on the operating pitch circles in modules, 0.1 by default.
 The same number works for every kind of pair and every module.
 
-Involute gears can be moved apart, so either value can be left open with ``None``:
+Numbers are kept as they are, and ``None`` is calculated. Involute gears can be moved
+apart, so either value can be left open:
 
 =============  =================  ====================================================
 ``backlash``   center_distance    result
@@ -63,7 +76,9 @@ Involute gears can be moved apart, so either value can be left open with ``None`
 None           None               the backlash that ``thinning`` gives
 given          None               the center distance follows
 None           given              the backlash follows
-given          given              the teeth get thinner, the same on both gears
+given          given              the profile shifts that are ``None`` follow. Without
+                                  any, the teeth get thinner where ``thinning`` is
+                                  ``None``, the default
 =============  =================  ====================================================
 
 Backlash is one quantity with many views. All of them can be read:
@@ -90,8 +105,24 @@ With a fixed center distance the teeth get thinner for it:
 >>> round(pair.thinning[0], 6)
 0.043633
 
+Teeth only get thinner. If they are too thin already, that is an error, and a profile
+shift is the way to make them thicker. ``None`` calculates it:
+
+>>> pair = SpurGearPair(  # doctest: +ELLIPSIS
+...     (20, 40), module=2, center_distance=61, backlash=0.05
+... )
+Traceback (most recent call last):
+...
+ValueError: A backlash of 0.05 (coefficient) doesn't fit the other parameters: ...
+>>> pair = SpurGearPair(
+...     (20, 40), module=2, center_distance=61, backlash=0.05, profile_shift=(None, 0)
+... )
+>>> round(pair.profile_shift[0], 4), pair.profile_shift[1], pair.thinning
+(0.4622, 0, (0.0, 0.0))
+
 Cycloid and bevel gears have only one correct position. Their targets have no
-``center_distance``, and they reach the backlash with thinner teeth. Their backlash has no
+``center_distance``, and they reach the backlash with thinner teeth, on the gears with
+``thinning`` None. Their backlash has no
 length along the line of action, only the values that every tooth form has.
 
 Contact
@@ -216,6 +247,8 @@ A set works like a pair, with the inputs of three gears: sun, planet, ring::
 >>> len(planets)
 4
 
+The built parts are labelled ``sun``, ``planet1``, ``planet2``... and ``ring``.
+
 A planet only fits at ``z_sun + z_ring`` places around the sun. The planets go to the ones
 closest to even spacing:
 
@@ -234,10 +267,20 @@ member. Speeds are signed:
 -3.0
 
 Both meshes share one center distance, so it can't set the backlash of both. By default it
-is where the two are equal, and the teeth of all gears get thinner for ``backlash``. If the
-tooth counts don't add up (``z_ring = z_sun + 2 z_planet``), involute gears need profile
+is where the two are equal, and the teeth of the gears with ``thinning`` None get thinner
+for ``backlash``. If the tooth counts don't add up (``z_ring = z_sun + 2 z_planet``), involute gears need profile
 shifts to make up for it: ``x_sun + 2 x_planet + x_ring`` has to be about
 ``(z_ring - z_sun) / 2 - z_planet``. A cycloid set needs the exact tooth counts.
+
+A profile shift of ``None`` is calculated for ``backlash`` instead, without thinner teeth.
+If several are ``None``, they get the same value:
+
+>>> uneven = SpurPlanetarySet((8, 33, 75), module=2, backlash=0, profile_shift=(None, 0, 0))
+>>> [round(shift, 3) for shift in uneven.profile_shift]
+[0.543, 0, 0]
+>>> uneven.targets.profile_shift = None
+>>> [round(shift, 3) for shift in uneven.profile_shift]
+[0.124, 0.124, 0.124]
 
 ``sun_planet`` and ``planet_ring`` have the results of the two meshes, for the first planet.
 The names are the ones of a pair:
@@ -328,6 +371,11 @@ A pair has two classes. ``...Targets`` is a mutable dataclass with the inputs, a
 distance and more views of the backlash. It names its targets class in ``TARGETS``, and
 takes the signature of its constructor from there with ``inputs_of``. Results that only
 this pair has are properties, which read them from ``_mesh``.
+
+Describe each input in the docstring under its field, and nowhere else. Then run
+``python scripts/sync_parameter_docs.py``: it writes the ``Parameters`` sections of the pair
+(in full) and of its targets class (first sentences, shown by IDEs when hovering over a
+call of the pair). A test fails if they are out of date.
 
 A new arrangement of axes needs a new ``GearMesh`` first, with an error in gear terms if
 the gears can't mesh. Its placement builds on ``mesh/base.py``:

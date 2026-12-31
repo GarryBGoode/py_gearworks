@@ -19,9 +19,12 @@ class BacklashValues:
     """
 
     coefficient: float
-    """Arc gap on the operating pitch circles, in modules."""
+    """Arc gap on the operating pitch circles, module coefficient."""
     circumferential: float
-    """The same arc, real length. How far a rack can move while the pinion is held."""
+    """The same arc in mm, in the transverse section.
+
+    This is how far a rack can move while the pinion is held.
+    """
     angle1: float
     """Angle gear 1 can turn while gear 2 is held, radians."""
     angle2: float
@@ -43,11 +46,11 @@ class InvoluteBacklashValues(BacklashValues):
     """
 
     along_line_of_action: float
-    """Gap between the inactive flanks in the transverse section, real length."""
+    """Gap between the inactive flanks in the transverse section, mm."""
     normal: float
-    """The same gap perpendicular to the teeth, as a feeler gauge measures it."""
+    """The same gap perpendicular to the teeth, as a feeler gauge measures it, mm."""
     radial: float
-    """How far the gears can move until the backlash is gone, real length."""
+    """How far the gears can move until the backlash is gone, in mm."""
 
 
 class Contact:
@@ -140,7 +143,7 @@ class CylindricalResults(MeshResults):
 
     @property
     def center_distance(self) -> float:
-        """Distance of the axes, a real length.
+        """Distance of the axes in mm.
 
         For a rack, from the axis of the pinion to the pitch line. Cycloid gears have
         only one: they only mesh where their pitch circles touch.

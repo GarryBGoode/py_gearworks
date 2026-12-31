@@ -76,49 +76,52 @@ See [examples/examples.py](examples/examples.py) for more.
 <!-- BEGIN EXAMPLE: examples/readme_example.py -->
 ```python
 from py_gearworks import *
+from py_gearworks.pairs import SpurGearPair
 from ocp_vscode import show
 from build123d import *
 
-# create 2 spur gears
-gear1 = SpurGear(
-    number_of_teeth=12,
-    module=2,
-    height=4,
-    profile_shift=0.3,
+# create a pair of spur gears that mesh with each other
+# tuples have one value for each gear, single values apply to both
+pair = SpurGearPair(
+    number_of_teeth=(12, 23),
+    module=2,  # mm
+    width=4,  # mm
+    profile_shift=(0.3, 0.0),
+    # gear 1 is at the origin, gear 2 is placed next to it in the -Y direction
+    direction=DOWN,
+    # the center distance is calculated to reach this backlash
+    # "normal" means the gap between the inactive tooth sides, in mm
+    backlash=0.2,
+    backlash_type="normal",
+    # bias controls the location within the backlash range (-1 to 1)
+    bias=1,
 )
-gear2 = SpurGear(
-    number_of_teeth=23,
-    module=2,
-    height=4,
-)
+print(f"Center distance: {pair.center_distance:.3f} mm")
 
-# move and align gear 1 next to gear 2 in the Y direction
-# backlash can be optionally specified
-# angle_bias conrtols location within backlash range (-1 to 1)
-# backlash is a coefficient of module
-# there will be 0.2 mm distance between inactive tooth sides in this example
-gear1.mesh_to(gear2, target_dir=UP, backlash=0.1, angle_bias=1)
+# the gears of the pair, already in their meshing position
+gear1, gear2 = pair.gears()
 
 # generate build123d Part objects
-gear_part_1 = gear1.build_part()
-gear_part_2 = gear2.build_part()
+gear_part_1, gear_part_2 = pair.build_parts()
 
 # center-bores are recommended to be added separately via build123d workflow
-# center_location_top can be used as a build123d location object
+# center_location(1) is the center of the top face, as a build123d location object
+# (0 is the bottom face, 0.5 is the middle)
 # location * Hole means placement of Hole at that location (build123d syntax)
-hole_obj_1 = gear1.center_location_top * Hole(radius=2, depth=4)
+hole_obj_1 = gear1.center_location(1) * Hole(radius=2, depth=4)
 gear_part_1 = gear_part_1.cut(hole_obj_1)
-hole_obj_2 = gear2.center_location_top * Hole(radius=2, depth=4)
+hole_obj_2 = gear2.center_location(1) * Hole(radius=2, depth=4)
 gear_part_2 = gear_part_2.cut(hole_obj_2)
 
 # export to STEP files (build123d export function)
-# note: export retains positioning, gear1 will not be at origin
+# note: export retains positioning, gear 2 will not be at origin
 export_step(gear_part_1, "gear1.step")
 export_step(gear_part_2, "gear2.step")
 
 # export to DXF files (build123d export function)
-gear_wire_1 = gear1.build_boundary_wire()
-gear_wire_2 = gear2.build_boundary_wire()
+# boundary_wires returns a list, external gears have a single outline
+gear_wire_1 = gear1.boundary_wires()[0]
+gear_wire_2 = gear2.boundary_wires()[0]
 
 exporter = ExportDXF(unit=Unit.MM, line_weight=0.5)
 exporter.add_layer("Layer 1", line_type=LineType.CONTINUOUS)

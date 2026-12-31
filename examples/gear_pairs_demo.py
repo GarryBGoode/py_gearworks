@@ -61,7 +61,7 @@ def rack_pair():
         helix_angle=BETA,
         backlash=0.025,
         fixed="rack",
-        travel=10,
+        pinion_travel=10,
         placement=Placement(x=2 * SPACING),
     )
     print(f"Rack: {pair.travel_per_turn:.2f} per turn of the pinion")

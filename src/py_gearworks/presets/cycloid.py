@@ -137,7 +137,7 @@ class CylindricalCycloidGear(PresetGear):
         bias : float
             Where this gear is turned within the backlash, -1 to 1.
         axial_offset : float
-            Height of the reference section of this gear above that of the other.
+            Height of the reference section of this gear above that of the other, in mm.
         """
         mesh = CylindricalMesh(other, self)
         self.placement = mesh.mating_placement(direction, bias, axial_offset)
@@ -157,10 +157,11 @@ class CycloidGear(CylindricalCycloidGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. With a helix angle it is the normal module,
-        measured perpendicular to the teeth. Mating gears need the same one.
+        Size of the teeth in mm. With a helix angle it is the normal module, measured
+        perpendicular to the teeth. Mating gears need the same one. Module coefficients
+        are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     rolling_radius_a : float
         Radius of the rolling circle that draws the addendum, module coefficient. It is
         the dedendum circle of the mate.
@@ -181,16 +182,17 @@ class CycloidGear(CylindricalCycloidGear):
         coefficient.
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for backlash.
-        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
-        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
-        shorter too.
+        Module coefficient: the half thickness is pi / 4 - thinning. On helical teeth
+        the number is the same in the normal section (normal module) and in the
+        transverse section (transverse module). Negative makes the teeth thicker. The
+        sides cross lower on thinner teeth, so pointed teeth get shorter too.
     root_fillet : float
         Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -203,8 +205,8 @@ class CycloidGear(CylindricalCycloidGear):
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------
@@ -272,10 +274,11 @@ class CycloidRingGear(CylindricalCycloidGear):
     number_of_teeth : int
         Whole number, at least 1.
     module : float
-        Size of the teeth, a real length. With a helix angle it is the normal module,
-        measured perpendicular to the teeth. Mating gears need the same one.
+        Size of the teeth in mm. With a helix angle it is the normal module, measured
+        perpendicular to the teeth. Mating gears need the same one. Module coefficients
+        are multiplied by it.
     width : float
-        Face width, a real length (not a module coefficient).
+        Face width in mm, not a module coefficient.
     rolling_radius_a : float
         Radius of the rolling circle that draws the addendum, module coefficient. It
         rolls inside the pitch circle, and draws the dedendum of the pinion.
@@ -297,16 +300,17 @@ class CycloidRingGear(CylindricalCycloidGear):
         Material outside of the dedendum. Module coefficient, larger than end_chamfer.
     thinning : float
         Arc length on the pitch circle taken off each side of the teeth, for backlash.
-        Module coefficient: the half thickness is pi / 4 - thinning. Negative makes the
-        teeth thicker. The sides cross lower on thinner teeth, so pointed teeth get
-        shorter too.
+        Module coefficient: the half thickness is pi / 4 - thinning. On helical teeth
+        the number is the same in the normal section (normal module) and in the
+        transverse section (transverse module). Negative makes the teeth thicker. The
+        sides cross lower on thinner teeth, so pointed teeth get shorter too.
     root_fillet : float
         Fillet radius at the root corners, 0 leaves them sharp. Module coefficient.
     tip_fillet : float
         Fillet radius at the tip corners, 0 for none. Module coefficient.
     tip_chamfer : float
-        Chamfer length at the tip corners, 0 for none. Module coefficient. Not together
-        with tip_fillet.
+        Chamfer length along each side of the tip corners, 0 for none. Module
+        coefficient. Not together with tip_fillet.
     tip_reduction : float
         Lowers the tip of pointed teeth this much below where the sides cross. Module
         coefficient. Negative values do nothing, with a warning.
@@ -319,8 +323,8 @@ class CycloidRingGear(CylindricalCycloidGear):
         gear. The reference section lies in the XY plane of the gear, with a tooth
         centered on the X axis, on the -X side. It is meant to be the one to mesh with.
     placement : Placement or None
-        Position and orientation of the gear. None: at the origin, with its axis along
-        Z.
+        Position (mm) and orientation (radians) of the gear. None: at the origin, with
+        its axis along Z.
 
     Examples
     --------
