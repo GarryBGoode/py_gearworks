@@ -1,6 +1,7 @@
 """Shapes that the gear pump example makes from the gears."""
 
 import runpy
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -15,10 +16,9 @@ RED = "#c22f2f"
 GREEN = "#3f9a5f"
 VIOLET = "#7d6bc4"
 
-with (
-    mock.patch("ocp_vscode.show"),
-    mock.patch("py_gearworks.output.animation.animate_gears"),
-):
+# The example shows the pump in ocp_vscode, which the docs build doesn't install
+sys.modules["ocp_vscode"] = mock.MagicMock()
+with mock.patch("py_gearworks.output.animation.animate_gears"):
     pump = runpy.run_path(str(EXAMPLES / "build123d_crescent_gearpump.py"))
 
 
