@@ -161,9 +161,10 @@ def spur_gear_backlash():
     tight = SpurGearPair(**common, thinning=0, backlash=0)
     print(f"Center distance without backlash: {tight.center_distance}")
 
-    # backlash from thinner teeth: the center distance is given, thinning is not
+    # backlash from thinner teeth: the center distance is given, thinning is calculated
     thin = SpurGearPair(
         **common,
+        thinning=None,
         center_distance=tight.center_distance,
         backlash=0.1,
         backlash_type="normal",

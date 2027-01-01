@@ -318,7 +318,7 @@ def test_bevel_mesh_to(degrees):
 
 
 def test_spur_pair():
-    pair = SpurGearPair((20, 40), 2, profile_shift=(0.3, 0))
+    pair = SpurGearPair((20, 40), 2, profile_shift=(0.3, 0), thinning=0)
     pair.targets.backlash = 0.1
     pair.targets.backlash_type = "along_line_of_action"
     assert_same_pose(pair.gears()[1].placement, REFERENCE["pairs"]["spur_pair"], 40)
@@ -331,6 +331,7 @@ def test_contact_ratio():
         width=5,
         root_fillet=0.1,
         tip_fillet=0.1,
+        thinning=0,
         backlash=0.2,
         backlash_type="along_line_of_action",
     )

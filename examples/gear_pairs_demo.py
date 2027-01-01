@@ -42,6 +42,7 @@ def helical_pair():
         WIDTH,
         helix_angle=BETA,
         center_distance=38.4,
+        thinning=None,
         backlash=np.radians(0.25),
         backlash_type="angle2",
         direction=UP,

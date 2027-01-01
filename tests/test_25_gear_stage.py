@@ -78,6 +78,7 @@ def test_results_are_the_ones_of_the_mesh(pair):
 
 def test_targets_and_results_are_separate(pair):
     assert pair.targets.center_distance is None
+    pair.targets.thinning = None
     assert pair.center_distance > 60
     pair.targets.center_distance = 60
     assert pair.center_distance == 60

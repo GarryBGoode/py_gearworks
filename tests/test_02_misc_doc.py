@@ -52,7 +52,10 @@ def _example_scripts():
     """Return all standalone example scripts. Not examples.py, which is exercised by
     test_example above, nor cut_sim.py."""
     examples_dir = os.path.join(os.path.dirname(__file__), "..", "examples")
-    scripts = sorted(glob.glob(os.path.join(examples_dir, "*.py")))
+    scripts = sorted(
+        glob.glob(os.path.join(examples_dir, "*.py"))
+        + glob.glob(os.path.join(examples_dir, "guide", "*.py"))
+    )
     return [s for s in scripts if os.path.basename(s) not in SKIPPED_SCRIPTS]
 
 

@@ -39,6 +39,13 @@ _NO_DEFAULT: Any = object()
 DEFAULT_BACKLASH = 0.1
 """Default backlash of the pairs, circumferential, in modules."""
 
+DEFAULT_THINNING = DEFAULT_BACKLASH / 4
+"""Default thinning of cylindrical involute pairs, module coefficient.
+
+It gives DEFAULT_BACKLASH at the nominal center distance: both sides of the teeth are
+thinner by this much, on both gears.
+"""
+
 THICKNESS_TOLERANCE = 1e-6
 """Differences in tooth thickness that count as none, module coefficient."""
 

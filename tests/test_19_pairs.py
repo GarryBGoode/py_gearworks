@@ -102,7 +102,8 @@ def test_gears_follow_the_parameters():
     pair.targets.direction = UP
     _, gear2 = pair.gears()
     distance = pair.center_distance
-    assert distance > 105
+    # the default thinning gives the default backlash at the nominal distance
+    assert distance == pytest.approx(105)
     np.testing.assert_allclose(
         gear2.placement.translation, [0, distance, 0], atol=1e-12
     )
@@ -152,6 +153,33 @@ def test_default_backlash(make):
         assert backlash.circumferential == pytest.approx(0.1 * transverse)
 
 
+@pytest.mark.parametrize(
+    ("name", "nominal"),
+    [("spur", 48), ("helical", 48 / np.cos(BETA)), ("spur ring", 33)],
+)
+def test_default_center_distance(name, nominal):
+    """The default thinning makes room for the default backlash."""
+    pair = PAIRS[name]()
+    assert pair.center_distance == pytest.approx(nominal)
+    # so this doesn't change anything
+    pair.targets.thinning, pair.targets.center_distance = None, nominal
+    assert pair.thinning == pytest.approx((0.025, 0.025))
+
+
+def test_error_names_the_default_thinning():
+    """A given center distance needs less thinning than the default."""
+    pair = SpurGearPair((20, 40), 2)
+    pair.targets.center_distance = 60.1
+    with pytest.raises(ValueError, match="needs thicker teeth.* thinning or backlash"):
+        pair.gears()
+    pair.targets.thinning = None
+    assert 0 < pair.thinning[0] < 0.025
+    # more than the full teeth can fill
+    pair.targets.thinning, pair.targets.center_distance = 0.025, 61
+    with pytest.raises(ValueError, match="center_distance or backlash"):
+        pair.gears()
+
+
 @every_pair
 def test_play_of_one_degree(make):
     pair = make(backlash=np.radians(1), backlash_type="angle1")
@@ -172,7 +200,8 @@ def test_play_of_one_degree(make):
 def test_involute_backlash(name, backlash_type, extra):
     """With the center distance free, or fixed (extra: above the reference one)."""
     value = {"angle1": 0.004}.get(backlash_type, 0.1)
-    pair = PAIRS[name](profile_shift=0.0 if "rack" in name else (0.3, 0))
+    shift = 0.0 if "rack" in name else (0.3, 0)
+    pair = PAIRS[name](profile_shift=shift, thinning=None)
     targets = pair.targets
     reference = pair._mesh.backlash.reference_center_distance
     targets.backlash, targets.backlash_type = value, backlash_type
@@ -204,7 +233,7 @@ def test_involute_backlash(name, backlash_type, extra):
 def test_calculated_profile_shift(name, backlash_type, extra):
     """For a center distance and a backlash, in both directions and without thinning."""
     rack = "rack" in name
-    pair = PAIRS[name](profile_shift=0.0 if rack else (0.1, 0.0))
+    pair = PAIRS[name](profile_shift=0.0 if rack else (0.1, 0.0), thinning=0)
     targets = pair.targets
     distance = pair._mesh.backlash.reference_center_distance + extra
     targets.center_distance = distance
@@ -247,7 +276,7 @@ def test_profile_shift_needs_both(missing):
 
 
 def test_center_distance_sets_the_backlash():
-    pair = SpurGearPair((20, 40), 2, center_distance=60.2, backlash=None)
+    pair = SpurGearPair((20, 40), 2, center_distance=60.2, backlash=None, thinning=0)
     assert pair.center_distance == 60.2
     assert pair.backlash.radial == pytest.approx(0.2)
 
@@ -347,7 +376,13 @@ def test_modified_gear_warns():
 def test_same_as_meshing_presets():
     """The gears are the presets, in the places the mesh classes give."""
     direction = TILT.rotation_matrix() @ np.array([0.6, 0.8, 0])
-    place = {"placement": TILT, "direction": direction, "bias": 0.5, "backlash": None}
+    place = {
+        "placement": TILT,
+        "direction": direction,
+        "bias": 0.5,
+        "thinning": 0,
+        "backlash": None,
+    }
 
     pair = PAIRS["helical"](axial_offset=2, **place)
     gear1 = HelicalGear(17, module=2, width=10, helix_angle=BETA, placement=TILT)

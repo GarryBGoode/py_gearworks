@@ -139,6 +139,7 @@ clears the axis thanks to the profile shift (z=2) raise an error.
 - Missing presets: cycloid racks, cycloid and inside bevels, sectors, asymmetric teeth. The
   engine and the output support them. `CycloidGear` has no end chamfer.
 - `DEFAULT_BACKLASH` (0.1, pairs/base.py) is a first guess, to be refined.
+  `DEFAULT_THINNING` of the involute pairs follows it.
 - Gears with `thinning` or `profile_shift` None get equal values. There is no setting for
   the ratio, and no choice of shifts for less undercut or sliding.
 - None-or-value for `thinning`, `profile_shift`, `center_distance` and `backlash` gets hard
@@ -156,8 +157,10 @@ It should return the largest number that fits at the `planet_angles`.
 - Involute interference is not checked: the ring tip reaching past the end of the line of
   action on the pinion (with 20 deg and standard addendum, pinions below about 20 teeth, or
   larger ones if the ring has a positive profile shift: 40 / 60 teeth, x = -0.2 / 0.4
-  overlap by 0.007 modules). Small with a generated pinion root, not measured with a plain
-  one (`root_fillet` set).
+  overlap by 0.007 modules). Also 40 / 60 teeth, x = 0.3 / -0.3 with `backlash=0` and the
+  default thinning, by 0.0016 modules: the ring is moved further than with full
+  teeth. Small with a generated pinion root. With a plain one it overlaps at 8 / 60 teeth,
+  `root_fillet=(0.2, 0)` and the default backlash, but not at 12 / 60 or 17 / 40.
 - Misleading message: `SpurRingPair((20, 50), profile_shift=(0.3, 0.3))` has no center
   distance without backlash. The error talks about "a center distance of nan" and thinner
   teeth, nothing about the profile shifts.
@@ -230,11 +233,6 @@ test_01_curve.py) and the numpy-like contract as an explicit rule in
 CODING_CONVENTIONS 1.2 (scalar -> (3,), (N,) -> (N, 3), also for derivatives).
 
 # Docs
-
-## Duplicate attribute descriptions
-Sphinx warns "duplicate object description" for dataclass fields: the numpydoc `Attributes`
-section and autodoc both document them. `napoleon_use_ivar = True` in docs/source/conf.py
-is the usual fix (project-wide, check the rendered pages after).
 
 ## Docstring math breaks RST
 Plain-text math like `|dp/dt|`, `|h|`, `|d|^2` is read by docutils as a substitution

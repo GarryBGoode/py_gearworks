@@ -49,6 +49,7 @@ from py_gearworks.pairs import (
     SpurRackPair,
     SpurRingPair,
 )
+from py_gearworks.pairs.involute import InvoluteTargets
 from py_gearworks.pairs.planetary import PlanetarySet
 from py_gearworks.presets import SpurGear
 
@@ -120,6 +121,9 @@ def side_options(name, cls):
         options["pressure_angle"] = np.radians([20, 20, 25][rng.integers(3)])
         if cls is not BevelGearPair:
             options["end_chamfer"] = [0.0, 0.0, 0.0, 0.15][rng.integers(4)]
+        if options["backlash"] == 0 and issubclass(cls.TARGETS, InvoluteTargets):
+            # full teeth, the default ones are thinner to fit the default backlash
+            options["thinning"] = 0
     return options
 
 
@@ -449,9 +453,11 @@ def test_pair(case):
 # --- the measurement itself -------------------------------------------------------
 
 SAMPLES = {
-    "spur": SpurGearPair((25, 34), 2, 5, backlash=0),
-    "ring": HelicalRingPair((20, 60), 2, 5, helix_angle=0.3, backlash=0),
-    "rack": SpurRackPair((25, 12), 2, 5, backlash=0),
+    "spur": SpurGearPair((25, 34), 2, 5, thinning=0, backlash=0),
+    "ring": HelicalRingPair(
+        (20, 60), 2, 5, helix_angle=0.3, thinning=0, backlash=0
+    ),
+    "rack": SpurRackPair((25, 12), 2, 5, thinning=0, backlash=0),
     "cycloid": CycloidGearPair((13, 21), 2, 5, backlash=0),
     "bevel": BevelGearPair((20, 30), 2, 5, spiral_angle=0.4, backlash=0),
 }
@@ -473,7 +479,9 @@ def test_measures_a_known_error(pair, arc):
 @pytest.mark.parametrize(("root_fillet", "overlaps"), [(None, False), (0, True)])
 def test_measures_interference(root_fillet, overlaps):
     """8 teeth need the undercut, a rack cuts into their plain root."""
-    pair = SpurRackPair((8, 10), 2, 5, backlash=0, root_fillet=(root_fillet, 0))
+    pair = SpurRackPair(
+        (8, 10), 2, 5, thinning=0, backlash=0, root_fillet=(root_fillet, 0)
+    )
     gears = pair.gears()
     radius = expected_play(*gears, 0.0)[2]
     play = measure_play(*gears, *pair._mesh.section_positions(0.5), radius)

@@ -12,6 +12,7 @@ from py_gearworks.defs import PI
 from py_gearworks.mesh import CylindricalMesh, GearMesh, InvoluteBacklash, RackMesh
 from py_gearworks.pairs.base import (
     DEFAULT_BACKLASH,
+    DEFAULT_THINNING,
     PairTargets,
     PerGear,
     filled,
@@ -48,8 +49,10 @@ class InvoluteTargets(PairTargets):
                                       None
     =============  =================  ================================================
 
-    `backlash` has a default, pass None to leave it open. If the teeth would have to get
-    thicker, that is an error: it takes a profile shift.
+    `backlash` and `thinning` have defaults that belong together: the teeth are thinner
+    by as much as the backlash needs at the nominal center distance. So a given
+    `center_distance` needs one of them to be None. If the teeth would have to get
+    thicker than without thinning, that is an error: it takes a profile shift.
 
     See Also
     --------
@@ -71,12 +74,26 @@ class InvoluteTargets(PairTargets):
     tooth centered on the X axis. It is meant to be the one to mesh with. One value for
     all gears, or one for each.
     """
+    thinning: PerGear[float | None] = PerGear(DEFAULT_THINNING)
+    """Arc taken off each side of the teeth for backlash, module coefficient.
+
+    The default gives the default `backlash` at the nominal center distance. A number is
+    kept as it is, 0 too: then the center distance changes for another backlash. None:
+    calculated if `backlash` and `center_distance` are given, otherwise 0. Two gears
+    with None get the same. It is never negative then.
+
+    Measured on the pitch circle: the half thickness is pi / 4 - thinning, in modules.
+    On helical teeth the number is the same in the normal section (normal module) and in
+    the transverse section (transverse module). Negative makes the teeth thicker. The
+    sides cross lower on thinner teeth, so pointed teeth get shorter too. One value for
+    all gears, or one for each.
+    """
     backlash: float | None = DEFAULT_BACKLASH
     """The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
 
     None: what the other parameters give. The center distance changes to reach it. If
     `center_distance` is given too, the profile shifts that are None change, or the
-    teeth get thinner. See the table in `InvoluteTargets`.
+    teeth get thinner where `thinning` is None. See the table in `InvoluteTargets`.
     """
     center_distance: float | None = None
     """Center distance in mm.
@@ -131,7 +148,12 @@ class InvoluteTargets(PairTargets):
         return backlash
 
     def _ways_out(self, missing: float) -> list[str]:
-        return ["a profile_shift", "center_distance", *super()._ways_out(missing)]
+        ways = ["a profile_shift", "center_distance", *super()._ways_out(missing)]
+        # less thinning is enough if the teeth were made thinner than necessary
+        given = sum(value for value in self.thinning if value is not None)
+        if missing < 0 and given >= -missing:
+            ways.insert(2, "thinning")
+        return ways
 
 
 TargetsT = TypeVar("TargetsT", bound=InvoluteTargets)
@@ -209,7 +231,7 @@ class SpurGearTargets(InvoluteGearTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -280,11 +302,12 @@ class SpurGearPair(InvolutePair[SpurGearTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -310,7 +333,8 @@ class SpurGearPair(InvolutePair[SpurGearTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
@@ -374,14 +398,14 @@ class SpurGearPair(InvolutePair[SpurGearTargets]):
     >>> import numpy as np
     >>> pair = SpurGearPair((20, 40), module=2, width=10)
     >>> round(pair.center_distance, 4)
-    60.269
+    60.0
     >>> pair.targets.profile_shift[0] = 0.3
     >>> round(pair.center_distance, 4)
-    60.8297
+    60.5771
     >>> pair.targets.backlash = np.radians(1)
     >>> pair.targets.backlash_type = "angle1"
     >>> round(pair.backlash.coefficient, 4)
-    0.1775
+    0.1768
     >>> gear1, gear2 = pair.gears()
     >>> parts = pair.build_parts()  # doctest: +SKIP
     """
@@ -409,7 +433,7 @@ class HelicalGearTargets(InvoluteGearTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -492,11 +516,12 @@ class HelicalGearPair(InvolutePair[HelicalGearTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -522,7 +547,8 @@ class HelicalGearPair(InvolutePair[HelicalGearTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
@@ -663,7 +689,7 @@ class SpurRingTargets(InvoluteRingTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -734,11 +760,12 @@ class SpurRingPair(InvolutePair[SpurRingTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -764,7 +791,8 @@ class SpurRingPair(InvolutePair[SpurRingTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
@@ -828,7 +856,7 @@ class SpurRingPair(InvolutePair[SpurRingTargets]):
 
     Examples
     --------
-    >>> pair = SpurRingPair((20, 60), module=2, width=10, backlash=None)
+    >>> pair = SpurRingPair((20, 60), module=2, width=10, thinning=0, backlash=0)
     >>> round(pair.center_distance, 4)
     40.0
     >>> pair.targets.backlash = 0.1
@@ -860,7 +888,7 @@ class HelicalRingTargets(InvoluteRingTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -948,11 +976,12 @@ class HelicalRingPair(InvolutePair[HelicalRingTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -978,7 +1007,8 @@ class HelicalRingPair(InvolutePair[HelicalRingTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
@@ -1188,7 +1218,7 @@ class SpurRackTargets(InvoluteRackTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -1266,11 +1296,12 @@ class SpurRackPair(InvoluteRackPair[SpurRackTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -1296,7 +1327,8 @@ class SpurRackPair(InvoluteRackPair[SpurRackTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
@@ -1403,7 +1435,7 @@ class HelicalRackTargets(InvoluteRackTargets):
         Tooth height above the pitch circle, module coefficient.
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
     tip_fillet : float, or one for each gear, default 0.0
         Fillet radius at the tip corners, module coefficient. 0 for none.
@@ -1496,11 +1528,12 @@ class HelicalRackPair(InvoluteRackPair[HelicalRackTargets]):
     dedendum_coefficient : float, or one for each gear, default 1.2
         Tooth depth below the pitch circle, module coefficient.
         Before any profile shift. One value for all gears, or one for each.
-    thinning : float or None, or one for each gear, default None
+    thinning : float or None, or one for each gear, default DEFAULT_THINNING
         Arc taken off each side of the teeth for backlash, module coefficient.
-        None: calculated if `backlash` needs it, otherwise 0. Several gears with None
-        get the same where that is possible. It is never negative then. A number is kept
-        as it is, 0 too.
+        The default gives the default `backlash` at the nominal center distance. A
+        number is kept as it is, 0 too: then the center distance changes for another
+        backlash. None: calculated if `backlash` and `center_distance` are given,
+        otherwise 0. Two gears with None get the same. It is never negative then.
 
         Measured on the pitch circle: the half thickness is pi / 4 - thinning, in
         modules. On helical teeth the number is the same in the normal section (normal
@@ -1526,7 +1559,8 @@ class HelicalRackPair(InvoluteRackPair[HelicalRackTargets]):
         The backlash to reach. `backlash_type` sets the unit: module coefficient, mm...
         None: what the other parameters give. The center distance changes to reach it.
         If `center_distance` is given too, the profile shifts that are None change, or
-        the teeth get thinner. See the table in `InvoluteTargets`.
+        the teeth get thinner where `thinning` is None. See the table in
+        `InvoluteTargets`.
     backlash_type : BacklashType, default "coefficient"
         What `backlash` measures: a module coefficient, mm or radians.
         Always the total play, from touching on one side of the teeth to touching on the
