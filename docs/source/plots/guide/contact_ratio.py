@@ -7,15 +7,15 @@ as it is.
 
 import matplotlib.pyplot as plt
 import numpy as np
-from gear_plot import COLORS, GRAY, INK, crossings, draw_gear, frame, outline
+from gear_plot import COLORS, GRAY, INK, draw_gear, frame
 
-from py_gearworks import Placement, SpurGearPair
+from py_gearworks import SpurGearPair
 
 BACKLASH = 0.4  # mm, large to make it visible
 RED = "#c22f2f"
 
 
-def make_pair(profile_shift, yaw=0.0):
+def make_pair(profile_shift):
     """A pair with backlash, at the center distance it has without backlash."""
     tight = SpurGearPair(
         (8, 24), module=2, profile_shift=profile_shift, thinning=0, backlash=0
@@ -28,8 +28,7 @@ def make_pair(profile_shift, yaw=0.0):
         thinning=(0, None),
         backlash=BACKLASH,
         backlash_type="normal",
-        bias=-1,
-        placement=Placement(yaw=yaw),
+        bias=1,
     )
 
 
@@ -40,24 +39,13 @@ def contact_path(pair):
     return start, (end - start) / length, length
 
 
-def contact_points(pair):
-    """Points on the path of contact where the two outlines touch. Shape (N, 2)."""
-    start, direction, length = contact_path(pair)
-    on1, on2 = (crossings(outline(g), start, direction) for g in pair.gears())
-    distance = np.linalg.norm(on1[:, None] - on2[None], axis=2).min(axis=1)
-    along = (on1 - start) @ direction
-    on_path = (along > -0.01) & (along < length + 0.01)
-    return on1[on_path & (distance < 0.01)]
-
-
 def pair_at_start(profile_shift):
     """The pair, turned until one contact is at the start of the path."""
     pair = make_pair(profile_shift)
-    start, direction, _ = contact_path(pair)
-    travel = (start - contact_points(pair)[0]) @ direction
-    # the contact moves along the path by the base radius times the angle
-    lever = start[0] * direction[1] - start[1] * direction[0]
-    return make_pair(profile_shift, yaw=float(travel / lever))
+    start, _ = pair.contact.phase_range(0).primary
+    crossing_side = pair.contact.crossings(0).primary
+    turn = (start + crossing_side.phase_offset) * crossing_side.turn_per_phase
+    return pair.turned(turn)
 
 
 def label(ax, text, point, position):
@@ -87,7 +75,7 @@ for ax, (title, profile_shift) in zip(axes, shifts.items(), strict=True):
     end = start + length * direction
     ax.plot(*np.array([start, end]).T, color=RED, lw=3, solid_capstyle="butt")
     ratio = pair.contact.transverse_ratio()
-    points = contact_points(pair)
+    points = pair.contact.points(0).primary[:, :2]
     ax.plot(*points.T, "o", color=INK, ms=7, zorder=3)
     for point in points:
         label(ax, "contact", point, point + (-2.2, 0.9))

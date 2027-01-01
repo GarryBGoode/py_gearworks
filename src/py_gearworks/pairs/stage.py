@@ -73,6 +73,9 @@ class GearStage(ABC, Generic[TargetsT]):
     LABELS: ClassVar[tuple[str, ...]]
     """Labels of the built parts by default."""
 
+    AXES: ClassVar[str] = "axes"
+    """Name for `turned` of what stands still if no gear does."""
+
     _targets: TargetsT
     _calculated: Any = None
     _calculated_for: TargetsT | None = None
@@ -102,6 +105,52 @@ class GearStage(ABC, Generic[TargetsT]):
 
         New ones on every call: changing them doesn't change this object.
         """
+
+    def turned(self, turn: float, fixed: str | None = None) -> Self:
+        """Return a copy where the gears have turned further. They stay in mesh.
+
+        Every gear turns by the same number of teeth. If a gear is `fixed`, everything
+        moves around it: the whole stage is moved back by as much as that gear moved. A
+        turn in the other direction brings all gears back.
+
+        Parameters
+        ----------
+        turn : float
+            How far the gears turn, in tooth pitches. Positive: the first gear turns
+            towards its +p, anti-clockwise seen from +Z. Measured with standing axes, so
+            with a fixed gear it is the motion relative to the axes or the carrier.
+        fixed : str or None
+            What stands still. None: the axes of the gears, in a planetary set the
+            carrier. Otherwise the name of a gear: "gear1" or "gear2" in a pair,
+            "pinion" or "rack" in a rack pair, "sun" or "ring" in a planetary set.
+
+        Examples
+        --------
+        >>> from py_gearworks.pairs import SpurRackPair
+        >>> pair = SpurRackPair((20, 10), module=2)
+        >>> pinion, rack = pair.turned(1, fixed="rack").gears()
+        >>> round(float(pinion.center[1]), 3)  # one tooth further along the rack
+        -6.283
+        """
+        stage = copy.copy(self)
+        targets = stage._targets
+        targets.turn += turn
+        if fixed in (None, self.AXES):
+            return stage
+        before = self._can_be_fixed()
+        if fixed not in before:
+            raise ValueError(
+                f"fixed has to be None or one of {[self.AXES, *before]}, got {fixed!r}."
+            )
+        after = stage._can_be_fixed()
+        back = before[fixed].placement * after[fixed].placement.invert()
+        targets.placement = back * targets.placement
+        targets.direction = back.rotation_matrix() @ np.asarray(targets.direction)
+        return stage
+
+    @abstractmethod
+    def _can_be_fixed(self) -> dict[str, PresetGear]:
+        """Gears that can stand still in `turned`, by name."""
 
     def build_parts(
         self,
@@ -212,6 +261,10 @@ class GearPair(GearStage[PairTargetsT], MeshResults):
         """
         mesh = self._targets._placed_mesh()
         return mesh.gear1, mesh.gear2
+
+    def _can_be_fixed(self) -> dict[str, PresetGear]:
+        gear1, gear2 = self.gears()
+        return {"gear1": gear1, "gear2": gear2}
 
     @classmethod
     def from_gears(cls, gear1: PresetGear, gear2: PresetGear, **inputs) -> Self:

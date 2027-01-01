@@ -195,7 +195,10 @@ def test_contact_at_both_ends_of_the_backlash(name):
 
 
 def check_contact(mesh, place):
-    """The teeth touch at bias = +-1, are apart between, and overlap outside."""
+    """The teeth touch at bias = +-1, are apart between, and overlap outside.
+
+    The primary flanks touch at 1: gear 1 can only turn towards +p then.
+    """
     gear1, gear2 = mesh.gear1, mesh.gear2
 
     def clearance(bias):
@@ -206,6 +209,7 @@ def check_contact(mesh, place):
         b = placed(outline2, gear2.placement)
         return a.distance(b), a.intersection(b).area
 
+    turn = 0.1 * mesh.backlash.angle1 * np.sign(gear1.section.domain.bend.kappa)
     place(0)
     for height in common_heights(gear1, gear2):
         outline1, outline2 = (
@@ -217,6 +221,14 @@ def check_contact(mesh, place):
             # the outlines are polygons, off by about 1e-4
             assert gap < 5e-4
             assert overlap < 5e-5
+            place(bias)
+            mate = placed(outline2, gear2.placement)
+            blocked, free = (
+                placed(outline1, gear1.placement * Placement(yaw=side * bias * turn))
+                for side in (-1, 1)
+            )
+            assert blocked.intersection(mate).area > 2e-4
+            assert free.intersection(mate).area < 5e-5
             assert clearance(1.1 * bias)[1] > 2e-4
 
 

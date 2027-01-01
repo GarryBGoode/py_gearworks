@@ -200,7 +200,7 @@ def test_bias(make):
             middle[0].placement,
             middle[2].placement,
         )
-        angle = bias * planetary.planet_play / 2
+        angle = -bias * planetary.planet_play / 2
         for turned, before in zip(planets, middle[1], strict=True):
             np.testing.assert_allclose(turned.center, before.center, atol=1e-12)
             relative = before.placement.invert() * turned.placement
@@ -217,11 +217,61 @@ def test_bias(make):
                     assert common.area < 5e-5
 
 
+@every_set
+@pytest.mark.parametrize("fixed", [None, "carrier", "sun", "ring"])
+def test_turned(make, fixed):
+    """All members turn as `speeds` says, and stay in mesh."""
+    planetary = make(direction=(0.6, 0.8, 0), placement=Placement(3, -2, 1, yaw=0.3))
+    z_sun = planetary.targets.number_of_teeth[0]
+    turn = 2.3
+    turned = planetary.turned(turn, fixed=fixed)
+    # the sun relative to the carrier
+    angle = turn * 2 * np.pi / z_sun
+    if fixed == "sun":
+        speeds = planetary.speeds(sun=0, carrier=-1)
+    else:
+        speeds = planetary.speeds(**{"sun": 1, fixed or "carrier": 0})
+    speeds = {
+        name: getattr(speeds, name) * angle / (speeds.sun - speeds.carrier)
+        for name in ("sun", "planet", "ring", "carrier")
+    }
+    sun, planets, ring = planetary.gears()
+    sun_after, planets_after, ring_after = turned.gears()
+
+    def angle_of(vector):
+        return np.arctan2(vector[1], vector[0])
+
+    def same_angle(a, b):
+        assert np.cos(a - b) == pytest.approx(1, abs=1e-12)
+
+    for before, after, name in [
+        (sun, sun_after, "sun"),
+        (ring, ring_after, "ring"),
+        *((b, a, "planet") for b, a in zip(planets, planets_after, strict=True)),
+    ]:
+        motion = (
+            after.placement.rotation_matrix() @ before.placement.rotation_matrix().T
+        )
+        same_angle(np.arctan2(motion[1, 0], motion[0, 0]), speeds[name])
+    np.testing.assert_allclose(ring_after.center, sun.center, atol=1e-9)
+    np.testing.assert_allclose(sun_after.center, sun.center, atol=1e-9)
+    for before, after in zip(planets, planets_after, strict=True):
+        arms = [gear.center - sun.center for gear in (before, after)]
+        same_angle(angle_of(arms[1]) - angle_of(arms[0]), speeds["carrier"])
+    for name in ("sun_planet", "planet_ring"):
+        gaps = [
+            np.nanmean(side.gap)
+            for stage in (planetary, turned)
+            for side in getattr(stage, name).contact.crossings()
+        ]
+        assert gaps == pytest.approx([gaps[0]] * 4, rel=0.05)
+
+
 def test_bias_shows_the_backlash():
     """The gap on the open side of the teeth is the normal backlash."""
     planetary = SpurPlanetarySet((20, 20, 60), 2, 5, bias=1)
     sun, planets, _ = planetary.gears()
-    turn = Placement(yaw=-planetary.planet_play)
+    turn = Placement(yaw=planetary.planet_play)
     planet = polygon(planets[0], 1.0)
     # back to the other side: the flanks move by the backlash along their normal
     open_side = placed(planet, planets[0].placement * turn)

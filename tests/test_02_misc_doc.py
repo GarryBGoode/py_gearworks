@@ -55,6 +55,7 @@ def _example_scripts():
     scripts = sorted(
         glob.glob(os.path.join(examples_dir, "*.py"))
         + glob.glob(os.path.join(examples_dir, "guide", "*.py"))
+        + glob.glob(os.path.join(examples_dir, "quick_reference", "*.py"))
     )
     return [s for s in scripts if os.path.basename(s) not in SKIPPED_SCRIPTS]
 

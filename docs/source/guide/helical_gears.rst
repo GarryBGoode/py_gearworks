@@ -23,6 +23,9 @@ It prints:
    Helix angle of gear 1: 20 degrees
    Helix angle of gear 2: -20 degrees
    Transverse module: 2.1284 mm
+   Contact ratio, spur: 1.20
+   Contact ratio, helical: 2.13
+   Contact ratio, herringbone: 1.69
 
 Why 38.310 mm?
 --------------
@@ -52,6 +55,14 @@ What to notice
   :py:class:`~py_gearworks.presets.cylindrical.HelicalGear`, set the opposite sign yourself.
 - **Helical gears push each other along their axes**, so they need axial bearings. The two halves
   of herringbone teeth push in opposite directions, and the forces cancel.
+- **The helix adds to the contact ratio**, the average number of tooth pairs that touch. On
+  helical teeth the contact starts at one end of the width and moves to the other, so a pair of
+  teeth stays in contact for longer. ``total_ratio`` includes this, and a larger width or helix
+  angle increases it. The halves of herringbone teeth touch at the same time, so each one only
+  counts with its own width, 8 mm here.
+- **The contact is a slanted line on each tooth.** On spur teeth it goes straight across the
+  width. To see it, make the pair with ``bias=1`` so that the teeth touch, and show
+  ``pair.build_contact_lines()`` together with the gears.
 - **Tooth shape parameters use the normal module**: a ``tip_fillet`` of 0.1 is 0.2 mm here.
   :py:attr:`~py_gearworks.presets.common.PresetGear.module` is the normal module of a gear, and
   ``scale`` is the transverse one.
@@ -60,5 +71,4 @@ See also
 --------
 
 - :py:class:`~py_gearworks.pairs.involute.HelicalGearPair`: all parameters of the pair.
-- :doc:`contact_ratio`: the ratio there is for one section. The helix adds to it along the
-  width, which is not included.
+- :doc:`contact_ratio`: what the contact ratio of one section means.

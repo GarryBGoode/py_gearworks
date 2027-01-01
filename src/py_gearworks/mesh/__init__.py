@@ -9,7 +9,9 @@ from py_gearworks.mesh.backlash import Backlash, InvoluteBacklash
 from py_gearworks.mesh.base import GearMesh
 from py_gearworks.mesh.bevel import BevelMesh
 from py_gearworks.mesh.contact import CommonCurves, ContactCurves
+from py_gearworks.mesh.crossings import CrossingSide, GearCrossings, Sides
 from py_gearworks.mesh.cylindrical import CylindricalMesh, RackMesh
+from py_gearworks.mesh.lines import CrossingLine, CrossingLines
 from py_gearworks.mesh.planetary import PlanetaryMesh
 
 __all__ = [
@@ -17,9 +19,14 @@ __all__ = [
     "BevelMesh",
     "CommonCurves",
     "ContactCurves",
+    "CrossingLine",
+    "CrossingLines",
+    "CrossingSide",
     "CylindricalMesh",
+    "GearCrossings",
     "GearMesh",
     "InvoluteBacklash",
     "PlanetaryMesh",
     "RackMesh",
+    "Sides",
 ]

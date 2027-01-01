@@ -289,13 +289,14 @@ def test_mesh_to(beta, bias):
     mesh = CylindricalMesh(gear1, gear2)
     # `main` used the transverse module for the backlash of helical gears
     mesh.backlash.along_line_of_action = 0.05 * gear2.scale
-    placement = mesh.mating_placement(DIRECTION, bias, 3.0)
+    # `main` turned gear 2 the other way with the bias
+    placement = mesh.mating_placement(DIRECTION, -bias, 3.0)
     assert_same_pose(placement, REFERENCE["pairs"][f"{kind}_bias{bias}"], 31)
 
-    # a rack shifted the other way with the bias
+    # racks already went this way
     mesh = RackMesh(gear1, HelicalRack(12, helix_angle=-beta, **common))
     mesh.backlash.along_line_of_action = 0.05 * gear1.scale
-    placement = mesh.mating_rack_placement(DIRECTION, -bias)
+    placement = mesh.mating_rack_placement(DIRECTION, bias)
     old = REFERENCE["pairs"][f"{kind}_rack_bias{bias}"]
     difference = placement.rotation_matrix().T @ (
         np.array(old["position"]) - placement.translation

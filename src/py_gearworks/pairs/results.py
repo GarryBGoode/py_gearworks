@@ -3,10 +3,22 @@
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Self, cast
 
+import numpy as np
+
 import py_gearworks.curves as crv
-from py_gearworks.mesh import Backlash, ContactCurves, GearMesh, InvoluteBacklash
+from py_gearworks.mesh import (
+    Backlash,
+    ContactCurves,
+    CrossingLines,
+    CrossingSide,
+    GearMesh,
+    InvoluteBacklash,
+    Sides,
+)
 
 if TYPE_CHECKING:  # build123d / OCP only when building
+    from build123d import Compound
+
     from py_gearworks.output.cad import ContactShapes
 
 
@@ -54,10 +66,11 @@ class InvoluteBacklashValues(BacklashValues):
 
 
 class Contact:
-    """Contact of the teeth of a pair, in one transverse section.
+    """Contact of the teeth of a pair.
 
-    Every method takes a position `w` along the width of gear 1, from 0 to 1. None is
-    the middle of the common width.
+    Nearly everything is for one transverse section, at a position `w` along the width
+    of gear 1, from 0 to 1. None is the middle of the common width. What has no `w` is
+    for the whole width.
     """
 
     def __init__(self, mesh: GearMesh):
@@ -69,6 +82,75 @@ class Contact:
         See `GearMesh.transverse_contact_ratio`.
         """
         return self._mesh.transverse_contact_ratio(w)
+
+    def overlap_ratio(self) -> float:
+        """Overlap ratio: how many teeth the helix or spiral covers along the width.
+
+        0 for straight teeth. See `GearMesh.overlap_ratio`.
+        """
+        return self._mesh.overlap_ratio()
+
+    def total_ratio(self, w: float | None = None) -> float:
+        """Total contact ratio: the transverse one plus the overlap ratio.
+
+        See `GearMesh.total_contact_ratio`.
+        """
+        return self._mesh.total_contact_ratio(w)
+
+    def phase_range(self, w: float | None = None) -> Sides[tuple[float, float]]:
+        """Start and end of the path of contact, in tooth pitches from the pitch point.
+
+        ``phase_range().primary`` and ``phase_range().secondary``, see
+        `GearMesh.phase_range`.
+        """
+        return self._mesh.phase_range(w)
+
+    def crossings(self, w: float | None = None) -> Sides[CrossingSide]:
+        """Where the flanks of each gear cross the path of contact now.
+
+        ``crossings().primary.gear1.points``, ``crossings().primary.gap``. The teeth
+        only touch where the gap is 0, see `points`. Also has the numbers to turn the
+        gears until the teeth cross somewhere else, see `CrossingSide`. `w` has to be on
+        the gears, see `GearMesh.crossings`.
+        """
+        return self._mesh.crossings(w)
+
+    def points(self, w: float | None = None) -> Sides[np.ndarray]:
+        """Points where the teeth touch now, each one of shape (n, 3).
+
+        ``points().primary`` and ``points().secondary``, in world coordinates. Both are
+        empty if the `bias` is between -1 and 1, see `GearMesh.contact_points`.
+        """
+        return self._mesh.contact_points(w)
+
+    def lines(self, tolerance: float | None = None) -> Sides[list[crv.Curve]]:
+        """Contact lines: where the teeth touch now, along the whole width.
+
+        ``lines().primary`` and ``lines().secondary``, in world coordinates, one for
+        each pair of teeth that touch. `build_contact_lines` of the pair is the same in
+        build123d.
+
+        Parameters
+        ----------
+        tolerance : float or None
+            Flanks with a smaller gap or overlap count as touching, in mm. None: a
+            millionth of the module. Crowned teeth only touch at a point, a few
+            thousandths of a mm gives them a longer line.
+
+        See Also
+        --------
+        GearMesh.contact_lines
+        """
+        return self._mesh.contact_lines(tolerance)
+
+    def crossing_lines(self) -> Sides[CrossingLines]:
+        """Lines of the crossings along the width, for every tooth of each gear.
+
+        ``crossing_lines().primary.gear1[0].curve``, and ``.tooth`` is the number of
+        that tooth. The flanks touch where the lines of the two gears are at the same
+        place, see `lines`.
+        """
+        return self._mesh.crossing_lines()
 
     def curves(self, w: float | None = None) -> ContactCurves[crv.ArcCurve, crv.Curve]:
         """Circles of both gears, path of contact and line of action, by name.
@@ -115,7 +197,7 @@ class MeshResults:
 
     @property
     def contact(self) -> Contact:
-        """Contact ratio, path of contact, line of action."""
+        """Contact ratio, path of contact, line of action, contact points and lines."""
         return Contact(self._mesh)
 
     def build_contact_curves(self, w: float | None = None) -> "ContactShapes":
@@ -136,6 +218,23 @@ class MeshResults:
         from py_gearworks.output.cad import contact_shapes
 
         return contact_shapes(self._mesh.contact_curves(w))
+
+    def build_contact_lines(self, tolerance: float | None = None) -> "Compound":
+        """Build the lines where the teeth touch now in build123d, in their places.
+
+        A Compound with a child for each line, labelled ``contact_line_primary`` or
+        ``contact_line_secondary``. Empty if the teeth don't touch.
+
+        Parameters
+        ----------
+        tolerance : float or None
+            Flanks with a smaller gap or overlap count as touching, in mm. None: a
+            millionth of the module. See `Contact.lines`.
+        """
+        # local import: build123d / OCP only when building
+        from py_gearworks.output.cad import contact_line_shapes
+
+        return contact_line_shapes(self._mesh.contact_lines(tolerance))
 
 
 class CylindricalResults(MeshResults):

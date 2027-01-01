@@ -32,7 +32,7 @@ from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear, GearCircles
 from py_gearworks.engine.section import GearSection
 from py_gearworks.fit_defs import recommend_n_points
-from py_gearworks.mesh import CommonCurves, ContactCurves
+from py_gearworks.mesh import CommonCurves, ContactCurves, Sides
 from py_gearworks.output.shapes import (
     make_planar_face,
     make_wire_ordered,
@@ -459,6 +459,7 @@ CURVE_COLORS = {
     "operating_pitch": "cyan",
     "path_of_contact": "red",
     "line_of_action": "orange",
+    "contact_line": "red",
 }
 """Colors of the reference and contact curves."""
 
@@ -530,6 +531,16 @@ def contact_shapes(curves: ContactCurves) -> ContactShapes:
             line_of_action=wires("line_of_action"),
         ),
     )
+
+
+def contact_line_shapes(lines: Sides[list[crv.Curve]]) -> bd.Compound:
+    """Convert contact lines into a Compound with a wire for each one."""
+    shapes = [
+        _styled(bd.Wire(curve_edges(curve)), "contact_line", f"_{side}")
+        for side, curves in zip(("primary", "secondary"), lines, strict=True)
+        for curve in curves
+    ]
+    return _labelled_compound("contact_lines", shapes)
 
 
 def _styled(shape, name: str, suffix: str):

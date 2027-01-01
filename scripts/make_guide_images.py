@@ -1,10 +1,15 @@
-"""Draw the 3D images of the guide: what the scripts in examples/guide/ show().
+"""Draw the 3D images of the guide and the quick reference: what their scripts show().
 
 The scripts run with `show` of ocp_vscode replaced, so the images always have the parts
-of the example. They are written to docs/source/assets/guide/<script name>.svg. Without
-names, only the images that a page of the guide uses are drawn.
+of the example. Those of examples/guide/ are written to
+docs/source/assets/guide/<script name>.svg, those of examples/quick_reference/ to
+docs/source/assets/quick_reference/. Without names, only the images that a page of the
+docs uses are drawn.
 
-Usage: python scripts/make_guide_images.py [name ...], e.g. 02_first_pair
+The gear pump of examples/build123d_crescent_gearpump.py is drawn open, to
+docs/source/assets/gearpump.svg.
+
+Usage: python scripts/make_guide_images.py [name ...], e.g. 02_first_pair or gearpump
 """
 
 import argparse
@@ -12,14 +17,14 @@ import contextlib
 import runpy
 import tempfile
 from pathlib import Path
+from unittest import mock
 
-import ocp_vscode
-from build123d import Compound, ExportSVG
+from build123d import Axis, Compound, ExportSVG, Pos
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = REPO_ROOT / "examples" / "guide"
-PAGES = REPO_ROOT / "docs" / "source" / "guide"
-IMAGES = REPO_ROOT / "docs" / "source" / "assets" / "guide"
+EXAMPLES = REPO_ROOT / "examples"
+DOCS = REPO_ROOT / "docs" / "source"
+FOLDERS = ("guide", "quick_reference")  # of the scripts, and of their images
 SIZE = 150  # largest dimension of the drawing
 VIEW = (0, -40, 70)  # direction to look from
 
@@ -27,15 +32,27 @@ VIEW = (0, -40, 70)  # direction to look from
 def shown_parts(script: Path) -> list:
     """Run an example and return what it passes to show()."""
     shown = []
-    original = ocp_vscode.show
-    ocp_vscode.show = lambda *parts, **options: shown.extend(parts)
-    try:
+    with (
+        mock.patch("ocp_vscode.show", lambda *parts, **options: shown.extend(parts)),
+        mock.patch("py_gearworks.output.animation.animate_gears"),
         # some examples export files to the current folder
-        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
-            runpy.run_path(str(script), run_name="__main__")
-    finally:
-        ocp_vscode.show = original
+        tempfile.TemporaryDirectory() as folder,
+        contextlib.chdir(folder),
+    ):
+        runpy.run_path(str(script), run_name="__main__")
     return shown
+
+
+def open_gear_pump() -> list:
+    """Parts of the gear pump example, with the cover turned over next to the body."""
+    shown = shown_parts(EXAMPLES / "build123d_crescent_gearpump.py")
+    parts = {part.label: part for part in shown}
+    body, cover = parts["body"], parts["cover"]
+    size = body.bounding_box().size.X
+    cover = cover.rotate(Axis.Y, 180)
+    top = body.bounding_box().max.Z
+    cover = Pos(1.1 * size, 0, top - cover.bounding_box().max.Z) * cover
+    return [parts["gear1"], parts["gear2"], parts["crescent"], body, cover]
 
 
 def write_svg(parts: list, path: Path) -> None:
@@ -58,8 +75,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("names", nargs="*", help="scripts, without .py")
     names = parser.parse_args().names
-    IMAGES.mkdir(parents=True, exist_ok=True)
-    pages = "".join(page.read_text(encoding="utf-8") for page in PAGES.glob("*.rst"))
-    for script in sorted(EXAMPLES.glob("*.py")):
-        if script.stem in names or (not names and f"{script.stem}.svg" in pages):
-            write_svg(shown_parts(script), IMAGES / f"{script.stem}.svg")
+    pages = [*DOCS.glob("*.rst"), *(DOCS / "guide").glob("*.rst")]
+    text = "".join(page.read_text(encoding="utf-8") for page in pages)
+    if "gearpump" in names or not names:
+        write_svg(open_gear_pump(), DOCS / "assets" / "gearpump.svg")
+    for folder in FOLDERS:
+        images = DOCS / "assets" / folder
+        images.mkdir(parents=True, exist_ok=True)
+        for script in sorted((EXAMPLES / folder).glob("*.py")):
+            used = f"{folder}/{script.stem}.svg" in text
+            if script.stem in names or (not names and used):
+                write_svg(shown_parts(script), images / f"{script.stem}.svg")

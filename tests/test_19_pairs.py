@@ -407,12 +407,12 @@ def test_same_as_meshing_presets():
     assert BevelMesh(gear1, gear2).shaft_angle == pytest.approx(PI / 2)
 
 
-def test_fixed_rack():
-    pair = SpurRackPair((20, 10), 2, 5, fixed="rack", placement=TILT, pinion_travel=4)
+def test_placed_rack():
+    pair = SpurRackPair((20, 10), 2, 5, placed="rack", placement=TILT, pinion_travel=4)
     pair.targets.backlash = None
     pinion, rack = pair.gears()
     assert rack.placement == TILT
-    # the heights are the same way around as with a fixed pinion
+    # the heights are the same way around as with a placed pinion
     pair.targets.axial_offset = 3
     local = TILT.invert() * pair.gears()[0].placement
     np.testing.assert_allclose(local.translation, [20, 4, -3], atol=1e-9)
@@ -421,8 +421,92 @@ def test_fixed_rack():
         pair.gears()
     with pytest.raises(ValueError, match="pinion_travel"):
         SpurRackPair((20, 10), pinion_travel=1).gears()
-    with pytest.raises(ValueError, match="fixed"):
-        SpurRackPair((20, 10), fixed="gear").gears()
+    with pytest.raises(ValueError, match="placed"):
+        SpurRackPair((20, 10), placed="gear").gears()
+
+
+def assert_same_placement(a, b):
+    np.testing.assert_allclose(
+        a.transformation_matrix(), b.transformation_matrix(), atol=1e-9
+    )
+
+
+def crossing_phases(pair):
+    """Phase of the nearest crossing, modulo 1, for both gears and both sides."""
+    sides = pair.contact.crossings()
+    return np.array(
+        [[np.nanmin(gear.phase) for gear in (side.gear1, side.gear2)] for side in sides]
+    )
+
+
+@every_pair
+def test_turned(make):
+    """Both gears turn around their own axes, by the same number of teeth."""
+    pair = make(placement=TILT, direction=UP)
+    turned = pair.turned(1.3).turned(1)
+    assert turned.targets.turn == pytest.approx(2.3)
+    assert pair.targets.turn == 0
+    for sign, before, after in zip((1, -1), pair.gears(), turned.gears(), strict=True):
+        motion = before.placement.invert() * after.placement
+        bend = before.section.domain.bend
+        if bend.kappa == 0:
+            expected = Placement(y=sign * 2.3 * PI * before.scale)
+        else:
+            expected = Placement(yaw=sign * 2.3 * bend.pitch_angle)
+        assert_same_placement(motion, expected)
+    # the crossings of both gears go along the path by as much
+    for before, after, direction in zip(
+        crossing_phases(pair), crossing_phases(turned), (-1, 1), strict=True
+    ):
+        moved = after - before - direction * 2.3
+        assert moved == pytest.approx(np.rint(moved), abs=1e-7)
+    assert [side.turn_per_phase for side in pair.contact.crossings()] == [-1, 1]
+
+
+@every_pair
+def test_turned_with_a_fixed_gear(make):
+    """It stands still, and the other one moves relative to it as with fixed axes."""
+    pair = make(placement=TILT, direction=UP, bias=0.5, turn=0.4)
+    free = [gear.placement for gear in pair.turned(3.3).gears()]
+    names = ("gear1", "gear2")
+    if isinstance(pair, SpurRackPair | HelicalRackPair):
+        names = ("pinion", "rack")
+    for i, name in enumerate(names):
+        turned = pair.turned(3.3, fixed=name)
+        places = [gear.placement for gear in turned.gears()]
+        assert_same_placement(places[i], pair.gears()[i].placement)
+        assert_same_placement(
+            places[0].invert() * places[1], free[0].invert() * free[1]
+        )
+        assert turned.backlash == pair.backlash
+        back = turned.turned(-3.3, fixed=name)
+        for gear, original in zip(back.gears(), pair.gears(), strict=True):
+            assert_same_placement(gear.placement, original.placement)
+    with pytest.raises(ValueError, match="fixed has to be None or one of"):
+        pair.turned(1, fixed="carrier")
+
+
+def test_full_turn():
+    """Gear 2 is somewhere else after a full turn of gear 1, not at any fitting tooth."""
+    pair = SpurGearPair((20, 40), 2, 5)
+    motion = [
+        before.placement.invert() * after.placement
+        for before, after in zip(pair.gears(), pair.turned(20).gears(), strict=True)
+    ]
+    assert_same_placement(motion[0], Placement())
+    assert_same_placement(motion[1], Placement(yaw=PI))
+
+
+def test_rolling_along_a_rack():
+    """The same as the travel of a pinion that is placed on the rack."""
+    pair = HelicalRackPair(
+        (17, 12), 2, 10, helix_angle=BETA, placed="rack", placement=TILT
+    )
+    turned = pair.turned(2.6, fixed="rack").gears()
+    pitch = pair.travel_per_turn / 17
+    pair.targets.pinion_travel = 2.6 * pitch
+    for gear, expected in zip(turned, pair.gears(), strict=True):
+        assert_same_placement(gear.placement, expected.placement)
 
 
 def test_mating_rolling_circles():

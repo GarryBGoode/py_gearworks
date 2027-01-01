@@ -230,6 +230,7 @@ class BevelGear(PresetGear):
         direction : np.ndarray
             Shape (3,). From the other gear to the pitch point, world coordinates.
         bias : float
-            Where this gear is turned within the backlash, -1 to 1.
+            Where this gear is turned within the backlash, -1 to 1. With 1 the primary
+            flanks of both gears touch, with -1 the secondary ones.
         """
         self.placement = BevelMesh(other, self).mating_placement(direction, bias)

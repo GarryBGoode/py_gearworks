@@ -1,61 +1,101 @@
-Detailed Workflow Examples
-===========================
+Workflow Examples with Build123d
+================================
 
-The following examples demonstrate complete mini-projects using py_gearworks along with `build123d <https://github.com/gumyr/build123d>`_. 
-The examples are available in the `examples` folder of the repository.
+Two small projects that use py_gearworks together with
+`build123d <https://github.com/gumyr/build123d>`_. Both scripts are in the ``examples``
+folder of the repository. For the basics, start with :doc:`guide/machine_part`.
 
-These examples were developed in Visual Studio Code, with the `OCP CAD Viewer <https://marketplace.visualstudio.com/items?itemName=bernhard-42.ocp-cad-viewer>`_ extension for visualization. 
-The examples can be run in any Python environment, but the OCP CAD Viewer (and ocp_vscode python package) is necessary for the `show()` and `animate()` methods to work.
+The scripts display the parts in `OCP CAD Viewer
+<https://marketplace.visualstudio.com/items?itemName=bernhard-42.ocp-cad-viewer>`_, an
+extension of Visual Studio Code. They need the ``ocp_vscode`` Python package for that. In
+another viewer, replace the ``show()``, ``show_all()`` and ``animate()`` calls.
 
 Simple gears on a backplate
 ----------------------------
 
-Various properties and methods are made available in the class :py:class:`GearInfoMixin <py_gearworks.wrapper.GearInfoMixin>`. 
-The following example demonstrates the creation of a gear-pair and attaching them to a base-plate: 
+Two helical gears with a sleeve, a bore and a pin hole, attached to a base plate with
+build123d joints.
 
 .. image:: ./assets/gears_on_plate.png
   :align: center
-  :alt: token gears_on_plate
+  :alt: Two helical gears with sleeves on a base plate
 
 Highlights:
 
-* You can use \
-  :py:attr:`center_location_bottom <py_gearworks.wrapper.GearInfoMixin.center_location_bottom>`, \
-  :py:attr:`center_location_top <py_gearworks.wrapper.GearInfoMixin.center_location_top>`, \
-  :py:attr:`face_location_bottom <py_gearworks.wrapper.GearInfoMixin.face_location_bottom>`, \
-  :py:attr:`face_location_bottom <py_gearworks.wrapper.GearInfoMixin.face_location_bottom>` to align parts with gear centers.
-* Note that **center** refers to the pitch circle center and **face** refers to the face (surface) of the gear. These are different for bevel gears.
-* :py:attr:`gear.center <py_gearworks.wrapper.GearInfoMixin.center>` is a numpy array, often needs to be converted to a `Vector` for build123d via :py:func:`np2v() <py_gearworks.conv_build123d.np2v>`.
-* Ideal center distance can be retrieved after calling the :py:meth:`mesh_to() <py_gearworks.wrapper.InvoluteGear.mesh_to>` method, and calculating the difference of :py:attr:`gear.center <py_gearworks.wrapper.GearInfoMixin.center>` values.
-
+* **The sleeves are placed with**
+  :py:meth:`~py_gearworks.presets.common.PresetGear.center_location`. Its argument goes from
+  0 at the bottom face to 1 at the top face, so ``center_location(1)`` is the center of the top
+  face. It turns with the gear, its X axis points at a tooth.
+* **Bevel gears also need** :py:meth:`~py_gearworks.presets.common.PresetGear.face_location`.
+  Their pitch circle is not in the plane of the flat end face: ``center_location`` is the center
+  of the pitch circle, ``face_location`` is on the face. They are the same for the gears here.
+* **The holes of the plate come from the positions of the gears.** The pair has already placed
+  them at the right center distance, and the difference of their
+  :py:attr:`~py_gearworks.engine.gear.Gear.center` values is the vector between the axes. If you
+  only need the number, use
+  :py:attr:`~py_gearworks.pairs.involute.HelicalGearPair.center_distance` of the pair.
+* **Positions are numpy arrays.** ``Vector(*gear1.center)`` converts one to a build123d
+  ``Vector``.
 
 .. literalinclude:: ../../examples/build123d_example.py
-
+   :language: python
+   :start-at: import py_gearworks
 
 
 Crescent Gear Pump
 -------------------
 
-This example demonstrates building a gear pump. The design is missing fasteners and seals,
-but showcases the gear generator and its helper functions for build-123d workflow.
+An internal gear pump. The pinion drives the ring gear, and both carry oil from the inlet to
+the outlet in the spaces between their teeth. The crescent seals the teeth on the way. On the
+other side, the meshing teeth keep the oil from flowing back.
+
+.. image:: ./assets/gearpump.svg
+  :align: center
+  :width: 90%
+  :alt: The open pump: the gears and the crescent in the body, and the cover turned over
+
+On the left are the gears in the body, on the right is the cover, turned over. It has the
+pockets of the inlet and the outlet. The crescent, the pockets and the land between them are
+made from the curves of the gears:
+
+.. plot:: plots/guide/gearpump.py
+   :align: center
+   :alt: The crescent and the pockets between the circles of the gears, and the land
 
 Highlights:
 
-* You can use :py:attr:`center_location_bottom <py_gearworks.wrapper.GearInfoMixin.center_location_bottom>`, :py:attr:`center_location_top <py_gearworks.wrapper.GearInfoMixin.center_location_top>`, to align build123d parts with gear centers.
-* Reference circles of the gear can be generated using the :py:meth:`build_addendum_circle() <py_gearworks.wrapper.GearInfoMixin.build_addendum_circle>` and :py:meth:`build_dedendum_circle() <py_gearworks.wrapper.GearInfoMixin.build_dedendum_circle>` methods.
-* The :py:func:`generate_line_of_contact() <py_gearworks.wrapper.generate_line_of_contact>` function is available for generating the line of contact between gears. Line of contact was used to design blocking section of the side channel.
-* Sometimes converter functions are needed such as :py:func:`arc_to_b123d() <py_gearworks.conv_build123d.arc_to_b123d>` and :py:func:`line_to_b123d() <py_gearworks.conv_build123d.line_to_b123d>`. These convert between py_gearworks' own geometry classes and build123d geometry.
-* Animation is used from `ocp_vscode` to visualize the gear meshing.
+* **The crescent is the space between the tip circles**, minus a clearance. The tips of a ring
+  gear point inwards, so its :py:meth:`~py_gearworks.engine.gear.Gear.tip_radius` is smaller
+  than its :py:meth:`~py_gearworks.engine.gear.Gear.root_radius`. The crescent is as long as 5
+  teeth of the pinion, from ``pitch_angle``.
+* **The pockets are between the root circles**, so they open the tooth spaces of both gears.
+* **The land is where the teeth seal.** While the gears turn, the contact moves along the
+  :doc:`path of contact <guide/contact_ratio>`, and the next one follows one base pitch behind.
+  In the position of the figure, two contacts are at the same distance from the pitch point. The
+  edges of the land go through them. On a narrower land the outlet would be open to the inlet for
+  a moment. On a wider one, oil would be trapped between the contacts while the space for it
+  changes, which causes pressure peaks and cavitation.
+* **The flow rate comes from the volumes of the parts.** A cylinder at the tip circle minus the
+  gear is the volume of its tooth spaces. For every tooth, one space of each gear goes to the
+  outlet, and the space between the two contacts goes back to the inlet. Without that last part
+  the result would be 13 % too high. Leaks are not included, a real pump delivers less.
+* **The gears turn in the viewer** with
+  :py:func:`~py_gearworks.output.animation.animate_gears`. It finds the parts by their labels, so
+  the pinion gets its label again after the bore is cut.
 
+It prints:
 
-.. image:: ./assets/gearpump_1.png
-  :align: center
-  :alt: token gearpump_1
+.. code-block:: text
+
+   Contact ratio: 1.58
+   Width of the land: 5.55 mm
+   Flow per tooth: 238.5 mm3
+   Flow per turn of the pinion: 3.10 cm3
+   Flow at 1500 rpm: 4.65 l/min
 
 .. literalinclude:: ../../examples/build123d_crescent_gearpump.py
+   :language: python
+   :start-at: import numpy
 
-Here you can find the sketches that helped the construction of the crescent and the fluid channels.
-
-.. image:: ./assets/gearpump_2.png
-  :align: center
-  :alt: token gearpump_with_circles
+The bearings, the bolts, the threads and the seals themselves are left out, and the strength of
+the parts is not checked.

@@ -40,10 +40,16 @@ What to notice
   :doc:`Profile shift <profile_shift>` brings it back.
 - **So does a larger center distance.** The teeth reach less far into each other. Check the
   contact ratio again after changing the :doc:`backlash <backlash>`.
+- **Helical teeth have more.** ``transverse_ratio`` is for one section. The teeth also overlap
+  along the width, which ``overlap_ratio`` measures. ``total_ratio`` is the sum of both, see
+  :doc:`helical_gears`.
 - **A low contact ratio is not an error.** The pair is still made, without a warning.
 - **The curves can be shown with the gears.**
   :py:meth:`~py_gearworks.pairs.involute.SpurGearPair.build_contact_curves` has the path of
   contact, the line of action and the circles of the gears.
+- **So can the points where the teeth touch now**, with ``pair.contact.points()``. They only
+  touch with a :doc:`bias <backlash>` of 1 or -1, or without backlash. Across the whole width
+  they are lines, see :doc:`helical_gears`.
 
 See also
 --------

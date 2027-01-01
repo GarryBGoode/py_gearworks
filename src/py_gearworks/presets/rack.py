@@ -131,7 +131,8 @@ class InvoluteRack(CylindricalGear):
             For another definition, e.g. in mm or radians, use the `backlash` of a
             `RackMesh`.
         bias : float
-            Where this rack is moved within the backlash, -1 to 1.
+            Where this rack is moved within the backlash, -1 to 1. With 1 the primary
+            flanks of both touch, with -1 the secondary ones.
         axial_offset : float
             Height of the reference section of this rack above that of the gear, in mm.
         teeth : int

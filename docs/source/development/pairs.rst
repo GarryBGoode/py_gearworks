@@ -153,8 +153,21 @@ works for every tooth form.
 1.777
 
 The flanks are measured on the finished profile, so fillets, chamfers and undercut count.
-The teeth are taken as rigid and aligned: crowning along the width doesn't lower it. The
-overlap of helical teeth along the width is not included yet.
+The teeth are taken as rigid and aligned: crowning along the width doesn't lower it.
+
+On helical and spiral teeth the contact starts at one end of the width and ends at the other.
+The overlap ratio is how many teeth they turn by along the common width, and the total contact
+ratio is the sum of both:
+
+>>> from py_gearworks.pairs import HelicalGearPair
+>>> helical = HelicalGearPair((20, 40), module=2, width=20, helix_angle=np.radians(20))
+>>> round(helical.contact.overlap_ratio(), 3)
+1.089
+>>> total = helical.contact.transverse_ratio() + helical.contact.overlap_ratio()
+>>> bool(np.isclose(helical.contact.total_ratio(), total))
+True
+
+The two halves of herringbone teeth touch at the same time, so only one half counts.
 
 Two curves describe where the teeth touch, one for each side of the teeth. Both are on
 ``pair.contact``:
@@ -172,10 +185,51 @@ octoid             figure-eight on the sphere   roll angle / tooth pitch angle
 spherical involute great circle arc             length / base pitch, on the sphere
 ================== ============================ =======================================
 
-(*Line of contact* is something else: the line along the width where two flanks touch at
-one moment. The old ``generate_line_of_contact`` is the path of contact.)
+(A *contact line* is something else: the line along the width where two flanks touch at
+one moment, see below. The old ``generate_line_of_contact`` is the path of contact.)
 
-``contact.curves()`` has them together with the tip, pitch, root, outside and base circles of
+Where the teeth are on that path now is in ``crossings()``, for the gears in their current
+places. A *crossing* is where the flank of one gear crosses the path. It is a contact only if
+the flank of the other gear is there too, so each gear has its own, and ``gap`` is the distance
+between them. ``points()`` has only the ones that touch:
+
+>>> touching = SpurGearPair((20, 40), module=2, width=10, backlash=0.1, bias=1)
+>>> crossing_side = touching.contact.crossings().primary
+>>> crossing_side.gear1.points.shape == (len(crossing_side.gap), 3)
+True
+>>> len(touching.contact.points().primary), len(touching.contact.points().secondary)
+(2, 0)
+
+A row is a pair of facing teeth, in the order from the root to the tip of gear 1. If only one
+of the two gears reaches the path there, the other one has NaN.
+
+The *phase* is the position on the path: how many tooth pitches the gears turn while a contact
+moves there from the pitch point. ``phase_range()`` has the two ends of the path, and its
+length is the transverse contact ratio. To bring a contact to a phase, here to the end of the
+path, turn the gears:
+
+>>> start, end = touching.contact.phase_range().primary
+>>> turn = (end + crossing_side.phase_offset) * crossing_side.turn_per_phase
+>>> phases = touching.turned(turn).contact.crossings().primary.gear1.phase
+>>> bool(np.isclose(phases, end).any())
+True
+
+The points of all sections together are lines along the width. ``lines()`` has the contact
+lines, where the teeth touch now, and ``crossing_lines()`` the crossings of every tooth of each
+gear. On involute cylindrical gears they are straight. On helical ones they are tilted, and
+they start or end inside the width, where the teeth reach the end of the path:
+
+>>> helical = HelicalGearPair(
+...     (20, 40), module=2, width=20, helix_angle=np.radians(20), bias=1
+... )
+>>> [round(float(line.length), 2) for line in helical.contact.lines().primary]
+[0.51, 19.91, 10.99]
+>>> show(helical.build_contact_lines(), *helical.build_parts())  # doctest: +SKIP
+
+Crowned teeth only touch at a point, so their line is very short. With a ``tolerance``, as
+in ``lines(tolerance=0.005)``, a gap of up to 5 microns counts as contact too.
+
+``contact.curves()`` has the paths together with the tip, pitch, root, outside and base circles of
 both gears, by name. A single gear has ``circles()``:
 
 >>> pair = SpurGearPair((20, 40), module=2, width=10)
@@ -209,6 +263,37 @@ objects. ``compound()`` puts all of them in one:
 >>> round(edge.radius, 6)
 42.0
 >>> show(pair.build_contact_curves(1).compound(), *pair.build_parts())  # doctest: +SKIP
+
+Turning the gears
+-----------------
+
+Normally the axes of the gears stand still, in a planetary set that is the carrier. Their
+motion is one number then, the ``turn``: every gear turns by the same number of teeth, and a
+rack moves by as many pitches. ``turned`` gives a copy of the pair or set after that:
+
+>>> pair = SpurGearPair((20, 40), module=2)
+>>> gear1, gear2 = pair.turned(5).gears()  # a quarter turn of gear 1
+>>> round(float(np.degrees(gear1.placement.yaw)), 6)
+90.0
+
+If something else stands still, the whole pair is moved back by as much as that part has moved.
+So the other parts move around it, and the teeth stay in mesh. With a fixed rack the pinion
+rolls along it, and with a fixed ring the planets go around the sun:
+
+>>> from py_gearworks.pairs import SpurPlanetarySet
+>>> planetary = SpurPlanetarySet((20, 20, 60), module=2)
+>>> sun, planets, ring = planetary.turned(5, fixed="ring").gears()
+>>> float(np.round(np.degrees(np.arctan2(*planets[0].center[1::-1])), 6))  # the carrier
+30.0
+
+The ``turn`` is always measured with standing axes. Here that is 90° for the sun relative to
+the carrier, which has turned by 30°, so the sun has turned by 120° in total.
+
+Results like the backlash, the contact ratio and the phases don't depend on what is fixed. The
+path of contact only stands still together with the axes.
+
+``turn`` is also an input in ``targets``, measured from ``placement``. ``turned(fixed=...)``
+changes ``placement`` and ``direction`` too.
 
 Ring gears
 ----------
@@ -302,7 +387,7 @@ The names are the ones of a pair:
 >>> show(planetary.sun_planet.build_contact_curves(1).compound())  # doctest: +SKIP
 
 ``bias`` turns every planet around its own axis, while the sun, the ring and the carrier stay
-in place. At 1 and -1 the planets touch, so the backlash can be measured between the flanks
+in place. At 1 the primary flanks of the planets touch, at -1 the secondary ones, so the backlash can be measured between the flanks
 on the other side of the teeth in a CAD viewer. With profile shifts the play of a planet can
 be slightly different at the sun and at the ring. It stops at the smaller one,
 ``planet_play``.
@@ -334,7 +419,10 @@ never changes or moves them. The pairs and ``mesh_to`` are built on it, and it c
 directly for gears made from engine parts::
 
     GearMesh                       gear1, gear2, backlash,
-     │                             transverse_contact_ratio(), path_of_contact(),
+     │                             transverse_contact_ratio(), overlap_ratio(),
+     │                             total_contact_ratio(), path_of_contact(),
+     │                             phase_range(), crossings(), contact_points(),
+     │                             crossing_lines(), contact_lines(),
      │                             line_of_action(), operating_pitch_circles()
      ├─ CylindricalMesh            mating_placement(), also with a ring
      ├─ RackMesh                   mating_rack_placement(), mating_pinion_placement()
@@ -359,6 +447,15 @@ that solve for the center distance.
 long enough for any flank. It is trimmed where the flank of either gear ends, by height, so
 fillets and undercut need no special treatment. The gears have to be in their places.
 A wrong center distance gives a warning, and the contact at the distance of the mesh.
+
+``mesh/crossings.py`` finds the teeth on that path. It measures the flank of tooth 0 on the
+profile at ``w``, which gives its phase, and the other teeth are whole pitches away. Bias,
+crowning, end chamfers and different widths are all in that one measurement.
+
+``mesh/lines.py`` follows the crossings along the width. The turn of the helix is calculated at
+every ``w``. What crowning and end chamfers add to it, and how far the flanks reach, comes from
+a few measured sections between two stations of the width laws. A line is where a tooth is on
+its flank, and for a contact line also where the gap is zero.
 
 Rings have a negative pitch radius (and tooth pitch angle) in the calculations, as in the
 engine. With that, most formulas are the same as for external gears.
@@ -398,4 +495,4 @@ A new tooth form is a branch in ``mesh/tooth_form.py``, with its own mate check,
 theoretical path in ``mesh/contact.py``.
 
 Test new meshes by contact, like ``tests/test_17_mesh.py``: the actual profiles have to
-touch at a ``bias`` of 1 and -1, and be apart between.
+touch at a ``bias`` of 1 (primary flanks) and -1 (secondary ones), and be apart between.

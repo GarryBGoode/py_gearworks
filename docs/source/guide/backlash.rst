@@ -132,8 +132,9 @@ distance. They are larger than the pitch circles if the gears are moved apart.
 Bias: where the gap is
 ----------------------
 
-``bias`` turns gear 2 within the backlash. With -1 and 1 the teeth touch on one side, and
-with 0, the default, the gaps are equal. The backlash itself stays the same: the two gaps
+``bias`` turns gear 2 within the backlash. With 1 the primary flanks of both gears touch, with
+-1 the secondary ones, and with 0, the default, the gaps are equal. The primary flank of an
+external tooth is its clockwise side. The backlash itself stays the same: the two gaps
 always add up to the ``"normal"`` backlash, 0.5 mm in this figure.
 
 .. plot:: plots/guide/bias.py

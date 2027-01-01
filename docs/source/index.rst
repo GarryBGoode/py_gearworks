@@ -8,43 +8,42 @@ Introduction
 `Python Gearworks <https://github.com/GarryBGoode/py_gearworks>`_ is a Python module for accurate and feature-rich gear geometry generation.
 It is built upon the `build123d <https://github.com/gumyr/build123d>`_ Python package, but can be used with any CAD workflow via STEP export.
 
-Py_gearworks is built on geometric calculations via numpy and scipy, and it is designed to circumvent the common limitations of CAD programs when designing gear surfaces.
-It is also designed to be easily extensible via object oriented design, so that new gear types can be added with minimal effort.
+Many gear generators exist, and most of them cover common cases well. They often simplify details or pose arbitrary limitations on features and parameters.
+Py_gearworks aims to provide accurate, detailed gear geometry and a design framework that allows managing the complexity of gear and drivetrain design.
 
-Example
-^^^^^^^
+Create a simple :py:class:`~py_gearworks.pairs.involute.SpurGearPair` and export them to a STEP file.
 
-Create a simple :py:class:`~py_gearworks.presets.cylindrical.SpurGear` and export it to a STEP file.
 
 ::
 
     from py_gearworks import *
     from build123d import export_step
 
-    gear1 = SpurGear(number_of_teeth=12, module=1.2, width=5)
-    gear_part_1 = gear1.build_part()
+    gear_pair = SpurGearPair(number_of_teeth=(12, 25), module=1.2, width=5)
+    gear_part_1, gear_part_2 = gear_pair.build_parts()
     export_step(gear_part_1, "gear1.step")
+    export_step(gear_part_2, "gear2.step")
 
 
 Features
 ---------
 
 Py_gearworks is currently focused on geometry generation of gears, and geometric alignment functions.
-Gear strength calculations, efficiency calculations are out of scope for this project, but may be added in the future.
+Gear strength calculations, efficiency calculations are work-in-progress.
 
-+-------------------+-------------------+-------------------------------------+
-| Gear Types        | Profile Mods      | Position & Alignment                |
-+===================+===================+=====================================+
-| Spur              | Undercut          | Std. position                       |
-+-------------------+-------------------+-------------------------------------+
-| Helical           | Profile shift     | Backlash-controlled position        |
-+-------------------+-------------------+-------------------------------------+
-| Bevel             | Root/tip fillet   | Axis alignment (bevels and helicals)|
-+-------------------+-------------------+-------------------------------------+
-| Cycloid           | Crowning          | Rotation to align teeth to mesh     |
-+-------------------+-------------------+-------------------------------------+
-| Inside-ring       |                   | Axial offset (only spur and helical)|
-+-------------------+-------------------+-------------------------------------+
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
+| Gear Types                          | Profile Mods                  | Position & Alignment                | Analysis            |
++=====================================+===============================+=====================================+=====================+
+| Spur                                | Undercut                      | Std. position                       | Reference curves    |
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
+| Helical                             | Profile shift                 | Backlash-controlled position        | Path of contact     |
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
+| Bevel                               | Root/tip fillet and chamfer   | Axis alignment (bevels)             | Contact ratio       |
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
+| Cycloid                             | Crowning                      | Rotation to align teeth to mesh     |                     |
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
+| Inside-ring and planetary sets      |                               | Axial offset (only spur and helical)|                     |
++-------------------------------------+-------------------------------+-------------------------------------+---------------------+
 
 Not implemented
 ^^^^^^^^^^^^^^^^
@@ -52,6 +51,7 @@ Not implemented
 - Worm gears
 - Hypoid gears
 - Face / Crown gears
+- Crossed helical
 
 
 .. toctree::
@@ -60,7 +60,8 @@ Not implemented
 
    install
    guide/index
-   examples_lander
+   quick_reference
+   build123d_examples
    development
    curves
    api

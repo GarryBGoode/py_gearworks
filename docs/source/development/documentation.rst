@@ -80,3 +80,12 @@ are what the scripts ``show()``, they are committed and made with:
 .. code-block:: powershell
 
     python scripts/make_guide_images.py
+
+It also draws the gear pump of the build123d examples.
+
+Quick reference
+---------------
+
+``docs/source/quick_reference.rst`` has one minimal script for each type of gear, from
+``examples/quick_reference/``. They are tested and drawn the same way. Explanations belong
+in the guide.

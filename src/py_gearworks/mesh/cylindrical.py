@@ -74,8 +74,8 @@ class CylindricalMesh(GearMesh):
             is left, the X axis of gear 1. When a ring is placed on its pinion, the
             teeth meet on the opposite side.
         bias : float
-            Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch
-            the teeth of gear 1 after turning in the positive or negative direction.
+            Where gear 2 is turned within the backlash: 0 is the middle, with 1 the
+            primary flanks of both gears touch, with -1 the secondary ones.
         axial_offset : float
             Height of the reference section of gear 2 above that of gear 1, real length.
         """
@@ -92,7 +92,8 @@ class CylindricalMesh(GearMesh):
         # teeth of gear 1 point along that, against the center distance with a ring.
         teeth1 = phi + PI if self.backlash.has_ring else phi
         yaw = twist1 + mesh_yaw(teeth1 - twist1, *pitch_angles) - twist2
-        yaw += bias * self.backlash.angle2 / 2
+        # towards -p of gear 2, which is the positive direction on a ring
+        yaw -= bias * np.sign(self.backlash.radius2) * self.backlash.angle2 / 2
 
         if self.backlash.has_ring:
             self._warn_ring_interference()
@@ -210,8 +211,9 @@ class RackMesh(GearMesh):
             The part along the axis is ignored. If nothing else is left, the X axis of
             the pinion.
         bias : float
-            Where the rack is moved within the backlash: 0 is the middle, 1 and -1 touch
-            the teeth of the pinion after moving in the +Y or -Y direction of the rack.
+            Where the rack is moved within the backlash: 0 is the middle, with 1 the
+            primary flanks of both touch (moved in the -Y direction of the rack), with
+            -1 the secondary ones.
         axial_offset : float
             Height of the reference section of the rack above that of the pinion, real
             length.
@@ -230,7 +232,7 @@ class RackMesh(GearMesh):
         pitch = PI * backlash.module
         shift = phi * backlash.radius1 - trace1 - pitch / 2 - trace2
         shift = (shift + pitch / 2) % pitch - pitch / 2
-        shift += teeth * pitch + bias * backlash.circumferential / 2
+        shift += teeth * pitch - bias * backlash.circumferential / 2
 
         distance = backlash.center_distance
         pitch_point = Placement(
@@ -252,9 +254,8 @@ class RackMesh(GearMesh):
             Position of the pinion along the rack, in the +Y direction from its origin,
             real length. The pinion rolls: it turns with the travel.
         bias : float
-            Where the pinion is turned within the backlash: 0 is the middle, 1 and -1
-            touch the teeth of the rack after turning in the positive or negative
-            direction.
+            Where the pinion is turned within the backlash: 0 is the middle, with 1 the
+            primary flanks of both touch (turned clockwise), with -1 the secondary ones.
         axial_offset : float
             Height of the reference section of the pinion above that of the rack, real
             length.
@@ -265,7 +266,7 @@ class RackMesh(GearMesh):
         # the same tooth count, with the rack in the direction phi = pi - yaw
         pitch = PI * backlash.module
         yaw = PI - (pitch / 2 - (travel - trace2) + trace1) / backlash.radius1
-        yaw += bias * backlash.angle1 / 2
+        yaw -= bias * backlash.angle1 / 2
         relative = Placement(
             x=backlash.center_distance, y=travel, z=axial_offset, yaw=float(yaw)
         )

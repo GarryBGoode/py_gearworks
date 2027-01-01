@@ -27,7 +27,7 @@ without touching the core each time.
 - **The branch stays local through the volatile part** (until about M7), without outside
   contributions. Nothing in the rework may depend on GitHub CI.
 - **Feature set focused on sections** until the old engine is gone and cleaned up.
-  Crossed helical gears and the overlap ratio wait for this (TODO "3D contact features").
+  Crossed helical gears wait for this (TODO "3D contact features").
 - **No standard NURBS type**, see 5.1.
 - **Units: mm, N, MPa, s, °C**, radians inside, plain floats. See 2.7.
 - **Strength first among the new analyses.** It completes the first real design loop:
@@ -246,6 +246,128 @@ Where each planned feature lands. If a row needs a change to an `engine/` module
 | Profile-shift optimization | design helper over pair analyses |
 | Efficiency | analysis on top of TCA sliding velocities; train-level aggregation |
 | Compound train, differential | `GearTrain` graph + presets |
+
+### 2.12 Crossings and contact points  [decided, partly implemented]
+
+Implemented: bias, `crossings`, `points`, `phase_range`, turning gears
+to a phase (`mesh/crossings.py`, `GearStage.turned`), lines (`mesh/lines.py`). Not yet: what is under "Left".
+
+Where the teeth of a pair touch, or could touch. Needed by the gear pump example, the
+contact ratio guide and the 3D contact features (TODO).
+
+**Terms**
+
+- **Crossing**: the point where a flank of one gear crosses the path of contact. Says
+  nothing about touching. Along the width it is a **crossing line** (not "trace",
+  `tooth_trace` is something else).
+- **Gap**: distance along the path between the crossings of two facing flanks.
+- **Contact point**, **contact line**: a crossing where the gap is zero, within a tolerance.
+- **Phase**: coordinate on the path of contact. How many tooth pitches the gears turn while
+  a crossing moves there from the pitch point. 0 is the pitch point, positive is towards the
+  tip of gear 1. It is `TheoreticalPath.phase(s)`.
+  *Why not length:* turning, backlash, bias, helix and crowning are all additions to the
+  phase, for every tooth form. Octoid paths aren't proportional to length. *Why not from the
+  start of the path:* that moves with the tip height and the chamfers.
+
+**Results**
+
+```python
+crossing_side = pair.contact.crossings(w=0.5).primary   # or .secondary, or [0], [1]
+crossing_side.gear1.points    # (n, 3), world coordinates
+crossing_side.gear1.phase     # (n,)
+crossing_side.gear1.tooth     # (n,), counted from tooth 0 towards +p
+crossing_side.gear2           # the same for gear 2
+crossing_side.gap             # (n,), mm
+
+pair.contact.points(w=0.5).primary        # (m, 3), only where the teeth touch
+pair.contact.phase_range(w=0.5).primary   # (start, end) of the path of contact
+```
+
+- A row is a tooth pair, the same one in `gear1`, `gear2` and `gap`. Rows are in the order of
+  the phase, lowest first: from the root to the tip of gear 1. So row 0 isn't a fixed tooth.
+- `w` has to be on the gears. Past its end faces a gear has no crossings, while the path of
+  contact and the phase range continue there, to draw them next to the gears.
+- If only one gear has a crossing (unequal widths, chamfer, past the tip of the other gear),
+  the other one is NaN, and so is the gap.
+- `points` is empty on both sides with a bias between -1 and 1. `crossings` isn't.
+- The length of the phase range is the transverse contact ratio of that side.
+
+**Calculation**
+
+The basic operation is *flank of one gear against one ideal curve*. It is measured on the
+real edge, so crowning, end chamfers, unequal widths and bias need no special handling.
+
+1. Intersect the edge of tooth 0 with the theoretical path, extended if needed. This gives
+   its phase.
+2. The other teeth are whole pitches away. Keep the ones that the edge of this gear reaches
+   at this `w`.
+3. Turn the phases back into points on the path. Match the rows of the gears by phase.
+
+Within a section this is exact for today's gears, where crowning and end chamfers move all
+teeth equally. With tip relief, and on crowned crossed helicals, the whole pitches are only a
+first guess, and each tooth gets its own intersection. The form of the result stays.
+
+For modified flanks the gap along the ideal path is an approximation of the real distance,
+good for small modifications. Contact of tooth corners off the path (contact ratio below 1)
+isn't found.
+
+**Bias and tooth sides** (implemented)
+
+In a mesh, primary flanks only touch primary flanks, and secondary ones secondary ones
+(GEOM_CONVENTIONS). So the sign of `bias` names the side:
+
+- `bias=1`: the primary flanks touch, on `path_of_contact[0]`.
+- `bias=-1`: the secondary flanks touch, on `path_of_contact[1]`.
+- In every mesh, `bias=1` moves gear 2 by half of the backlash towards its own -p: clockwise
+  for external gears, anti-clockwise for a ring, -Y for a rack. A pinion that is placed on a
+  rack also moves towards -p, and so do planets, whose primary flanks then face both the sun
+  and the ring.
+
+*Why:* before, `bias=1` turned gear 2 anti-clockwise, whatever it was. The secondary flanks
+touched on external pairs, but the primary ones if gear 2 was a ring.
+
+**Built on top**
+
+- **Turning gears to a phase** (implemented): two numbers of gear 1 on `crossing_side`, and
+  the rest is addition.
+  - `phase_offset`: how far gear 1 has to go to bring its nearest crossing to the pitch point.
+    That is minus the phase of the crossing, between -0.5 and 0.5.
+  - `turn_per_phase`: the direction of gear 1 for going forward along the path, as a `turn`.
+    -1 (towards -p) on the primary side, 1 on the secondary.
+
+  ```python
+  start, end = pair.contact.phase_range().primary
+  pair = pair.turned((end + crossing_side.phase_offset) * crossing_side.turn_per_phase)
+  ```
+
+  Used by the gear pump example and `plots/guide/contact_ratio.py`. Two contacts symmetric
+  around the pitch point are at phases -0.5 and 0.5, if the range includes both.
+- **Motion of pairs and sets** (implemented): `turned(turn, fixed=None)`, see "Convention for
+  motion" in GEOM_CONVENTIONS. `turn` is an input of its own, applied after the gears are
+  placed. *Why not only `placement`:* the placement of gear 2 looks for any tooth that fits.
+  After a full turn of gear 1 it would be back at its start, and a rack would never move by
+  more than half a pitch. `fixed` is about motion. Which of pinion and rack is at `placement`
+  is `placed`, that is layout.
+- **Overlap ratio** (implemented): range of `tooth_trace` along the common width / pitch, so
+  one half of a herringbone. Nominal: crowning, chamfers and load aren't in it. Total ratio =
+  transverse + overlap.
+- **Crossing and contact lines in 3D** (implemented): the crossings along `w`.
+  `contact.crossing_lines()` has the lines of every tooth of each gear, with the tooth number.
+  `contact.lines(tolerance)` has one curve for each pair of teeth that touch, and
+  `build_contact_lines` is the same in build123d.
+  - Phase along `w` = turn of the helix (exact) + the rest (crowning, chamfers, bias). The rest
+    and the ends of the flanks are measured in 7 sections between two stations and
+    interpolated. The path itself is the same at every `w`, only moved along the axis or scaled
+    towards the apex.
+  - Curves are `LineCurve` where straight, otherwise evaluated on the exact path. Chains at a
+    herringbone apex, and at the pitch point of cycloids.
+  - *Why a tolerance:* crowned teeth touch at a point. The line with a gap of a few microns is
+    what a marking test shows. Only its length: the width of the contact patch isn't calculated.
+- **Crossed helical gears**: a new mesh class on the same basic operation. They have one line
+  of action in space, so there is no common section: `w` is a result, different for each gear
+  and row, not an input. It is added to the result then.
+
+**Left**: crossed helicals.
 
 ---
 

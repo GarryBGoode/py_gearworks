@@ -284,7 +284,7 @@ class Mesh:
     """The contact ratio from the library."""
     section_positions: Callable
     bias: float
-    """Of gear 2, whichever is turned."""
+    """1: the primary flanks touch, -1: the secondary ones, whichever is turned."""
 
 
 def meshes_of(stage):
@@ -311,13 +311,12 @@ def meshes_of(stage):
                 stage.sun_planet,
                 bias_sun,
             ),
-            # the planet is gear 1 here, the ring would turn the other way
             (
                 "planet - ring",
                 (planet, ring),
                 (part, ring_part),
                 stage.planet_ring,
-                -bias_ring,
+                bias_ring,
             ),
         ):
             ratio = result.contact.transverse_ratio(MIDDLE)
@@ -332,7 +331,7 @@ def expected_play(gear1, gear2, backlash, bias=0.0, helix_angle=0.0):
     """Play ahead and behind in modules, and the radius where it is an arc.
 
     The backlash coefficient is measured on the operating pitch circle, in the normal
-    section. `bias` turns gear 2 until it touches.
+    section. With a `bias` of 1 the primary flanks touch: gear 1 can only turn ahead.
     """
     kappa2 = gear2.section.domain.bend.kappa
     relative = gear1.placement.invert() * gear2.placement
@@ -343,9 +342,7 @@ def expected_play(gear1, gear2, backlash, bias=0.0, helix_angle=0.0):
         distance = np.hypot(relative.x, relative.y)
         radius = distance * z1 / (z2 - z1 if kappa2 < 0 else z1 + z2)
     half = backlash / np.cos(helix_angle) / 2
-    # gear 2 pushes gear 1 the other way, a ring the same way
-    push = bias if kappa2 < 0 else -bias
-    return half * (1 + push), half * (1 - push), radius
+    return half * (1 + bias), half * (1 - bias), radius
 
 
 def play_problems(play, ahead, behind, tol, contact_ratio, what):

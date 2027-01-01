@@ -32,7 +32,8 @@ pair = SpurGearPair(
     # "normal" means the gap between the inactive tooth sides, in mm
     backlash=0.2,
     backlash_type="normal",
-    # bias controls the location within the backlash range (-1 to 1)
+    # location within the backlash range, -1 to 1. With 1 the primary flanks touch, with
+    # -1 the secondary ones
     bias=1,
 )
 print(f"Center distance: {pair.center_distance:.3f} mm")

@@ -28,6 +28,7 @@ from py_gearworks.presets import (
     SpurRack,
     SpurRingGear,
 )
+from py_gearworks.presets.common import PresetGear
 
 
 @dataclass(eq=False, kw_only=True)
@@ -249,6 +250,8 @@ class SpurGearTargets(InvoluteGearTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -352,16 +355,23 @@ class SpurGearPair(InvolutePair[SpurGearTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -451,6 +461,8 @@ class HelicalGearTargets(InvoluteGearTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -566,16 +578,23 @@ class HelicalGearPair(InvolutePair[HelicalGearTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -707,6 +726,8 @@ class SpurRingTargets(InvoluteRingTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -810,16 +831,23 @@ class SpurRingPair(InvolutePair[SpurRingTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -906,6 +934,8 @@ class HelicalRingTargets(InvoluteRingTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -1026,16 +1056,23 @@ class HelicalRingPair(InvolutePair[HelicalRingTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -1125,7 +1162,7 @@ class InvoluteRackTargets(InvoluteTargets):
     At root level. One pitch is pi * module, with the transverse module on helical
     teeth.
     """
-    fixed: Literal["pinion", "rack"] = "pinion"
+    placed: Literal["pinion", "rack"] = "pinion"
     """Which one is at `placement`, "pinion" or "rack".
 
     The other one is placed on it, and `bias` moves that one.
@@ -1133,14 +1170,14 @@ class InvoluteRackTargets(InvoluteTargets):
     rack_tooth_offset: int = 0
     """Moves the rack by this many teeth in its +Y direction.
 
-    Only with a fixed pinion. From where the origin of the rack is within half a pitch
-    of the pinion.
+    Only if the pinion is `placed`. From where the origin of the rack is within half a
+    pitch of the pinion.
     """
     pinion_travel: float = 0.0
     """Position of the pinion along the rack, in mm.
 
-    Only with a fixed rack. In the +Y direction of the rack, from its origin. The pinion
-    rolls. `direction` has no effect then.
+    Only if the rack is `placed`. In the +Y direction of the rack, from its origin. The
+    pinion rolls. `direction` has no effect then.
     """
 
     MESH: ClassVar[type[GearMesh]] = RackMesh
@@ -1159,28 +1196,28 @@ class InvoluteRackTargets(InvoluteTargets):
         }
 
     def _place(self, mesh: RackMesh) -> None:
-        if self.fixed == "pinion":
+        if self.placed == "pinion":
             if self.pinion_travel:
                 raise ValueError(
-                    "pinion_travel moves the pinion, which is fixed. Set "
-                    'fixed="rack".'
+                    "pinion_travel moves the pinion, which is at `placement`. Set "
+                    'placed="rack".'
                 )
             mesh.pinion.placement = self.placement
             mesh.rack.placement = mesh.mating_rack_placement(
                 self.direction, self.bias, self.axial_offset, self.rack_tooth_offset
             )
-        elif self.fixed == "rack":
+        elif self.placed == "rack":
             if self.rack_tooth_offset:
                 raise ValueError(
-                    "rack_tooth_offset moves the rack, which is fixed. Use "
-                    "pinion_travel for the pinion."
+                    "rack_tooth_offset moves the rack, which is at `placement`. "
+                    "Use pinion_travel for the pinion."
                 )
             mesh.rack.placement = self.placement
             mesh.pinion.placement = mesh.mating_pinion_placement(
                 self.pinion_travel, self.bias, -self.axial_offset
             )
         else:
-            raise ValueError(f'fixed has to be "pinion" or "rack": {self.fixed!r}.')
+            raise ValueError(f'placed has to be "pinion" or "rack": {self.placed!r}.')
 
 
 RackTargetsT = TypeVar("RackTargetsT", bound=InvoluteRackTargets)
@@ -1195,6 +1232,10 @@ class InvoluteRackPair(InvolutePair[RackTargetsT]):
     --------
     InvolutePair, GearPair : The other results.
     """
+
+    def _can_be_fixed(self) -> dict[str, PresetGear]:
+        pinion, rack = self.gears()
+        return {"pinion": pinion, "rack": rack}
 
     @property
     def travel_per_turn(self) -> float:
@@ -1236,6 +1277,8 @@ class SpurRackTargets(InvoluteRackTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -1256,7 +1299,7 @@ class SpurRackTargets(InvoluteRackTargets):
         Material between the dedendum and the back of the rack, module coefficient.
     end_length : float, default 0.0
         Toothless length at both ends of the rack, in tooth pitches.
-    fixed : {"pinion", "rack"}, default "pinion"
+    placed : {"pinion", "rack"}, default "pinion"
         Which one is at `placement`, "pinion" or "rack".
     rack_tooth_offset : int, default 0
         Moves the rack by this many teeth in its +Y direction.
@@ -1346,16 +1389,23 @@ class SpurRackPair(InvoluteRackPair[SpurRackTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -1391,22 +1441,22 @@ class SpurRackPair(InvoluteRackPair[SpurRackTargets]):
         Toothless length at both ends of the rack, in tooth pitches.
         At root level. One pitch is pi * module, with the transverse module on helical
         teeth.
-    fixed : {"pinion", "rack"}, default "pinion"
+    placed : {"pinion", "rack"}, default "pinion"
         Which one is at `placement`, "pinion" or "rack".
         The other one is placed on it, and `bias` moves that one.
     rack_tooth_offset : int, default 0
         Moves the rack by this many teeth in its +Y direction.
-        Only with a fixed pinion. From where the origin of the rack is within half a
-        pitch of the pinion.
+        Only if the pinion is `placed`. From where the origin of the rack is within half
+        a pitch of the pinion.
     pinion_travel : float, default 0.0
         Position of the pinion along the rack, in mm.
-        Only with a fixed rack. In the +Y direction of the rack, from its origin. The
-        pinion rolls. `direction` has no effect then.
+        Only if the rack is `placed`. In the +Y direction of the rack, from its origin.
+        The pinion rolls. `direction` has no effect then.
 
     Examples
     --------
     >>> pair = SpurRackPair((20, 10), module=2, backlash=None)
-    >>> pair.targets.fixed, pair.targets.pinion_travel = "rack", 10
+    >>> pair.targets.placed, pair.targets.pinion_travel = "rack", 10
     >>> pinion, rack = pair.gears()
     >>> round(float(pinion.placement.x), 6), round(float(pinion.placement.y), 6)
     (20.0, 10.0)
@@ -1453,6 +1503,8 @@ class HelicalRackTargets(InvoluteRackTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
     pressure_angle : float, default 20 * PI / 180
@@ -1473,7 +1525,7 @@ class HelicalRackTargets(InvoluteRackTargets):
         Material between the dedendum and the back of the rack, module coefficient.
     end_length : float, default 0.0
         Toothless length at both ends of the rack, in tooth pitches.
-    fixed : {"pinion", "rack"}, default "pinion"
+    placed : {"pinion", "rack"}, default "pinion"
         Which one is at `placement`, "pinion" or "rack".
     rack_tooth_offset : int, default 0
         Moves the rack by this many teeth in its +Y direction.
@@ -1578,16 +1630,23 @@ class HelicalRackPair(InvoluteRackPair[HelicalRackTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     bias : float, default 0.0
         Where gear 2 is within the backlash, -1 to 1.
-        0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the
-        positive or negative direction.
+        0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+        secondary ones. The primary flank of an external tooth is its clockwise side,
+        seen from +Z.
     pressure_angle : float, default 20 * PI / 180
         Pressure angle of all gears, radians. In the normal section of helical teeth.
     end_chamfer : float, or one for each gear, default 0.0
@@ -1623,17 +1682,17 @@ class HelicalRackPair(InvoluteRackPair[HelicalRackTargets]):
         Toothless length at both ends of the rack, in tooth pitches.
         At root level. One pitch is pi * module, with the transverse module on helical
         teeth.
-    fixed : {"pinion", "rack"}, default "pinion"
+    placed : {"pinion", "rack"}, default "pinion"
         Which one is at `placement`, "pinion" or "rack".
         The other one is placed on it, and `bias` moves that one.
     rack_tooth_offset : int, default 0
         Moves the rack by this many teeth in its +Y direction.
-        Only with a fixed pinion. From where the origin of the rack is within half a
-        pitch of the pinion.
+        Only if the pinion is `placed`. From where the origin of the rack is within half
+        a pitch of the pinion.
     pinion_travel : float, default 0.0
         Position of the pinion along the rack, in mm.
-        Only with a fixed rack. In the +Y direction of the rack, from its origin. The
-        pinion rolls. `direction` has no effect then.
+        Only if the rack is `placed`. In the +Y direction of the rack, from its origin.
+        The pinion rolls. `direction` has no effect then.
     helix_angle : float, default 30 * PI / 180
         Helix angle of the pinion at the pitch circle, radians.
         The sign is the hand of the teeth. The rack has the opposite.

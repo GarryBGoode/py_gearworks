@@ -9,279 +9,198 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""An internal gear pump, with parts that are made from the curves of the gears."""
 
-import py_gearworks as pgw
-from py_gearworks.engine.domain import Placement
-from py_gearworks.pairs.involute import SpurRingPair
-from build123d import *
-from ocp_vscode import *
 import numpy as np
+from build123d import (
+    Align,
+    Box,
+    Circle,
+    Cylinder,
+    PolarLocations,
+    Polygon,
+    Pos,
+    Rectangle,
+    extrude,
+    fillet,
+)
+from ocp_vscode import show
 
-set_port(3939)
+from py_gearworks import *
+from py_gearworks.output.animation import animate_gears
 
-gearwidth = 10
-axis_diameter = 6
-port_diameter = 5
-gearmodule = 2
-wall_thickness = 3
-clearence = 0.1
-# angle range of the crescent as viewed from the pinion (gear1)
-crescent_angle = 90
+# Lengths are in mm
+module = 2
+width = 10
+profile_shift = 0.3  # of the pinion, modules. The ring has the opposite.
+radial_clearance = 0.05  # around the ring, and between the teeth and the crescent
+axial_clearance = 0.02  # on each side of the gears
+sealed_teeth = 5  # of the pinion, on the crescent
+shaft_diameter = 10
+seal_diameter, seal_width = 22, 7  # shaft seal
+port_diameter = 8
+pocket_depth = 4  # of the inlet and the outlet in the cover
+wall = 4
+rim = 10  # wall around the ring gear, with the bolts in it
+bolt_hole, number_of_bolts = 5.5, 6
 
+from_bottom = (Align.CENTER, Align.CENTER, Align.MIN)
+
+# ---- Gears ----
 pair = SpurRingPair(
-    number_of_teeth=(17, 30),
-    module=gearmodule,
-    width=gearwidth,
-    addendum_coefficient=(1.0, 0.8),
-    dedendum_coefficient=(1.2, 1.2),
-    rim_thickness=1.0,
-    profile_shift=(0.3, -0.3),
-    root_fillet=(None, 0.15),
-    tip_fillet=(0.15, 0.15),
-    anchor=(0.5, 0.5),
-    bias=1,
-    backlash=0.1,
-    direction=np.array([-1, 0, 0]),
+    number_of_teeth=(13, 20),  # pinion, ring
+    module=module,
+    width=width,
+    profile_shift=(profile_shift, -profile_shift),
+    addendum_coefficient=(1, 0.8),  # shorter ring teeth, to avoid a collision
+    rim_thickness=2,  # modules
+    direction=LEFT,  # the teeth mesh on the right side
+    bias=-1,  # the teeth touch on the side where the pinion drives counterclockwise
+)
+center_distance = pair.center_distance
+pinion_teeth, ring_teeth = pair.targets.number_of_teeth
+pressure_angle = pair.working_pressure_angle
+
+# The axis of the ring is at the origin. The gears are turned so that two pairs of teeth
+# touch, at the same distance from the pitch point: half a tooth pitch before and after it.
+# The secondary sides of the teeth touch with this bias.
+crossing_side = pair.contact.crossings().secondary
+turn = (0.5 + crossing_side.phase_offset) * crossing_side.turn_per_phase
+pair.targets.placement = Placement(x=center_distance)
+pair = pair.turned(turn)
+pinion, ring = pair.gears()
+pinion_blank, ring_part = pair.build_parts()
+
+# The bore and the keyway are cut with the axis of the pinion at the origin. Then the
+# part is moved to its place, so the animation turns it around its own axis.
+pinion_location = pinion.center_location(0)
+pinion_part = pinion_location.inverse() * pinion_blank
+pinion_part -= Cylinder(shaft_diameter / 2, width, align=from_bottom)
+pinion_part -= Box(
+    shaft_diameter / 2 + 1.4, 3, width, align=(Align.MIN, Align.CENTER, Align.MIN)
+)
+pinion_part = pinion_location * pinion_part
+pinion_part.label = "gear1"
+pinion_part.color = "lightblue"
+ring_part.color = "lightgreen"
+
+
+# ---- Shapes from the gears ----
+pinion_axis = Pos(center_distance, 0)
+
+# The sector where the crescent seals the teeth, seen from the pinion
+angle = sealed_teeth * pinion.pitch_angle / 2
+far = 3 * ring.root_radius()
+sector = pinion_axis * Polygon(
+    (0, 0),
+    (-far * np.cos(angle), far * np.sin(angle)),
+    (-far, 0),
+    (-far * np.cos(angle), -far * np.sin(angle)),
+    align=None,
 )
 
-gear1, gear2 = pair.gears()
+# The crescent fills the space between the tip circles
+crescent = Circle(ring.tip_radius() - radial_clearance)
+crescent -= pinion_axis * Circle(pinion.tip_radius() + radial_clearance)
+crescent &= sector
+crescent = fillet(crescent.vertices(), 0.5)
 
-# by default gear1 is at the origin, gear2 (ring) is positioned relative to it
-# gearpart1 needs to be built like that so that the animation later works
-# by rotating around z
-with BuildPart() as gearpart1:
-    insert(gear1.build_part())
-    with Locations((gear1.center_location(0.5))):
-        # notch
-        # a rectangular hole on the radius in Y direction
-        with Locations((0, axis_diameter / 2, 0)):
-            Box(
-                length=3,
-                width=2,
-                height=gearwidth,
-                mode=Mode.SUBTRACT,
-            )
-        # axle hole
-        Hole(radius=axis_diameter / 2)
+# The land separates the inlet and the outlet where the teeth mesh. The contacts are
+# one base pitch apart on the path of contact, and the edges of the land go through
+# them. On a narrower land the oil leaks back, on a wider one it is trapped between the
+# teeth.
+base_pitch = pinion.pitch_angle * pinion.circles().base.radius
+land_width = base_pitch * np.cos(pressure_angle)
+land = Rectangle(far, land_width, align=(Align.MIN, Align.CENTER))
 
-# move the pair so that the ring is in the origin
-pair.targets.placement = Placement(x=-gear2.placement.x, y=0, z=0)
-ref_curves = pair.contact.curves(0.5)
-gear1, gear2 = pair.gears()
+# The inlet and the outlet open the tooth spaces everywhere else
+pockets = Circle(ring.root_radius()) - pinion_axis * Circle(pinion.root_radius())
+pockets = pockets - sector - land
+pockets = fillet(pockets.vertices(), 0.5)
 
-gearpart1.part.label = "gear1"
-# updating location after change of placement
-# this method however combines with animation in our favor
-gearpart1.part.location = gear1.center_location(0.5)
+# ---- Housing ----
+ring_pocket_radius = ring.circles().outside.radius + radial_clearance
+body_radius = ring_pocket_radius + rim
+bolts = PolarLocations(ring_pocket_radius + rim / 2, number_of_bolts)
+bottom = -axial_clearance  # of the ring pocket
+top = width + axial_clearance  # where the cover starts
+bore_depth = 10
 
-
-# ring gear needs no modifications
-with BuildPart() as gearpart2:
-    insert(gear2.build_part())
-
-gearpart2.part.label = "gear2"
-# set up rendering colors
-gearpart1.part.color = (0.75, 0.75, 0.75)
-gearpart2.part.color = (0.6, 0.6, 0.6)
-
-
-with BuildPart() as housing_base:
-    with Locations((gear2.center_location(0.5))):
-        # oustide circle is the rim of the ring gear
-        r_outer_gear2 = gear2.circles().outside.r + clearence
-        r_outer_wall = r_outer_gear2 + wall_thickness
-        # External housing with even-ish wall thickness
-        Cylinder(
-            radius=r_outer_wall,
-            height=gearwidth + wall_thickness * 2,
-            mode=Mode.ADD,
-        )
-        Cylinder(radius=r_outer_gear2, height=gearwidth, mode=Mode.SUBTRACT)
-
-# split housing base to top and bottom parts
-with BuildPart() as housing_bottom:
-    insert(housing_base.part.split(tool=Plane.XY, keep=Keep.BOTTOM))
-    # axle hole
-    with Locations((gear1.center_location(0))):
-        Hole(radius=axis_diameter / 2)
-housing_bottom.part.label = "housing_bottom"
-
-
-with BuildPart() as crescent:
-    with BuildSketch():
-        # crescent constructed from ring gear inner circle and
-        # gear1 outer circle
-        # both circles are the tip circle
-        # ring gears tip circle follows tooth tips, which is the smaller one
-        # ring gear root circle follows the base of the teeth, larger one
-        with Locations((gear2.center_location(0.5))):
-            asd2 = Circle(radius=gear2.tip_radius(0.5) - clearence, mode=Mode.ADD)
-        with Locations((gear1.center_location(0.5))):
-            asd1 = Circle(radius=gear1.tip_radius(0.5) + clearence, mode=Mode.SUBTRACT)
-        # cut off the right side sharp tips of crescent
-        with Locations((gear1.center_location(0.5).position)):
-            with BuildLine():
-                a = np.radians(crescent_angle)
-                r = gear2.root_radius(0.5) * 3
-                v1 = Vector(-np.cos(a / 2), np.sin(a / 2), 0) * r
-                v2 = Vector(-np.cos(a / 2), -np.sin(a / 2), 0) * r
-                Polyline((0, 0, 0), v1, v2, (0, 0, 0))
-            make_face(mode=Mode.INTERSECT)
-        # fillet for good measure
-        fillet(vertices(), radius=1)
-    extrude(amount=gearwidth / 2, both=True)
-
-crescent.part.label = "crescent"
-crescent.part.color = (0.5, 0.5, 0.8)
-
-ref_curves = pair.build_contact_curves(1)
-
-
-# indicator sketches
-addendum_circle_1 = ref_curves.circles[0].tip
-addendum_circle_2 = ref_curves.circles[1].tip
-
-# dedendum sketches
-dedendum_circle_1 = ref_curves.circles[0].root
-dedendum_circle_2 = ref_curves.circles[1].root
-
-
-base_circle_1 = ref_curves.circles[0].base
-base_circle_2 = ref_curves.circles[1].base
-
-# generate lines of contact for the gear pair, and convert to b123d curves for display
-# note: pgw.generate_line_of_action() exists, it traces line of action
-#  from base circle to base circle
-
-# pgw.generate_line_of_contact() trims line of action to the set of points that are in
-#  contact with the gear teeth, and returns the trimmed lines of action
-loa1, loa2 = ref_curves.common.path_of_contact
-# loa1, loa2 are Curve objects, need to convert
-line_of_action_1 = loa1
-line_of_action_2 = loa2
-line_of_action_1.label = "line_of_action_1"
-line_of_action_2.label = "line_of_action_2"
-
-# coloring
-line_of_action_1.color = (1, 0.2, 0.2)
-line_of_action_2.color = (1, 0.2, 0.2)
-base_circle_1.color = (0, 0, 0)
-addendum_circle_1.color = (0, 0, 0)
-base_circle_2.color = (0, 0, 0)
-addendum_circle_2.color = (0, 0, 0)
-
-# construction of the housing top with channel volumes for oil-flow
-channel_thickness = 3
-# blocker width is aligned with the distance between the ends of the 2 lines of action
-# this is not official pump design advice
-blocker_width = max(
-    (line_of_action_1 @ 1 - line_of_action_2 @ 1).length,
-    (line_of_action_1 @ 0 - line_of_action_2 @ 0).length,
+body_bottom = bottom - bore_depth - wall
+body = Pos(0, 0, body_bottom) * Cylinder(
+    body_radius, top - body_bottom, align=from_bottom
+)
+body -= Pos(0, 0, bottom) * Cylinder(
+    ring_pocket_radius, top - bottom, align=from_bottom
 )
 
-with BuildPart() as housing_top:
-    insert(housing_base.part.split(tool=Plane.XY, keep=Keep.TOP))
 
-    # main cavity + horizontal blocker
-    # the center_location_top is a location object that moves and rotates with the gear,
-    # but we only need the position here
-    with Locations(Location(gear2.center_location(1).position)):
-        Cylinder(
-            radius=r_outer_wall,
-            height=channel_thickness + wall_thickness,
-            mode=Mode.ADD,
-            align=(Align.CENTER, Align.CENTER, Align.MIN),
-        )
-        Cylinder(
-            radius=gear2.root_radius(0),
-            height=channel_thickness,
-            mode=Mode.SUBTRACT,
-            align=(Align.CENTER, Align.CENTER, Align.MIN),
-        )
-        # horizontal blocker
-        Box(
-            length=gear2.root_radius(0) * 2,
-            width=blocker_width,
-            height=channel_thickness,
-            mode=Mode.ADD,
-            align=(Align.CENTER, Align.CENTER, Align.MIN),
-        )
-    # axle support
-    # top location is aligned with gear rotation, but only using position here
-    with Locations(Location(gear1.center_location(1).position)):
-        r = axis_diameter / 2 + wall_thickness
-        Cylinder(
-            radius=r,
-            height=channel_thickness,
-            mode=Mode.ADD,
-            align=(Align.CENTER, Align.CENTER, Align.MIN),
-        )
-        Box(
-            length=2 * r,
-            width=2 * r,
-            height=channel_thickness,
-            mode=Mode.ADD,
-            align=(Align.MAX, Align.CENTER, Align.MIN),
-        )
-    with BuildSketch(Location(gear2.center_location(1).position)):
-        Circle(radius=gear2.root_radius(0), mode=Mode.ADD)
-        Rectangle(
-            width=gear2.root_radius(0),
-            height=gear2.root_radius(0) * 2,
-            align=(Align.MAX, Align.CENTER),
-            mode=Mode.INTERSECT,
-        )
-    extrude(amount=channel_thickness)
-    r_hole = gear2.tip_radius(0) - port_diameter / 2 - 3
-    ax_offs = (gear1.center - gear2.center)[0]
-    with Locations([(ax_offs / 2, r_hole, 0), (ax_offs / 2, -r_hole, 0)]):
-        Hole(radius=port_diameter / 2)
-
-    with Locations(Location(gear1.center_location(1))):
-        # axle pocket, should not go all the way through
-        Cylinder(
-            radius=axis_diameter / 2,
-            height=channel_thickness,
-            mode=Mode.SUBTRACT,
-            align=(Align.CENTER, Align.CENTER, Align.MIN),
-        )
-housing_top.part.label = "housing_top"
-
-# necessary collector for animation
-anim_collector = Compound(
-    children=(
-        [
-            gearpart1.part,
-            gearpart2.part,
-            housing_bottom.part,
-            crescent.part,
-            housing_top.part,
-            line_of_action_1,
-            line_of_action_2,
-            addendum_circle_1,
-            dedendum_circle_2,
-        ]
-    ),
-    label="assembly",
+body -= Pos(center_distance, 0, bottom - bore_depth) * Cylinder(
+    shaft_diameter / 2, bore_depth, align=from_bottom
 )
+body -= [
+    Pos(0, 0, body_bottom)
+    * location
+    * Cylinder(bolt_hole / 2, top - body_bottom, align=from_bottom)
+    for location in bolts
+]
+body.label = "body"
+body.color = "lightgray"
 
-# display the assembly and animate the gears
-show(anim_collector, deviation=0.1)
+# ---- Crescent body ----
+crescent_body = Pos(0, 0, bottom) * extrude(crescent, top - bottom)
+crescent_body.color = "orange"
+crescent_body.label = "crescent"
 
 
-# animation setup
-# seconds of animation
-duration = 2
-# 30 frames per second
-n = duration * 30
-time_track = np.linspace(0, duration, n + 1)
-# gear rotation tracks, using pitch angle to get the correct rotation
-# animation will shift 1 pitch per second, forming a perfect animation loop
-# animation rotation 'rz' needs degrees, so convert from radians to degrees
-gear1_track = np.linspace(0, gear1.pitch_angle * 180 / np.pi, n + 1) * duration
-gear2_track = np.linspace(0, gear2.pitch_angle * 180 / np.pi, n + 1) * duration
-animation1 = Animation(anim_collector)
-animation1.add_track("/assembly/gear1", "rz", time_track, gear1_track)
-animation1.add_track("/assembly/gear2", "rz", time_track, gear2_track)
+cover_thickness = pocket_depth + wall + seal_width
+cover = Cylinder(body_radius, cover_thickness, align=from_bottom)
+cover -= extrude(pockets, pocket_depth)
+cover -= pinion_axis * Cylinder(shaft_diameter / 2, cover_thickness, align=from_bottom)
+cover -= Pos(center_distance, 0, pocket_depth + wall) * Cylinder(
+    seal_diameter / 2, seal_width, align=from_bottom
+)
+# the ports are above and below the pinion, in the middle between the root circles
+ring_side = np.sqrt(ring.root_radius() ** 2 - center_distance**2)
+port_y = (pinion.root_radius() + ring_side) / 2
+for y in (port_y, -port_y):
+    cover -= Pos(center_distance, y) * Cylinder(
+        port_diameter / 2, cover_thickness, align=from_bottom
+    )
+cover -= [
+    location * Cylinder(bolt_hole / 2, cover_thickness, align=from_bottom)
+    for location in bolts
+]
+cover = Pos(0, 0, top) * cover
+cover.label = "cover"
+cover.color = "lightgray"
 
-animation1.animate(speed=1)
+# ---- Flow rate ----
+# Both gears carry oil to the outlet in the spaces between their teeth
+pinion_spaces = PI * pinion.tip_radius() ** 2 * width - pinion_blank.volume
+ring_disc = PI * ring.circles().outside.radius ** 2 * width
+ring_spaces = ring_disc - ring_part.volume - PI * ring.tip_radius() ** 2 * width
+carried = pinion_spaces / pinion_teeth + ring_spaces / ring_teeth
+
+# The space between the two contacts goes back to the inlet, once for every tooth
+mesh_space = pinion_axis * Box(
+    far, land_width, width, align=(Align.MIN, Align.CENTER, Align.MIN)
+)
+mesh_space = mesh_space & Cylinder(ring.root_radius() + 0.1, width, align=from_bottom)
+mesh_space = mesh_space - pinion_blank - ring_part
+returned = sum(s.volume for s in mesh_space.solids())
+
+flow_per_tooth = carried - returned
+flow_per_turn = flow_per_tooth * pinion_teeth
+
+print(f"Contact ratio: {pair.contact.transverse_ratio():.2f}")
+print(f"Width of the land: {land_width:.2f} mm")
+print(f"Flow per tooth: {flow_per_tooth:.1f} mm3")
+print(f"Flow per turn of the pinion: {flow_per_turn / 1000:.2f} cm3")
+print(f"Flow at 1500 rpm: {flow_per_turn * 1500 / 1e6:.2f} l/min")
+
+# ---- Display ----
+curves = pair.build_contact_curves(1)
+path_of_contact = curves.common.path_of_contact
+show(pinion_part, ring_part, body, crescent_body, cover, *path_of_contact)
+animate_gears(pair, teeth=2)

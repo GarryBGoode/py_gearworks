@@ -2,6 +2,8 @@
 
 import warnings
 from abc import ABC, abstractmethod
+from dataclasses import replace
+from functools import partial
 
 import numpy as np
 from scipy.optimize import brentq
@@ -11,15 +13,25 @@ from py_gearworks.defs import PI, UP
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
 from py_gearworks.engine.profile import SIDE_SLOTS, ProfileSlot
+from py_gearworks.engine.section import GearSection
 from py_gearworks.mesh.backlash import Backlash
 from py_gearworks.mesh.contact import (
     CommonCurves,
     ContactCurves,
     SectionInMesh,
+    SectionShape,
     TheoreticalPath,
     find_pitch_point,
     theoretical_path,
 )
+from py_gearworks.mesh.crossings import (
+    CONTACT_TOLERANCE,
+    REACH_TOLERANCE,
+    CrossingSide,
+    Sides,
+    crossing_side,
+)
+from py_gearworks.mesh.lines import CrossingLines, GearWidth, MeshWidth, SlotLines
 from py_gearworks.mesh.tooth_form import INVOLUTE_SIDES
 
 TRACE_SAMPLES = 9
@@ -73,15 +85,49 @@ class GearMesh(ABC):
         Fillets, chamfers and undercut are taken off the flanks. If the two sides of the
         teeth differ, the smaller value. 0 if the flanks don't reach each other.
 
-        Helical and spiral teeth overlap along the width too, that is not included.
+        Helical and spiral teeth overlap along the width too, that is not included. See
+        `total_contact_ratio`.
         """
         ratios = []
         sections = self._sections(w)
         for slot in SIDE_SLOTS:
             path = theoretical_path(*sections, self.backlash, slot)
             start, end = path.reached(*sections, slot)
-            ratios.append(path.pitches(end) - path.pitches(start))
+            ratios.append(path.phase(end) - path.phase(start))
         return float(max(min(ratios), 0.0))
+
+    def overlap_ratio(self) -> float:
+        """How many teeth the helix or spiral covers along the common width.
+
+        The angle that the teeth turn from one end to the other, over the angle of one
+        tooth. 0 for straight teeth, or if the gears have no common width. The two
+        halves of herringbone teeth are in contact at the same time, so only one counts:
+        the longer one.
+
+        A nominal value: it doesn't include that the teeth recede towards the ends with
+        crowning and end chamfers.
+        """
+        bottom, top = common_width(self.gear1, self.gear2, self._width_offset)
+        if bottom >= top:
+            return 0.0
+        start, end = (w_at_position(self.gear1, x) for x in (bottom, top))
+        # the apex of a herringbone is at a station
+        stations = [w for w in self.gear1.width_law.stations if start < w < end]
+        traces = [
+            section_trace(self.gear1, w)
+            for w in (*np.linspace(start, end, TRACE_SAMPLES), *stations)
+        ]
+        return float(np.ptp(traces) / (PI * self.gear1.scale))
+
+    def total_contact_ratio(self, w: float | None = None) -> float:
+        """How many pairs of teeth are in contact on average, anywhere on the width.
+
+        The transverse contact ratio plus the overlap ratio. 0 if the flanks don't reach
+        each other. The transverse one is taken from the section at `w`, and is meant to
+        be the same along the width.
+        """
+        transverse = self.transverse_contact_ratio(w)
+        return transverse + self.overlap_ratio() if transverse > 0 else 0.0
 
     def path_of_contact(self, w: float | None = None) -> tuple[crv.Curve, crv.Curve]:
         """Where the teeth touch while they go through the mesh, in one section.
@@ -102,6 +148,129 @@ class GearMesh(ABC):
                 raise ValueError("The flanks of the gears don't reach each other.")
             curves.append(self._to_world(path.curve.trimmed(start, end), slot))
         return curves[0], curves[1]
+
+    def phase_range(self, w: float | None = None) -> Sides[tuple[float, float]]:
+        """Start and end of the path of contact as phases, in one section.
+
+        A phase is how many tooth pitches the gears turn while a contact moves there
+        from the pitch point. It is negative before the pitch point, where the root of
+        gear 1 touches. The difference of the two is the transverse contact ratio of
+        that side.
+        """
+        sections = self._sections(w)
+        ranges = []
+        for slot in SIDE_SLOTS:
+            path = theoretical_path(*sections, self.backlash, slot)
+            start, end = path.reached(*sections, slot)
+            if start >= end:
+                raise ValueError("The flanks of the gears don't reach each other.")
+            ranges.append((float(path.phase(start)), float(path.phase(end))))
+        return Sides(*ranges)
+
+    def crossings(self, w: float | None = None) -> Sides[CrossingSide]:
+        """Where the flanks of each gear cross the path of contact, in one section.
+
+        For the gears where they are now. The flanks only touch where the gap is 0, see
+        `contact_points`. Flanks that reach past the end of the other gear's are listed
+        too, without a gap.
+
+        Only where the gears really are: a gear has no crossings at a `w` past its own
+        end faces.
+        """
+        sections = self._sections(w)
+        exists = tuple(
+            -REACH_TOLERANCE <= w_gear <= 1 + REACH_TOLERANCE
+            for w_gear in self.section_positions(w)
+        )
+        sides = []
+        for slot in SIDE_SLOTS:
+            path = theoretical_path(*sections, self.backlash, slot)
+            side = crossing_side(path, *sections, slot, exists)
+            to_world = self._slot_to_world(slot)
+            gear1, gear2 = (
+                replace(gear, points=to_world(gear.points))
+                for gear in (side.gear1, side.gear2)
+            )
+            sides.append(replace(side, gear1=gear1, gear2=gear2))
+        return Sides(*sides)
+
+    def contact_points(self, w: float | None = None) -> Sides[np.ndarray]:
+        """Points where the teeth touch now, in one section. Each one of shape (n, 3).
+
+        From the root to the tip of gear 1, in world coordinates. Empty if they don't
+        touch, for example in the middle of the backlash.
+        """
+        tolerance = CONTACT_TOLERANCE * self.backlash.module
+        # a gap of NaN is not smaller either
+        points = [
+            side.gear1.points[np.abs(side.gap) < tolerance]
+            for side in self.crossings(w)
+        ]
+        return Sides(*points)
+
+    def crossing_lines(self) -> Sides[CrossingLines]:
+        """Lines of the `crossings` of every tooth along the width.
+
+        For the gears where they are now, each one along its own width. The flanks only
+        touch where the lines of the two gears are at the same place, see
+        `contact_lines`. Straight on involute cylindrical gears without crowning. The
+        two halves of a herringbone tooth are one line with a corner if it goes through
+        the apex, otherwise two lines.
+        """
+        width = self._mesh_width()
+        return Sides(*(SlotLines(width, slot).crossing_lines() for slot in SIDE_SLOTS))
+
+    def contact_lines(self, tolerance: float | None = None) -> Sides[list[crv.Curve]]:
+        """Lines along the width where the teeth touch now, in world coordinates.
+
+        In the order of `contact_points`. Empty if they don't touch, for example in the
+        middle of the backlash.
+
+        Parameters
+        ----------
+        tolerance : float or None
+            Flanks with a smaller gap or overlap count as touching, in mm. None: a
+            millionth of the module. Crowned teeth only touch at a point, so they get a
+            very short line. With a few thousandths of a mm it is as long as the contact
+            would look with marking paint.
+        """
+        if tolerance is None:
+            tolerance = CONTACT_TOLERANCE * self.backlash.module
+        width = self._mesh_width()
+        return Sides(
+            *(SlotLines(width, slot).contact_lines(tolerance) for slot in SIDE_SLOTS)
+        )
+
+    def _mesh_width(self) -> MeshWidth:
+        """Collect what the lines along the width need."""
+        offset = self._width_offset
+        gear1, gear2 = self.gear1, self.gear2
+
+        def turned1(w):
+            return section_trace(gear1, w) / (PI * gear1.scale)
+
+        def turned2(w):
+            position = width_position(gear1, w) - offset
+            return tooth_trace(gear2, position) / (PI * gear2.scale)
+
+        def size(w):
+            section = gear1.section_at(w)
+            return section.scale, section.placement.z * gear1.scale
+
+        stations2 = tuple(
+            w_at_position(gear1, width_position(gear2, w) + offset)
+            for w in gear2.width_law.stations
+        )
+        return MeshWidth(
+            gears=(
+                GearWidth(tuple(gear1.width_law.stations), turned1),
+                GearWidth(stations2, turned2),
+            ),
+            sections=partial(self._sections, shapes={}),
+            size=size,
+            backlash=self.backlash,
+            to_world=self._slot_to_world,
+        )
 
     def line_of_action(self, w: float | None = None) -> tuple[crv.Curve, crv.Curve]:
         """Lines that the path of contact of involute teeth is on, in one section.
@@ -205,9 +374,17 @@ class GearMesh(ABC):
         has the one of the mesh then.
         """
 
-    def _sections(self, w: float | None) -> tuple[SectionInMesh, SectionInMesh]:
-        """Sections of the two gears that touch each other."""
-        placements = (Placement(), self._mesh_frame()[1])
+    def _sections(
+        self, w: float | None, shapes: dict[GearSection, SectionShape] | None = None
+    ) -> tuple[SectionInMesh, SectionInMesh]:
+        """Sections of the two gears that touch each other.
+
+        To get many sections, give the same dictionary for `shapes`. It collects the
+        profiles, which are slow to generate and are mostly the same along the width.
+        """
+        shapes = {} if shapes is None else shapes
+        frame, placement2 = self._mesh_frame()
+        placements = (Placement(), placement2)
         gear1, gear2 = (
             SectionInMesh(
                 section=(section := gear.section_at(w_gear)),
@@ -215,6 +392,8 @@ class GearMesh(ABC):
                 to_mesh=placement.to_affine_transform()
                 @ crv.AffineTransform.scaling(gear.scale)
                 @ section.transform(),
+                shape=_shared_shape(section, shapes),
+                turned=_teeth_turned(gear, frame * placement),
             )
             for gear, w_gear, placement in zip(
                 (self.gear1, self.gear2),
@@ -227,10 +406,56 @@ class GearMesh(ABC):
 
     def _to_world(self, curve: crv.Curve, slot: ProfileSlot) -> crv.Curve:
         """Move a curve of primary flanks in the mesh frame to its place."""
+        return curve.transformed(self._slot_to_world(slot))
+
+    def _slot_to_world(self, slot: ProfileSlot) -> crv.AffineTransform:
+        """From primary flanks in the mesh frame to flanks of a slot in the world."""
         transform = self._mesh_frame()[0].to_affine_transform()
         if slot is ProfileSlot.SECONDARY:
             transform = transform @ crv.AffineTransform.mirror(UP)
-        return curve.transformed(transform)
+        return transform
+
+
+def _shared_shape(
+    section: GearSection, shapes: dict[GearSection, SectionShape]
+) -> SectionShape:
+    """Shape of a section, from the dictionary if it has the same one already."""
+    unit = replace(section, placement=Placement(), scale=1.0)
+    try:
+        if unit not in shapes:
+            shapes[unit] = SectionShape.read(unit)
+        return shapes[unit]
+    except TypeError:
+        # a tooth side with array parameters is not hashable
+        return SectionShape.read(unit)
+
+
+def _teeth_turned(gear: Gear, reference: Placement) -> float:
+    """How far a gear is turned from a placement, in teeth towards +p.
+
+    The placement has the same axis. A rack is moved along its teeth instead.
+    """
+    relative = reference.invert() * gear.placement
+    bend = gear.section.domain.bend
+    if bend.kappa == 0:
+        return float(relative.y / (PI * gear.scale))
+    rotation = relative.rotation_matrix()
+    return float(np.arctan2(rotation[1, 0], rotation[0, 0]) / bend.pitch_angle)
+
+
+def placement_after_turn(gear: Gear, teeth: float) -> Placement:
+    """Placement of a gear after turning it around its axis, by teeth towards +p.
+
+    A rack is moved along its teeth instead. Mating gears stay in mesh if they turn by
+    the same number of teeth, one towards +p and the other one towards -p.
+    """
+    if teeth == 0:
+        # exactly the same, without rounding
+        return gear.placement
+    bend = gear.section.domain.bend
+    if bend.kappa == 0:
+        return gear.placement * Placement(y=float(teeth * PI * gear.scale))
+    return gear.placement * Placement(yaw=float(teeth * bend.pitch_angle))
 
 
 def check_distance(distance: float, expected: float, module: float) -> None:
@@ -321,7 +546,12 @@ def tooth_trace(gear: Gear, position: float) -> float:
     position : float
         Position along the width, see `width_position`.
     """
-    placement = gear.section_at(w_at_position(gear, position)).placement
+    return section_trace(gear, w_at_position(gear, position))
+
+
+def section_trace(gear: Gear, w: float) -> float:
+    """Like `tooth_trace`, for a width parameter."""
+    placement = gear.section_at(w).placement
     bend = gear.section.domain.bend
     if bend.kappa == 0:
         return float(placement.y * gear.scale)

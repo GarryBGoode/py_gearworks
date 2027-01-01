@@ -97,7 +97,7 @@ def gear_and_rack():
         tip_fillet=0.1,
         backlash=0.1,
         backlash_type="normal",
-        fixed="rack",  # rack is fixed, middle tooth on x axis
+        placed="rack",  # placement is the one of the rack, middle tooth on x axis
         pinion_travel=m * PI * 5,  # pinion moves +y 5 teeth worth of distance
         end_length=1,  # extension of rack beyond the last tooth, 1 pitch length
     )
@@ -115,7 +115,7 @@ def gear_and_rack():
         tip_fillet=0.1,
         backlash=0.1,
         backlash_type="normal",  # backlash in normal direction (surface gap)
-        fixed="pinion",  # pinion is fixed, rack moves
+        placed="pinion",  # placement is the one of the pinion
         rack_tooth_offset=5,  # travel of the rack in -y direction
         end_length=1,
         helix_angle=PI / 6,
@@ -143,8 +143,9 @@ def gear_and_ring():
         backlash=0.1,
         direction=np.array([-1, 0, 0]),
     )
+    contactline = pair.build_contact_lines()
     gear1, gear2 = pair.build_parts()
-    return gear1, gear2
+    return gear1, gear2, contactline
 
 
 def spur_gear_backlash():
@@ -197,14 +198,10 @@ def mesh_offsets():
     # a ring has the same helix angle as the gear inside of it
     gear4 = HelicalRingGear(50, helix_angle=PI / 4, **common)
 
-    gear1.mesh_to(
-        gear0, direction=LEFT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1
-    )
+    gear1.mesh_to(gear0, direction=LEFT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1)
     gear2.mesh_to(gear0, direction=RIGHT, axial_offset=5, backlash=0.1, bias=-1)
     gear3.mesh_to(gear0, direction=UP, axial_offset=20, backlash=0.1, bias=-1)
-    gear4.mesh_to(
-        gear0, direction=RIGHT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1
-    )
+    gear4.mesh_to(gear0, direction=RIGHT, axial_offset=-25 + 2.5, backlash=0.1, bias=-1)
     return [gear.build_part() for gear in (gear0, gear1, gear2, gear3, gear4)]
 
 
@@ -285,6 +282,7 @@ def planetary_helical_gear():
         f"Ratio sun to ring:{planetset2.ratio(driver='sun', driven='ring', fixed='carrier')}"
     )
     gears_2 = planetset2.build_parts()
+
     return [gears_1, gears_2]
 
 
@@ -307,6 +305,7 @@ def bevel_gear():
         shaft_angle=PI / 2,
         spiral_angle=beta,
         trace_curvature=0.1,
+        bias=1,
     )
 
     gear1, gear2 = pair.gears()
@@ -337,7 +336,10 @@ def bevel_gear():
 
     gear_part_1 = gear1_builder.part
     gear_part_2 = gear2_builder.part
-    return (gear_part_1, gear_part_2, pair.build_contact_curves(0).compound())
+
+    contact_lines = pair.build_contact_lines()
+    contact_curves = pair.build_contact_curves(-0.01).compound()
+    return (gear_part_1, gear_part_2, contact_curves, contact_lines)
 
 
 def cycloid_gear():
@@ -406,4 +408,4 @@ if __name__ == "__main__":
     set_port(3939)
     # default deviation is 0.1, default angular tolerance is 0.2.
     # Lower values result in higher resulution.
-    show(gear_and_ring(), deviation=0.05, angular_tolerance=0.1)
+    show(bevel_gear(), deviation=0.05, angular_tolerance=0.1)

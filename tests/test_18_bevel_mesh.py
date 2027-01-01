@@ -154,6 +154,15 @@ def test_contact_at_both_ends_of_the_backlash(name):
             distance, overlap = clearance(bias)
             assert distance < 6e-4
             assert overlap < 1e-4
+            # the primary flanks touch at 1: gear 1 can only turn towards +p then
+            mate = to_plane(gear2.placement(points2))
+            turn = 0.2 * bias * mesh.backlash.angle1
+            blocked, free = (
+                to_plane((gear1.placement * Placement(yaw=side * turn))(points1))
+                for side in (-1, 1)
+            )
+            assert blocked.intersection(mate).area > 2e-4
+            assert free.intersection(mate).area < 1e-4
             assert clearance(1.2 * bias)[1] > 2e-4
 
 

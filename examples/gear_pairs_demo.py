@@ -61,7 +61,7 @@ def rack_pair():
         WIDTH,
         helix_angle=BETA,
         backlash=0.025,
-        fixed="rack",
+        placed="rack",
         pinion_travel=10,
         placement=Placement(x=2 * SPACING),
     )

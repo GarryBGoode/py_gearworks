@@ -28,7 +28,7 @@ pair = SpurGearPair(
     profile_shift=(0.45, -0.2),
     module=2.5,
     tip_fillet=0.2,
-    bias=-1,
+    bias=1,  # the primary flanks touch, on path_of_contact[0]
 )
 
 gear1, gear2 = pair.gears()

@@ -15,6 +15,7 @@ from py_gearworks.defs import RIGHT
 from py_gearworks.engine.domain import Placement
 from py_gearworks.engine.gear import Gear
 from py_gearworks.mesh import Backlash, GearMesh
+from py_gearworks.mesh.base import placement_after_turn
 from py_gearworks.presets.common import PresetGear
 
 T = TypeVar("T")
@@ -184,7 +185,7 @@ class GearParameters(ABC):
     placement: Placement = Placement()
     """Position (mm) and orientation (radians) of the first gear.
 
-    The others are placed relative to it. For a rack pair, see `fixed`.
+    The others are placed relative to it. For a rack pair, see `placed`.
     """
     direction: np.ndarray = field(default_factory=RIGHT.copy)
     """Where the second gear is, seen from the first one.
@@ -192,6 +193,14 @@ class GearParameters(ABC):
     Shape (3,), in world coordinates, any length. It points from the center of the first
     gear to the center of the second one. For bevel gears it points to the pitch point,
     for a planetary set to the first planet.
+    """
+    turn: float = 0.0
+    """How far the gears have turned from `placement`, in tooth pitches.
+
+    Every gear by the same number of teeth, around its own axis. The axes stand still,
+    in a planetary set that is the carrier. The first gear turns towards its +p for
+    positive values: anti-clockwise, seen from +Z. A rack moves along its teeth. See
+    `turned` of the pair or set for other parts that stand still.
     """
 
     GEARS: ClassVar[tuple[type[PresetGear], ...]]
@@ -290,8 +299,9 @@ class PairTargets(GearParameters):
     bias: float = 0.0
     """Where gear 2 is within the backlash, -1 to 1.
 
-    0 is the middle, 1 and -1 touch the teeth of gear 1 after turning in the positive or
-    negative direction.
+    0 is the middle. With 1 the primary flanks of both gears touch, with -1 the
+    secondary ones. The primary flank of an external tooth is its clockwise side, seen
+    from +Z.
     """
 
     MESH: ClassVar[type[GearMesh]]
@@ -344,6 +354,8 @@ class PairTargets(GearParameters):
         """Generate the gears in their places."""
         mesh = self._solved()._unplaced_mesh()
         self._place(mesh)
+        mesh.gear1.placement = placement_after_turn(mesh.gear1, self.turn)
+        mesh.gear2.placement = placement_after_turn(mesh.gear2, -self.turn)
         return mesh
 
     @abstractmethod

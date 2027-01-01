@@ -4,8 +4,9 @@ import doctest
 
 import numpy as np
 import pytest
-from scipy.optimize import minimize_scalar
+from scipy.optimize import brentq, minimize_scalar
 
+import py_gearworks.curves as crv
 import py_gearworks.gearmath.contact as contact
 from py_gearworks.defs import PI
 from py_gearworks.engine import Gear, GearDomain, GearSection, Placement
@@ -13,12 +14,16 @@ from py_gearworks.engine.flanks import CycloidToothSide, InvoluteToothSide
 from py_gearworks.engine.profile import SIDE_SLOTS
 from py_gearworks.gearmath import cone_angle_from_teeth
 from py_gearworks.mesh import BevelMesh, CylindricalMesh
+from py_gearworks.mesh import lines as mesh_lines
+from py_gearworks.mesh.base import width_position
 from py_gearworks.mesh.contact import theoretical_path
 from py_gearworks.pairs import (
     BevelGearPair,
     CycloidGearPair,
     CycloidRingPair,
     HelicalGearPair,
+    HelicalRackPair,
+    HelicalRingPair,
     SpurGearPair,
     SpurRackPair,
     SpurRingPair,
@@ -89,7 +94,7 @@ def test_flanks_roll_along_the_path(name):
         points = path.curve(s)
         if slot is SIDE_SLOTS[1]:
             points = points * [1, -1, 1]
-        rolled = np.array([path.pitches(si) for si in s])
+        rolled = np.array([path.phase(si) for si in s])
         for number, gear in enumerate(sections, start=1):
             domain = gear.domain
             h, p, v = domain.xyz_to_hpv_center(gear.to_mesh.inverse()(points)).T
@@ -121,6 +126,407 @@ def test_flanks_roll_along_the_path(name):
             top = section.heights().h_tip
             assert heights.max() < top + 1e-6
     assert 1 < mesh.transverse_contact_ratio() < 3
+
+
+def flank_distance(gear, w, slot, tooth, point):
+    """Distance of a world point from the real flank of one tooth."""
+    section = gear.section_at(w)
+    bend = section.domain.bend
+    to_center = (gear.transform() @ section.transform()).inverse()
+    point = bend.c2u(to_center(point))
+    flank = section.profile_unit()[slot].transformed(bend.motion(tooth))
+    s = np.linspace(0, 1, 201)
+    nearest = s[np.argmin(np.linalg.norm(flank(s) - point, axis=1))]
+    result = minimize_scalar(
+        lambda s: np.linalg.norm(flank(s) - point),
+        bounds=(max(nearest - 0.005, 0), min(nearest + 0.005, 1)),
+        method="bounded",
+        options={"xatol": 1e-12},
+    )
+    return result.fun * gear.scale
+
+
+@pytest.mark.parametrize("w", [None, 0.2])
+@pytest.mark.parametrize("name", MESHES)
+def test_crossings_are_on_the_real_flanks(name, w):
+    """Every crossing is on the flank of its tooth, and on the path."""
+    mesh = MESHES[name]()
+    for slot, crossing_side in zip(SIDE_SLOTS, mesh.crossings(w), strict=True):
+        assert len(crossing_side.gap) >= 1
+        for gear, w_gear, crossings in zip(
+            (mesh.gear1, mesh.gear2),
+            mesh.section_positions(w),
+            (crossing_side.gear1, crossing_side.gear2),
+            strict=True,
+        ):
+            found = np.isfinite(crossings.phase)
+            assert np.any(found)
+            assert np.all(np.diff(crossings.phase[found]) == pytest.approx(1))
+            for point, tooth in zip(
+                crossings.points[found], crossings.tooth[found], strict=True
+            ):
+                assert flank_distance(gear, w_gear, slot, tooth, point) < 1e-6
+        both = np.isfinite(crossing_side.gap)
+        distances = np.linalg.norm(
+            crossing_side.gear1.points - crossing_side.gear2.points, axis=1
+        )
+        # a curved path is a bit longer than the distance
+        assert crossing_side.gap[both] == pytest.approx(distances[both], rel=1e-3)
+        start, end = mesh.phase_range(w)[SIDE_SLOTS.index(slot)]
+        assert start < 0 < end
+        # where both gears have one, it is on the real path, up to the gap
+        for crossings in (crossing_side.gear1, crossing_side.gear2):
+            assert np.all(crossings.phase[both] > start - 0.1)
+            assert np.all(crossings.phase[both] < end + 0.1)
+
+
+BIASED = {
+    "spur": (SpurGearPair, (12, 31), {"profile_shift": (0.3, 0.1)}),
+    "helical": (HelicalGearPair, (17, 31), {"helix_angle": 0.4}),
+    "ring": (SpurRingPair, (20, 60), {}),
+    "rack": (SpurRackPair, (20, 10), {}),
+    "bevel": (BevelGearPair, (17, 31), {"spiral_angle": 0.3}),
+    "cycloid": (CycloidGearPair, (12, 30), {}),
+    "cycloid ring": (CycloidRingPair, (12, 40), {}),
+}
+
+
+def biased_pair(name, bias=1, **kwargs):
+    cls, teeth, options = BIASED[name]
+    placement = Placement(1, 2, 3, roll=0.5, pitch=-0.8, yaw=kwargs.pop("yaw", 0.2))
+    options = options | {"backlash": 0.1, "direction": DIRECTION} | kwargs
+    return cls(teeth, module=2, width=8, bias=bias, placement=placement, **options)
+
+
+@pytest.mark.parametrize("name", BIASED)
+def test_bias_names_the_side_that_touches(name):
+    gaps = []
+    for bias in (1, 0, -1):
+        contact = biased_pair(name, bias).contact
+        gaps.append([np.nanmean(side.gap) for side in contact.crossings()])
+        touching = [len(points) > 0 for points in contact.points()]
+        assert touching == [bias == 1, bias == -1]
+    full = gaps[0][1]
+    assert full > 0.05
+    expected = [[0, full], [full / 2, full / 2], [full, 0]]
+    # the gap of curved paths isn't the same everywhere
+    assert np.array(gaps) == pytest.approx(np.array(expected), rel=0.1, abs=1e-9)
+    pair = biased_pair(name)
+    if hasattr(pair.backlash, "along_line_of_action"):
+        assert full == pytest.approx(pair.backlash.along_line_of_action)
+
+
+@pytest.mark.parametrize("name", BIASED)
+@pytest.mark.parametrize("side", [0, 1])
+def test_turn_to_a_phase(name, side):
+    """phase_offset and turn_per_phase bring a contact to any place on the path."""
+    bias = 1 - 2 * side
+    pair = biased_pair(name, bias)
+    contact = pair.contact
+    crossing_side = contact.crossings()[side]
+    assert abs(crossing_side.phase_offset) <= 0.5
+    start, end = contact.phase_range()[side]
+    path = contact.path()[side]
+    for phase, place in ((start, path(0.0)), (end, path(1.0)), (0.0, None)):
+        turn = (phase + crossing_side.phase_offset) * crossing_side.turn_per_phase
+        turned = pair.turned(turn).contact
+        phases = turned.crossings()[side].gear1.phase
+        assert np.nanmin(np.abs(phases - phase)) < 1e-7
+        if place is not None:
+            distances = np.linalg.norm(turned.points()[side] - place, axis=1)
+            assert distances.min() < 1e-5
+
+
+def test_number_of_contacts():
+    """On average it is the contact ratio."""
+    counts = []
+    steps = 24
+    for yaw in np.arange(steps) / steps * 2 * PI / 12:
+        contact = biased_pair("spur", yaw=yaw).contact
+        counts.append(len(contact.points().primary))
+    assert set(counts) == {1, 2}
+    ratio = contact.transverse_ratio()
+    assert np.mean(counts) == pytest.approx(ratio, abs=1 / steps)
+    start, end = contact.phase_range().primary
+    assert end - start == pytest.approx(ratio)
+
+
+def test_overlap_ratio_formula():
+    """b sin(beta) / (pi m_n), with the common width b."""
+    beta, width = 0.4, 20
+
+    def overlap(cls, teeth=(17, 31), **kwargs):
+        options = {"width": width, "helix_angle": beta} | kwargs
+        return cls(teeth, module=2, **options).contact.overlap_ratio()
+
+    expected = width * np.sin(beta) / (PI * 2)
+    assert overlap(HelicalGearPair) == pytest.approx(expected)
+    assert overlap(HelicalGearPair, helix_angle=-beta) == pytest.approx(expected)
+    assert overlap(HelicalRingPair, (17, 50)) == pytest.approx(expected)
+    assert overlap(HelicalRackPair) == pytest.approx(expected)
+    # narrower gear 2, and gears that only overlap for 15 mm
+    narrow = overlap(HelicalGearPair, width=(20, 8))
+    assert narrow == pytest.approx(expected * 8 / 20)
+    shifted = overlap(HelicalGearPair, axial_offset=5)
+    assert shifted == pytest.approx(expected * 15 / 20)
+    assert overlap(HelicalGearPair, axial_offset=25) == 0
+    # one half of a herringbone
+    halved = overlap(HelicalGearPair, herringbone=True)
+    assert halved == pytest.approx(expected / 2)
+    straight = SpurGearPair((17, 31), 2, 5).contact
+    assert straight.overlap_ratio() == 0
+    assert straight.total_ratio() == straight.transverse_ratio()
+
+
+def test_overlap_ratio_of_spiral_bevels():
+    """The phase of the crossings changes by as much from one end to the other."""
+    pair = BevelGearPair((17, 31), 2, 8, spiral_angle=0.5)
+    overlap = pair.contact.overlap_ratio()
+    assert 0.3 < overlap < 2
+    for crossing_ends in zip(*(pair.contact.crossings(w) for w in (0, 1)), strict=True):
+        start, end = (-side.phase_offset for side in crossing_ends)
+        # the nearest crossing can be the one of another tooth
+        change = end - start
+        rest = min(to_integer(overlap - change), to_integer(overlap + change))
+        assert rest < 1e-6
+
+
+def to_integer(x):
+    """Distance from the nearest whole number."""
+    return abs(x - np.rint(x))
+
+
+@pytest.mark.parametrize("herringbone", [False, True])
+def test_total_ratio_is_the_number_of_pairs(herringbone):
+    """Counts the pairs of teeth that touch anywhere on the width, over one pitch."""
+    pair = HelicalGearPair(
+        (17, 31), 2, 12, helix_angle=0.4, bias=1, herringbone=herringbone
+    )
+    # the contact moves along the width by less than the length of the path, so a pair
+    # that touches somewhere between these sections touches in one of them too
+    widths = (0, 0.5, 1)
+    assert pair.contact.overlap_ratio() < pair.contact.transverse_ratio()
+    steps, count = 16, 0
+    for turn in np.arange(steps) / steps:
+        contact = pair.turned(turn).contact
+        touching = set()
+        for w in widths:
+            side = contact.crossings(w).primary
+            touching |= set(side.gear1.tooth[np.abs(side.gap) < 1e-6])
+        count += len(touching)
+    expected = pair.contact.total_ratio()
+    assert count / steps == pytest.approx(expected, abs=1 / steps)
+
+
+def distance_from(curve, point):
+    """Distance of a point from a curve."""
+    s = np.linspace(0, 1, 41)
+    nearest = s[np.argmin(np.linalg.norm(curve(s) - point, axis=1))]
+    return minimize_scalar(
+        lambda s: np.linalg.norm(curve(float(s)) - point),
+        bounds=(max(nearest - 0.03, 0), min(nearest + 0.03, 1)),
+        method="bounded",
+        options={"xatol": 1e-10},
+    ).fun
+
+
+LINES = {
+    **{name: lambda name=name: biased_pair(name, 1) for name in BIASED},
+    "helical cycloid": lambda: biased_pair("cycloid", 1, helix_angle=0.5),
+    "crowned": lambda: biased_pair("helical", 1, crowning=0.01),
+    "chamfered": lambda: biased_pair("helical", 1, end_chamfer=0.3),
+    "chamfered rack": lambda: biased_pair("rack", 1, end_chamfer=0.3),
+    "herringbone": lambda: biased_pair("helical", 1, herringbone=True),
+}
+
+
+@pytest.mark.parametrize("name", LINES)
+def test_lines_go_through_the_points(name):
+    """In every section there is one line for each crossing and each contact."""
+    contact = LINES[name]().contact
+    all_crossing_lines = contact.crossing_lines()
+    contact_lines = contact.lines()
+    assert not contact_lines.secondary
+    for w in (0.0, 0.13, 0.5, 0.77):
+        sides = zip(contact.crossings(w), all_crossing_lines, strict=True)
+        for crossing_side, crossing_lines in sides:
+            for crossings, lines in (
+                (crossing_side.gear1, crossing_lines.gear1),
+                (crossing_side.gear2, crossing_lines.gear2),
+            ):
+                found = np.isfinite(crossings.phase)
+                for point, tooth in zip(
+                    crossings.points[found], crossings.tooth[found], strict=True
+                ):
+                    near = [
+                        line.tooth == tooth
+                        for line in lines
+                        if distance_from(line.curve, point) < 1e-6
+                    ]
+                    assert near == [True]
+        for point in contact.points(w).primary:
+            distances = [distance_from(line, point) for line in contact_lines.primary]
+            assert np.sum(np.array(distances) < 1e-6) == 1
+
+
+@pytest.mark.parametrize("name", LINES)
+def test_points_of_the_lines_are_crossings(name):
+    """And there is nothing in the lines that isn't in the sections."""
+    mesh = LINES[name]()._mesh
+    to_gear1 = mesh.gear1.placement.to_affine_transform().inverse()
+    bevel = name == "bevel"
+
+    def w_of(point):
+        x, y, z = to_gear1(point)
+        if not bevel:
+            bottom, top = (width_position(mesh.gear1, w) for w in (0, 1))
+            return (z - bottom) / (top - bottom)
+        # same distance from the apex as the pitch circle
+
+        def error(w):
+            section = mesh.gear1.section_at(w)
+            domain, scale = section.domain, section.scale * mesh.gear1.scale
+            apex = section.placement.z * mesh.gear1.scale + domain.apex_height * scale
+            distance = np.linalg.norm([x, y, z - apex])
+            return distance - domain.radius_sphere * scale
+
+        return brentq(error, -0.01, 1.01)
+
+    contact_lines = mesh.contact_lines()
+    for i, crossing_lines in enumerate(mesh.crossing_lines()):
+        for number in ("gear1", "gear2"):
+            for line in getattr(crossing_lines, number):
+                point = line.curve(0.4)
+                crossings = getattr(mesh.crossings(w_of(point))[i], number)
+                same = crossings.tooth == line.tooth
+                assert crossings.points[same] == pytest.approx(
+                    np.array([point]), abs=1e-6
+                )
+        for curve in contact_lines[i]:
+            point = curve(0.4)
+            points = mesh.contact_points(w_of(point))[i]
+            assert np.min(np.linalg.norm(points - point, axis=1)) < 1e-6
+
+
+def test_contact_lines_of_helical_gears():
+    """Straight, and tilted from the axis by the helix angle on the base cylinder."""
+    beta, alpha, width = 0.4, np.radians(20), 20
+    pair = HelicalGearPair(
+        (17, 31), 2, width, helix_angle=beta, pressure_angle=alpha, bias=1
+    )
+    lines = pair.contact.lines().primary
+    assert len(lines) >= 2
+    sin_base = np.sin(beta) * np.cos(alpha)
+    for line in lines:
+        assert isinstance(line, crv.LineCurve)
+        direction = (line(1) - line(0)) / line.length
+        assert direction[2] == pytest.approx(np.sqrt(1 - sin_base**2))
+    # on average the length is transverse ratio * width / cos(base helix)
+    steps = 8
+    total = np.mean(
+        [
+            sum(line.length for line in pair.turned(turn).contact.lines().primary)
+            for turn in np.arange(steps) / steps
+        ]
+    )
+    expected = pair.contact.transverse_ratio() * width / np.sqrt(1 - sin_base**2)
+    assert total == pytest.approx(expected, rel=0.02)
+
+
+def test_contact_lines_of_herringbone_gears():
+    """The two halves join at the apex, in the middle of the width."""
+    contact = biased_pair("helical", herringbone=True).contact
+    corner = contact.points(0.5).primary
+    lines = contact.lines().primary
+    joined = [line for line in lines if isinstance(line, crv.CurveChain)]
+    assert len(joined) == len(corner) > 0
+    for line, point in zip(joined, corner, strict=True):
+        assert [type(part) for part in line] == [crv.LineCurve] * 2
+        assert line[0](1) == pytest.approx(point, abs=1e-7)
+        assert line[1](0) == pytest.approx(point, abs=1e-7)
+
+
+def test_contact_lines_with_a_tolerance():
+    """The gap of these gears is 0.01 mm a quarter of the width from the middle."""
+    pair = SpurGearPair((20, 30), 2, 10, bias=1, crowning=0.01, anchor=0.5)
+    for line in pair.contact.lines().primary:
+        assert line.length < 0.1
+    lines = pair.contact.lines(tolerance=0.01).primary
+    assert len(lines) == len(pair.contact.points().primary)
+    for line in lines:
+        assert line.length == pytest.approx(5, rel=1e-4)
+
+
+def test_contact_lines_end_where_the_teeth_do():
+    def lengths(**kwargs):
+        options = {"width": 10, "bias": 1} | kwargs
+        lines = SpurGearPair((20, 30), 2, **options).contact.lines().primary
+        return [line.length for line in lines]
+
+    assert lengths() == pytest.approx([10] * len(lengths()))
+    assert set(np.round(lengths(width=(10, 5)), 6)) == {5}
+    assert set(np.round(lengths(axial_offset=3), 6)) == {7}
+    # 0.2 mm on both ends
+    assert set(np.round(lengths(end_chamfer=0.1), 4)) == {9.6}
+    assert lengths(axial_offset=12) == []
+    assert lengths(bias=0, backlash=0.1) == []
+    rack = SpurRackPair((20, 10), 2, 5, rack_tooth_offset=9, bias=1).contact
+    assert rack.lines().primary == []
+    assert rack.crossing_lines().primary.gear2 == ()
+
+
+def test_build_contact_lines():
+    for name in ("bevel", "cycloid", "helical"):
+        pair = biased_pair(name)
+        lines = pair.contact.lines().primary
+        children = pair.build_contact_lines().children
+        assert [child.label for child in children] == ["contact_line_primary"] * len(
+            lines
+        )
+        for child, line in zip(children, lines, strict=True):
+            (wire,) = child.wires()
+            assert wire.length == pytest.approx(line.length, rel=1e-4)
+            distances = [wire.distance_to(tuple(p)) for p in line(np.linspace(0, 1, 9))]
+            assert max(distances) < 1e-4
+    assert not biased_pair("spur", 0).build_contact_lines().children
+
+
+def test_crossings_past_a_narrow_gear():
+    """Only the wide gear has crossings there, and none past its own end faces."""
+    contact = SpurGearPair((20, 30), 2, (10, 5), bias=1).contact
+    assert len(contact.points(0.3).primary) > 0
+    for crossing_side in contact.crossings(0.9):
+        assert np.all(np.isfinite(crossing_side.gear1.phase))
+        assert np.all(np.isnan(crossing_side.gear2.phase))
+        assert np.all(np.isnan(crossing_side.gap))
+    assert len(contact.points(0.9).primary) == 0
+    assert len(contact.crossings(1.1).primary.gap) == 0
+
+
+def test_crowning_and_end_chamfer_open_a_gap():
+    crowned = SpurGearPair((20, 30), 2, 10, bias=1, crowning=0.01, anchor=0.5).contact
+    gaps = [np.nanmean(crowned.crossings(w).primary.gap) for w in (0.5, 0.75, 1)]
+    # both gears recede by 0.01 modules at the ends, a quarter of it halfway there
+    assert gaps == pytest.approx([0, 0.01, 0.04], abs=1e-9)
+    assert len(crowned.points(0.5).primary) > 0
+    assert len(crowned.points(1).primary) == 0
+
+    chamfered = SpurGearPair((20, 30), 2, 10, bias=1, end_chamfer=(0.1, 0)).contact
+    assert np.nanmean(chamfered.crossings(0).primary.gap) == pytest.approx(0.2)
+    assert len(chamfered.points(0.5).primary) > 0
+
+
+def test_teeth_that_a_rack_does_not_have():
+    """The pinion is over the end of the rack, next to its last tooth."""
+    pair = SpurRackPair((20, 10), 2, 5, rack_tooth_offset=5, bias=1)
+    for crossing_side in pair.contact.crossings():
+        rack = crossing_side.gear2
+        first, last = pair.gears()[1].section.domain.range.half_phases()
+        real = (2 * rack.tooth >= first) & (2 * rack.tooth <= last)
+        assert np.all(np.isnan(rack.phase[~real]))
+    far = SpurRackPair((20, 10), 2, 5, rack_tooth_offset=9).contact.crossings()
+    for crossing_side in far:
+        assert len(crossing_side.gap) and np.all(np.isnan(crossing_side.gear2.phase))
 
 
 def test_textbook_values():
@@ -302,6 +708,7 @@ def test_cad_curves(name):
     assert ("line_of_action_secondary" in labels) == involute
 
 
-def test_doctests():
-    result = doctest.testmod(contact)
+@pytest.mark.parametrize("module", [contact, mesh_lines])
+def test_doctests(module):
+    result = doctest.testmod(module)
     assert result.attempted and not result.failed

@@ -29,7 +29,13 @@ from py_gearworks.defs import (
 from py_gearworks.engine.domain import GearDomain
 from py_gearworks.engine.flanks import CycloidToothSide
 from py_gearworks.engine.gear import GearCircles
-from py_gearworks.engine.profile import ProfileHeights, ProfileSlot, ToothSideGen
+from py_gearworks.engine.profile import (
+    GearProfile,
+    ProfileHeights,
+    ProfileSlot,
+    ToothSideGen,
+    profile_heights,
+)
 from py_gearworks.engine.section import GearSection
 from py_gearworks.gearmath.contact import (
     base_tangent_angle,
@@ -74,6 +80,21 @@ class ContactCurves(Generic[C, D]):
     """Operating pitch circles, path of contact and line of action."""
 
 
+@dataclass(frozen=True)
+class SectionShape:
+    """Tooth profile of a section. It doesn't depend on where the section is."""
+
+    profile: GearProfile
+    """Of the reference tooth, in the unit frame."""
+    heights: ProfileHeights
+
+    @classmethod
+    def read(cls, section: GearSection) -> "SectionShape":
+        """Generate the profile of a section."""
+        profile = section.profile_unit()
+        return cls(profile, profile_heights(profile, section.domain))
+
+
 @dataclass
 class SectionInMesh:
     """A gear section where it is in the mesh.
@@ -84,15 +105,19 @@ class SectionInMesh:
     scale : float
         Module of the section, real length.
     to_mesh : AffineTransform
-        From the center frame of the section to the mesh frame.
+        From the center frame of the section to the mesh frame, for a gear that isn't
+        turned.
+    turned : float
+        How far the gear is turned (a rack: moved) from there, in teeth towards +p.
+    shape : SectionShape
+        Of the section. Sections with the same profile can share it, that saves time.
     """
 
     section: GearSection
     scale: float
     to_mesh: crv.AffineTransform
-
-    def __post_init__(self):
-        self.heights: ProfileHeights = self.section.heights()
+    shape: SectionShape
+    turned: float = 0.0
 
     @property
     def domain(self) -> GearDomain:
@@ -102,11 +127,12 @@ class SectionInMesh:
     @property
     def tip_radius(self) -> float:
         """Distance of the tip from the axis of a cylindrical gear, real length."""
-        return abs(self.domain.r + self.heights.h_tip) * self.scale
+        return abs(self.domain.r + self.shape.heights.h_tip) * self.scale
 
     def flank_range(self, slot: ProfileSlot) -> tuple[float, float]:
         """Lowest and highest h of the part of a tooth side that can be in contact."""
-        ranges = [self.heights.label_range(slot, label) for label in FLANK_LABELS]
+        heights = self.shape.heights
+        ranges = [heights.label_range(slot, label) for label in FLANK_LABELS]
         ranges = [r for r in ranges if r is not None]
         if not ranges:
             raise NotImplementedError(
@@ -129,13 +155,33 @@ class TheoreticalPath:
     ----------
     curve : Curve
         In the mesh frame, primary flanks.
-    pitches : Callable[[float], float]
-        How far the gears turn from the start of the curve to its parameter s, in tooth
-        pitches.
+    phase : Callable[[float], float]
+        How far the gears turn while a contact goes from the pitch point to the curve
+        parameter s, in tooth pitches. Negative before the pitch point.
     """
 
     curve: crv.Curve
-    pitches: Callable[[float], float]
+    phase: Callable[[float], float]
+
+    def s_at_phase(self, phase: float) -> float:
+        """Curve parameter at a phase, or the end of the curve closest to it."""
+        if not np.isfinite(phase):
+            return np.nan
+        if phase <= self.phase(0.0):
+            return 0.0
+        if phase >= self.phase(1.0):
+            return 1.0
+        return float(brentq(lambda s: self.phase(s) - phase, 0.0, 1.0, xtol=1e-14))
+
+    def reach(
+        self, gear: SectionInMesh, slot: ProfileSlot, number: int
+    ) -> tuple[float, float]:
+        """Part of the curve that the flanks of gear 1 or 2 reach, as a range of s.
+
+        Start and end are the same if the flanks are not on the curve at all.
+        """
+        low, high = (self._s_at(gear, h) for h in gear.flank_range(slot))
+        return (low, high) if number == 1 else (high, low)
 
     def reached(
         self, gear1: SectionInMesh, gear2: SectionInMesh, slot: ProfileSlot
@@ -144,11 +190,9 @@ class TheoreticalPath:
 
         The end is before the start if they never touch.
         """
-        low1, high1 = gear1.flank_range(slot)
-        low2, high2 = gear2.flank_range(slot)
-        start = max(self._s_at(gear1, low1), self._s_at(gear2, high2))
-        end = min(self._s_at(gear1, high1), self._s_at(gear2, low2))
-        return start, end
+        start1, end1 = self.reach(gear1, slot, 1)
+        start2, end2 = self.reach(gear2, slot, 2)
+        return max(start1, start2), min(end1, end2)
 
     def _s_at(self, gear: SectionInMesh, h: float) -> float:
         """Curve parameter where a gear has height h, or the end closest to it.
@@ -269,7 +313,7 @@ def _involute_path(
         pitch_point.point + start * direction, pitch_point.point + end * direction
     )
     base_pitch = PI * gear1.scale * np.cos(backlash.pressure_angle)
-    return TheoreticalPath(line, lambda s: s * (end - start) / base_pitch)
+    return TheoreticalPath(line, lambda s: (start + s * (end - start)) / base_pitch)
 
 
 def _spherical_involute_path(
@@ -294,7 +338,10 @@ def _spherical_involute_path(
         axis=axis,
     )
     base_pitch = PI * gear1.scale * np.cos(alpha)
-    return TheoreticalPath(arc, lambda s: s * arc.length / base_pitch)
+    sphere = np.linalg.norm(radius)
+    return TheoreticalPath(
+        arc, lambda s: float((start + s * (end - start)) * sphere / base_pitch)
+    )
 
 
 def _cycloid_path(
@@ -328,7 +375,7 @@ def _cycloid_path(
     dedendum = half_circle(side.rolling_radius_d * gear1.scale, -1).reversed()
     path = crv.CurveChain(dedendum, addendum)
     pitch = PI * gear1.scale
-    return TheoreticalPath(path, lambda s: s * path.length / pitch)
+    return TheoreticalPath(path, lambda s: (s * path.length - dedendum.length) / pitch)
 
 
 def _octoid_path(
@@ -359,7 +406,7 @@ def _octoid_path(
         crv.AffineTransform(linear, pitch_point.apex - linear @ curve.center)
     )
 
-    def pitches(s):
-        return float((curve.s2t(s) - curve.s2t(0.0)) / domain.bend.pitch_angle)
+    def phase(s):
+        return float(curve.s2t(s) / domain.bend.pitch_angle)
 
-    return TheoreticalPath(placed, pitches)
+    return TheoreticalPath(placed, phase)

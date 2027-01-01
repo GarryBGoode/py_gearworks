@@ -27,7 +27,7 @@ pair = BevelGearPair(
     trace_curvature=-0.08,
     profile_shift=(-0.21, 0.21),
     backlash=0.1,
-    bias=1,
+    bias=-1,  # the secondary flanks touch: gear 1 drives anti-clockwise
     direction=LEFT,
     # placement=Placement(x=n1 / 2),
 )

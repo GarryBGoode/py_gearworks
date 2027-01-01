@@ -31,12 +31,14 @@ What to notice
 - **One turn moves the rack by the pitch circumference of the pinion**: π * 2 * 16 = 100.531 mm.
   The distance between two teeth is π * 2 = 6.283 mm, so this rack with 20 teeth is 125.664 mm
   long.
-- **Either the pinion or the rack is fixed.** ``placement`` is the place of the fixed one, the
-  pinion by default. Set ``fixed="rack"`` to move the pinion along the rack with
+- **Either the pinion or the rack is at** ``placement``, the pinion by default. Set
+  ``placed="rack"`` to give the place of the rack, and the one of the pinion along it with
   ``pinion_travel``. It rolls, so the teeth stay in mesh.
-- **Turning a fixed pinion doesn't move the rack far.** The pair only looks for the nearest place
-  where the teeth fit, which is at most half a tooth away. ``rack_tooth_offset`` moves the rack
-  by whole teeth.
+- **Use** ``turned`` **to move the gears.** ``pair.turned(3)`` turns the pinion by 3 teeth and
+  moves the rack, ``pair.turned(3, fixed="rack")`` rolls the pinion along the rack.
+- **Turning the pinion with** ``placement`` **doesn't move the rack far.** The pair only looks for
+  the nearest place where the teeth fit, which is at most half a tooth away.
+  ``rack_tooth_offset`` moves the rack by whole teeth.
 - **pinion_travel doesn't stop at the end of the rack.** Check that the rack is long enough.
 - **The rack has no profile shift**, because that would be the same as moving it. So
   ``profile_shift`` is one number here, the one of the pinion. It moves the rack away.

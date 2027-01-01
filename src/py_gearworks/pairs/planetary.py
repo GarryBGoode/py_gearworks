@@ -17,7 +17,7 @@ from py_gearworks.defs import PI
 from py_gearworks.engine.domain import Placement
 from py_gearworks.fit_defs import CurveFitOptions, SurfaceFitOptions
 from py_gearworks.mesh import Backlash, InvoluteBacklash, PlanetaryMesh
-from py_gearworks.mesh.base import check_bias
+from py_gearworks.mesh.base import check_bias, placement_after_turn
 from py_gearworks.mesh.planetary import solve_center_distance
 from py_gearworks.pairs.base import (
     THICKNESS_TOLERANCE,
@@ -79,9 +79,9 @@ class PlanetaryTargets(GearParameters):
     bias: float = 0.0
     """Where the planets are turned within the backlash, -1 to 1.
 
-    0 is the middle. 1 and -1 turn every planet around its own axis, in the positive or
-    negative direction, until its teeth touch. The sun, the ring and the carrier stay
-    where they are.
+    0 is the middle. 1 and -1 turn every planet around its own axis until its teeth
+    touch: the primary flanks with 1 (turned clockwise), the secondary ones with -1. The
+    sun, the ring and the carrier stay where they are.
 
     A planet touches the sun and the ring at the same time if its play is the same in
     both meshes. Otherwise it touches the one with less play, see `planet_play` of the
@@ -97,9 +97,13 @@ class PlanetaryTargets(GearParameters):
             planet.placement = placement
         mesh.ring.placement = mesh.ring_placement()
         # last: the ring is placed on a planet in the middle of its play
-        turned = Placement(yaw=self.bias * mesh.planet_play / 2)
+        turned = Placement(yaw=-self.bias * mesh.planet_play / 2)
         for planet in mesh.planets:
             planet.placement = planet.placement * turned
+        mesh.sun.placement = placement_after_turn(mesh.sun, self.turn)
+        for planet in mesh.planets:
+            planet.placement = placement_after_turn(planet, -self.turn)
+        mesh.ring.placement = placement_after_turn(mesh.ring, self.turn)
         return mesh
 
     def _unplaced_mesh(self) -> PlanetaryMesh:
@@ -173,6 +177,7 @@ class PlanetarySet(GearStage[TargetsT]):
     """
 
     LABELS = ("sun", "planet", "ring")
+    AXES = "carrier"
 
     def gears(self) -> tuple[PresetGear, tuple[PresetGear, ...], PresetGear]:
         """Generate the gears in their places: sun, planets, ring.
@@ -181,6 +186,10 @@ class PlanetarySet(GearStage[TargetsT]):
         """
         mesh = self._targets._placed_mesh()
         return mesh.sun, mesh.planets, mesh.ring
+
+    def _can_be_fixed(self) -> dict[str, PresetGear]:
+        sun, _, ring = self.gears()
+        return {"sun": sun, "ring": ring}
 
     def build_parts(
         self,
@@ -235,7 +244,11 @@ class PlanetarySet(GearStage[TargetsT]):
 
     @property
     def planet_ring(self) -> CylindricalResults:
-        """Results of the mesh of the first planet (gear 1) and the ring (gear 2)."""
+        """Results of the mesh of the first planet (gear 1) and the ring (gear 2).
+
+        The planet turns against the sun. So a `turn` from the crossings of this mesh
+        needs the opposite sign for the whole set.
+        """
         return CylindricalResults(self._mesh.planet_ring)
 
     @property
@@ -481,7 +494,11 @@ class InvolutePlanetarySet(PlanetarySet[InvoluteTargetsT]):
 
     @property
     def planet_ring(self) -> InvoluteResults:
-        """Results of the mesh of the first planet (gear 1) and the ring (gear 2)."""
+        """Results of the mesh of the first planet (gear 1) and the ring (gear 2).
+
+        The planet turns against the sun. So a `turn` from the crossings of this mesh
+        needs the opposite sign for the whole set.
+        """
         return InvoluteResults(self._mesh.planet_ring)
 
 
@@ -519,6 +536,8 @@ class SpurPlanetaryTargets(InvolutePlanetaryTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -618,12 +637,18 @@ class SpurPlanetarySet(InvolutePlanetarySet[SpurPlanetaryTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -638,9 +663,9 @@ class SpurPlanetarySet(InvolutePlanetarySet[SpurPlanetaryTargets]):
         the same height.
     bias : float, default 0.0
         Where the planets are turned within the backlash, -1 to 1.
-        0 is the middle. 1 and -1 turn every planet around its own axis, in the positive
-        or negative direction, until its teeth touch. The sun, the ring and the carrier
-        stay where they are.
+        0 is the middle. 1 and -1 turn every planet around its own axis until its teeth
+        touch: the primary flanks with 1 (turned clockwise), the secondary ones with -1.
+        The sun, the ring and the carrier stay where they are.
 
         A planet touches the sun and the ring at the same time if its play is the same
         in both meshes. Otherwise it touches the one with less play, see `planet_play`
@@ -722,6 +747,8 @@ class HelicalPlanetaryTargets(InvolutePlanetaryTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -838,12 +865,18 @@ class HelicalPlanetarySet(InvolutePlanetarySet[HelicalPlanetaryTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -858,9 +891,9 @@ class HelicalPlanetarySet(InvolutePlanetarySet[HelicalPlanetaryTargets]):
         the same height.
     bias : float, default 0.0
         Where the planets are turned within the backlash, -1 to 1.
-        0 is the middle. 1 and -1 turn every planet around its own axis, in the positive
-        or negative direction, until its teeth touch. The sun, the ring and the carrier
-        stay where they are.
+        0 is the middle. 1 and -1 turn every planet around its own axis until its teeth
+        touch: the primary flanks with 1 (turned clockwise), the secondary ones with -1.
+        The sun, the ring and the carrier stay where they are.
 
         A planet touches the sun and the ring at the same time if its play is the same
         in both meshes. Otherwise it touches the one with less play, see `planet_play`
@@ -938,6 +971,8 @@ class CycloidPlanetaryTargets(PlanetaryTargets):
         Position (mm) and orientation (radians) of the first gear.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -1077,12 +1112,18 @@ class CycloidPlanetarySet(PlanetarySet[CycloidPlanetaryTargets]):
           and not for a rack.
     placement : Placement, default Placement()
         Position (mm) and orientation (radians) of the first gear.
-        The others are placed relative to it. For a rack pair, see `fixed`.
+        The others are placed relative to it. For a rack pair, see `placed`.
     direction : np.ndarray, default RIGHT
         Where the second gear is, seen from the first one.
         Shape (3,), in world coordinates, any length. It points from the center of the
         first gear to the center of the second one. For bevel gears it points to the
         pitch point, for a planetary set to the first planet.
+    turn : float, default 0.0
+        How far the gears have turned from `placement`, in tooth pitches.
+        Every gear by the same number of teeth, around its own axis. The axes stand
+        still, in a planetary set that is the carrier. The first gear turns towards its
+        +p for positive values: anti-clockwise, seen from +Z. A rack moves along its
+        teeth. See `turned` of the pair or set for other parts that stand still.
     number_of_planets : int, default 3
         Whole number, at least 1.
     rim_thickness : float, default 1.0
@@ -1097,9 +1138,9 @@ class CycloidPlanetarySet(PlanetarySet[CycloidPlanetaryTargets]):
         the same height.
     bias : float, default 0.0
         Where the planets are turned within the backlash, -1 to 1.
-        0 is the middle. 1 and -1 turn every planet around its own axis, in the positive
-        or negative direction, until its teeth touch. The sun, the ring and the carrier
-        stay where they are.
+        0 is the middle. 1 and -1 turn every planet around its own axis until its teeth
+        touch: the primary flanks with 1 (turned clockwise), the secondary ones with -1.
+        The sun, the ring and the carrier stay where they are.
 
         A planet touches the sun and the ring at the same time if its play is the same
         in both meshes. Otherwise it touches the one with less play, see `planet_play`

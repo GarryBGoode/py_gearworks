@@ -18,9 +18,8 @@ Status legend as in REWORK_PLAN: **[open]**, **[proposed]**, **[decided]**.
 
 ## 2. Steps left  [proposed]
 
-1. **Docs.** `docs/source/examples.py` with its images, `examples.rst`,
-   `build123d_examples.rst`, `index.rst`, `architecture.rst`, `testing.rst`, the `gendocs`
-   pages, the README feature list. Write the migration note.
+1. **Docs.** `index.rst`, `architecture.rst`, `testing.rst`,
+   the `gendocs` pages, the README feature list. Write the migration note.
 2. **CI.** A job that installs the wheel in a clean environment and imports it. CI should
    also cover the oldest and the newest build123d (`OCP` and nanocct).
 3. **Examples.** `helical_gears` and `worm_approx` (crossed helical) are empty, to be
@@ -53,6 +52,9 @@ Status legend as in REWORK_PLAN: **[open]**, **[proposed]**, **[decided]**.
   is `scale` now.
 - `mesh_to(backlash=...)`: a module coefficient as before, but of the arc on the operating
   pitch circles instead of the line of action. The same number is about 6 % less play now.
+- `mesh_to(angle_bias=...)` is `bias`. 1 makes the primary flanks of both gears touch, -1 the
+  secondary ones. The sign is opposite to the old one for external gears and bevels, the
+  same for rings and racks.
 - Bevels with a plain root are slightly different below the cusp of the octoid (0.1 % in
   volume).
 
@@ -70,6 +72,7 @@ Status legend as in REWORK_PLAN: **[open]**, **[proposed]**, **[decided]**.
 | `gear.center = ...` | `gear.placement = ...` |
 | `build_boundary_wire()` | `boundary_wires()`, at the anchor instead of the bottom |
 | `get_contact_ratio_2D`, line of action / contact | `pair.contact` |
+| `get_contact_ratio` | `pair.contact.total_ratio()` |
 | `adapt_cycloid_radii` | `rolling_radius` of the cycloid pairs |
 | `PlanetaryGearset` | `SpurPlanetarySet`, ...; formulas in `gearmath/planetary.py` |
 | `np2v(...)` | `Vector(*...)` of build123d |
@@ -84,6 +87,6 @@ Status legend as in REWORK_PLAN: **[open]**, **[proposed]**, **[decided]**.
 
 ### Postponed
 
-- Crossed helical gears, and the overlap ratio of `get_contact_ratio`.
+- Crossed helical gears.
 - Presets for cycloid bevels (herringbone too) and inside bevels. They can be made from
   engine parts, see `engine_bevel` in test_03.

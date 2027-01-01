@@ -93,8 +93,8 @@ class BevelMesh(GearMesh):
             The part along the axis of gear 1 is ignored. If nothing else is left, the X
             axis of gear 1.
         bias : float
-            Where gear 2 is turned within the backlash: 0 is the middle, 1 and -1 touch
-            the teeth of gear 1 after turning in the positive or negative direction.
+            Where gear 2 is turned within the backlash: 0 is the middle, with 1 the
+            primary flanks of both gears touch, with -1 the secondary ones.
         """
         check_bias(bias)
         trace1, trace2 = aligned_traces(self.gear1, self.gear2, self._width_offset)
@@ -104,7 +104,7 @@ class BevelMesh(GearMesh):
         domain1, domain2 = (g.section.domain for g in (self.gear1, self.gear2))
         phi = direction_angle(self.gear1.placement, direction)
         yaw = mesh_yaw(phi - twist1, domain1.bend.pitch_angle, domain2.bend.pitch_angle)
-        yaw += twist1 - twist2 + bias * self.backlash.angle2 / 2
+        yaw += twist1 - twist2 - bias * self.backlash.angle2 / 2
 
         # With both apexes in one point and parallel axes, gear 2 is tilted about the
         # apex, away from the pitch point, until the pitch cones touch.

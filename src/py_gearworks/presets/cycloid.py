@@ -135,7 +135,8 @@ class CylindricalCycloidGear(PresetGear):
             Shape (3,). From the center of the other gear to this one, world
             coordinates.
         bias : float
-            Where this gear is turned within the backlash, -1 to 1.
+            Where this gear is turned within the backlash, -1 to 1. With 1 the primary
+            flanks of both gears touch, with -1 the secondary ones.
         axial_offset : float
             Height of the reference section of this gear above that of the other, in mm.
         """

@@ -36,6 +36,15 @@ Distances are unitless (for now).
 Primary tooth side is below the X axis in unit frame, secondary side is above.
 Standard gear profile order: primary side (root to tip), addendum, secondary side (tip to root), dedendum to the next tooth.
 Teeth are counted towards +p: anti-clockwise for external gears, clockwise for inside rings, +Y for racks.
+So the primary side is always the -p side of a tooth.
+
+In a mesh, primary sides only touch primary sides, and secondary ones secondary ones: two teeth that face each other are turned by half a turn, which swaps left and right for both. This holds for external pairs, rings, racks and bevels. It would be the other way around if one gear was upside down, which the meshes don't allow. Curves of a mesh that come in twos (e.g. path of contact) are in the order primary, secondary.
+A bias of 1 makes the primary sides touch, -1 the secondary ones. So 1 moves gear 2 towards its own -p.
+
+### Convention for motion
+Base case: all gear axes stand still. In a planetary set that means the carrier. Contact, phases and the path of contact are calculated in this case.
+The motion is one number then, `turn`, in tooth pitches: every gear turns by the same number of teeth around its own axis, a rack moves along its teeth. Mating gears go in opposite p directions, so with a positive `turn` the first gear (pinion, sun) and a ring of a planetary set go towards +p, gear 2 of a pair and the planets towards -p.
+Special cases (fixed rack, fixed ring or sun, a gear that rolls around another one) are the same motion, followed by a rigid transform of the whole pair or set that undoes the motion of the fixed part. `turn` stays the motion relative to the axes.
 
 ### Convention for 3D gear construction
 Gears in 3D are described as GearSections (2-dimensional gear surfaces) lofted or extruded while their parameters (may) vary.

@@ -32,6 +32,11 @@ print(f"Helix angle of gear 1: {gear1.nominal.helix_angle * RAD2DEG:.0f} degrees
 print(f"Helix angle of gear 2: {gear2.nominal.helix_angle * RAD2DEG:.0f} degrees")
 print(f"Transverse module: {gear1.scale:.4f} mm")
 
+# how many pairs of teeth are in contact on average
+print(f"Contact ratio, spur: {spur_pair.contact.total_ratio():.2f}")
+print(f"Contact ratio, helical: {helical_pair.contact.total_ratio():.2f}")
+print(f"Contact ratio, herringbone: {herringbone_pair.contact.total_ratio():.2f}")
+
 spur_part_1, spur_part_2 = spur_pair.build_parts()
 helical_part_1, helical_part_2 = helical_pair.build_parts()
 herringbone_part_1, herringbone_part_2 = herringbone_pair.build_parts()

@@ -185,10 +185,9 @@ It should return the largest number that fits at the `planet_angles`.
   so it can warn a bit early.
 
 ## 3D contact features, after the migration (decided 2026-12-28)
-Both existed in the old API:
-- Overlap ratio: contact along the width of helical and spiral teeth.
-- Crossed helical gears (non-parallel axes), including the worm approximation. `mesh/`
-  raises NotImplementedError.
+Design: REWORK_PLAN 2.12.
+- Crossed helical gears (non-parallel axes), including the worm approximation. They existed
+  in the old API. `mesh/` raises NotImplementedError.
 
 # Curves and math
 
