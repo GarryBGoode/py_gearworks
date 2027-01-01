@@ -1,7 +1,7 @@
-py\_gearworks.planetary\_gearset module
+py\_gearworks.engine.flanks.base module
 =======================================
 
-.. automodule:: py_gearworks.planetary_gearset
+.. automodule:: py_gearworks.engine.flanks.base
    :members:
    :show-inheritance:
    :undoc-members:

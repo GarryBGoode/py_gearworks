@@ -14,14 +14,14 @@ It is also designed to be easily extensible via object oriented design, so that 
 Example
 ^^^^^^^
 
-Create a simple :py:class:`SpurGear <py_gearworks.wrapper.SpurGear>` and export it to a STEP file.
+Create a simple :py:class:`~py_gearworks.presets.cylindrical.SpurGear` and export it to a STEP file.
 
 ::
 
     from py_gearworks import *
     from build123d import export_step
 
-    gear1 = SpurGear(number_of_teeth=12, module=1.2, height=5)
+    gear1 = SpurGear(number_of_teeth=12, module=1.2, width=5)
     gear_part_1 = gear1.build_part()
     export_step(gear_part_1, "gear1.step")
 
@@ -59,6 +59,7 @@ Not implemented
    :caption: Contents:
 
    install
+   guide/index
    examples_lander
    development
    curves

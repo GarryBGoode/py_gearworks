@@ -1,7 +1,7 @@
-py\_gearworks.conv\_spline module
+py\_gearworks.presets.ring module
 =================================
 
-.. automodule:: py_gearworks.conv_spline
+.. automodule:: py_gearworks.presets.ring
    :members:
    :show-inheritance:
    :undoc-members:

@@ -52,11 +52,31 @@ Remove generated documentation before a fresh build with:
 	.\make.bat html
 
 Generating API documentation
-------------------------
+----------------------------
 
 This command scans the source code and generates API documentation in the ``docs/source/gendocs`` directory. The generated files are included in the Sphinx build.
 
 .. code-block:: powershell
 
     cd docs
-    python -m sphinx.ext.apidoc -f -e -o source ../src/py_gearworks
+    python -m sphinx.ext.apidoc -f -e -T --remove-old -o source/gendocs ../src/py_gearworks
+
+Run it after adding, renaming or removing a module. ``--remove-old`` deletes the pages of
+modules that are gone. Changed docstrings only need a new build.
+
+Guide
+-----
+
+The pages under ``docs/source/guide/`` include the scripts in ``examples/guide/``, which
+``tests/test_02_misc_doc.py`` runs. The printed output on the pages is copied by hand.
+
+The readers may be mechanical engineers rather than programmers. So the scripts spell out
+every gear, with only the parameters that matter for the lesson. Loops and unpacked
+dictionaries are for examples about iterating over designs.
+
+Profile figures are drawn at build time from ``docs/source/plots/guide/``. The 3D images
+are what the scripts ``show()``, they are committed and made with:
+
+.. code-block:: powershell
+
+    python scripts/make_guide_images.py

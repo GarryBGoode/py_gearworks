@@ -1,7 +1,7 @@
-py\_gearworks.base\_classes module
+py\_gearworks.output.shapes module
 ==================================
 
-.. automodule:: py_gearworks.base_classes
+.. automodule:: py_gearworks.output.shapes
    :members:
    :show-inheritance:
    :undoc-members:

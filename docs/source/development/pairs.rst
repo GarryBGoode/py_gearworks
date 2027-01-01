@@ -49,7 +49,7 @@ when they are read:
 >>> pair.targets.profile_shift[0] = 0.3
 >>> pair.targets.crowning = 0.01
 >>> round(pair.center_distance, 4)
-76.0371
+75.7214
 >>> gear1, gear2 = pair.gears()
 >>> gear1.nominal.profile_shift, gear2.nominal.profile_shift
 (0.3, 0.0)
@@ -78,8 +78,13 @@ given          None               the center distance follows
 None           given              the backlash follows
 given          given              the profile shifts that are ``None`` follow. Without
                                   any, the teeth get thinner where ``thinning`` is
-                                  ``None``, the default
+                                  ``None``
 =============  =================  ====================================================
+
+By default, ``thinning`` is 0.025: the teeth are thinner by as much as the default backlash
+needs at the nominal center distance. It is a number like any other. For another
+``backlash`` the gears move, unless ``thinning`` is ``None`` and ``center_distance`` is
+given.
 
 Backlash is one quantity with many views. All of them can be read:
 
@@ -88,18 +93,18 @@ Backlash is one quantity with many views. All of them can be read:
 >>> round(backlash.coefficient, 6), round(backlash.circumferential, 6)
 (0.1, 0.2)
 >>> round(float(np.degrees(backlash.angle1)), 4), round(backlash.along_line_of_action, 4)
-(0.5704, 0.1871)
+(0.573, 0.1879)
 
 ``backlash_type`` selects the one that ``backlash`` prescribes, e.g. 1 degree of play on
 gear 1:
 
 >>> pair.targets.backlash, pair.targets.backlash_type = np.radians(1), "angle1"
 >>> round(pair.backlash.coefficient, 4)
-0.1759
+0.1751
 
 With a fixed center distance the teeth get thinner for it:
 
->>> pair.targets.center_distance = 60
+>>> pair.targets.center_distance, pair.targets.thinning = 60, None
 >>> round(float(np.degrees(pair.backlash.angle1)), 6)
 1.0
 >>> round(pair.thinning[0], 6)
@@ -109,16 +114,21 @@ Teeth only get thinner. If they are too thin already, that is an error, and a pr
 shift is the way to make them thicker. ``None`` calculates it:
 
 >>> pair = SpurGearPair(  # doctest: +ELLIPSIS
-...     (20, 40), module=2, center_distance=61, backlash=0.05
+...     (20, 40), module=2, center_distance=61, backlash=0.05, thinning=0
 ... )
 Traceback (most recent call last):
 ...
 ValueError: A backlash of 0.05 (coefficient) doesn't fit the other parameters: ...
 >>> pair = SpurGearPair(
-...     (20, 40), module=2, center_distance=61, backlash=0.05, profile_shift=(None, 0)
+...     (20, 40),
+...     module=2,
+...     center_distance=61,
+...     backlash=0.05,
+...     thinning=0,
+...     profile_shift=(None, 0),
 ... )
 >>> round(pair.profile_shift[0], 4), pair.profile_shift[1], pair.thinning
-(0.4622, 0, (0.0, 0.0))
+(0.4622, 0, (0, 0))
 
 Cycloid and bevel gears have only one correct position. Their targets have no
 ``center_distance``, and they reach the backlash with thinner teeth, on the gears with
@@ -132,7 +142,7 @@ The transverse contact ratio is the average number of tooth pairs in contact, in
 section: the angle the gears turn while two teeth touch, over the angle of one tooth. This
 works for every tooth form.
 
->>> pair = SpurGearPair((20, 40), module=2, backlash=None)
+>>> pair = SpurGearPair((20, 40), module=2, thinning=0, backlash=0)
 >>> round(pair.contact.transverse_ratio(), 3)
 1.635
 >>> from py_gearworks.pairs import BevelGearPair, CycloidGearPair
@@ -218,7 +228,7 @@ the ring, so the teeth meet on the other side. The backlash grows when the cente
 gets *smaller*:
 
 >>> from py_gearworks.pairs import SpurRingPair
->>> pair = SpurRingPair((20, 60), module=2, width=10, backlash=None)
+>>> pair = SpurRingPair((20, 60), module=2, width=10, thinning=0)
 >>> distances = []
 >>> for pair.targets.backlash in (0, 0.05, 0.1):
 ...     distances.append(round(pair.center_distance, 2))

@@ -1,7 +1,7 @@
-py\_gearworks.conv\_build123d module
+py\_gearworks.pairs.planetary module
 ====================================
 
-.. automodule:: py_gearworks.conv_build123d
+.. automodule:: py_gearworks.pairs.planetary
    :members:
    :show-inheritance:
    :undoc-members:

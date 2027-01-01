@@ -1,21 +1,21 @@
 py\_gearworks.gearmath package
 ==============================
 
+Submodules
+----------
+
+.. toctree::
+   :maxdepth: 4
+
+   py_gearworks.gearmath.backlash
+   py_gearworks.gearmath.basic_gearmath
+   py_gearworks.gearmath.contact
+   py_gearworks.gearmath.planetary
+
+Module contents
+---------------
+
 .. automodule:: py_gearworks.gearmath
-   :no-members:
-
-py\_gearworks.gearmath.basic\_gearmath module
----------------------------------------------
-
-.. automodule:: py_gearworks.gearmath.basic_gearmath
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-py\_gearworks.gearmath.meshing module
--------------------------------------
-
-.. automodule:: py_gearworks.gearmath.meshing
    :members:
    :show-inheritance:
    :undoc-members:

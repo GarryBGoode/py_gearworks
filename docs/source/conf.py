@@ -62,6 +62,8 @@ autodoc_default_options = {
     "show-inheritance": True,
     "inherited-members": True,
     "exclude-members": "__weakref__",
+    # packages re-export with __all__: document everything only where it is defined
+    "ignore-module-all": True,
 }
 
 autodoc_member_order = "bysource"
@@ -71,6 +73,8 @@ autodoc_typehints = "description"
 # Napoleon settings
 napoleon_google_docstring = False
 napoleon_numpy_docstring = True
+# attributes as fields of the class: autodoc documents them on their own already
+napoleon_use_ivar = True
 
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output

@@ -1,28 +1,20 @@
 py\_gearworks.curves package
 ============================
 
+Submodules
+----------
+
+.. toctree::
+   :maxdepth: 4
+
+   py_gearworks.curves.curve_base
+   py_gearworks.curves.curve_lib
+   py_gearworks.curves.curve_ops
+
+Module contents
+---------------
+
 .. automodule:: py_gearworks.curves
-
-py\_gearworks.curves.curve\_base module
----------------------------------------
-
-.. automodule:: py_gearworks.curves.curve_base
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-py\_gearworks.curves.curve\_lib module
---------------------------------------
-
-.. automodule:: py_gearworks.curves.curve_lib
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-py\_gearworks.curves.curve\_ops module
---------------------------------------
-
-.. automodule:: py_gearworks.curves.curve_ops
    :members:
    :show-inheritance:
    :undoc-members:
