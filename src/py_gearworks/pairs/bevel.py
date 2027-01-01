@@ -5,14 +5,14 @@ edit the docstrings under the fields and run it.
 """
 
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 
 import numpy as np
 
 from py_gearworks.defs import PI
 from py_gearworks.gearmath import cone_angle_from_teeth
 from py_gearworks.mesh import BevelMesh, GearMesh
-from py_gearworks.pairs.base import PairTargets, PerGear
+from py_gearworks.pairs.base import PairTargets, PerGear, filled
 from py_gearworks.pairs.stage import GearPair, inputs_of
 from py_gearworks.presets import BevelGear
 
@@ -61,7 +61,7 @@ class BevelGearTargets(PairTargets):
         Spiral angle of gear 1 at the middle of the width, radians.
     trace_curvature : float, default 0.0
         Curvature of the tooth trace of gear 1, as module / radius (no unit).
-    profile_shift : float, or one for each gear, default 0.0
+    profile_shift : float or None, or one for each gear, default 0.0
         Profile shift x, module coefficient.
     root_fillet : float or None, or one for each gear, default None
         Root fillet radius, module coefficient, or None for a generated root.
@@ -93,11 +93,13 @@ class BevelGearTargets(PairTargets):
     with a spiral angle. Spiral bevels normally have it with the sign of the spiral
     angle. Gear 2 has the opposite.
     """
-    profile_shift: PerGear[float] = PerGear(0.0)
+    profile_shift: PerGear[float | None] = PerGear(0.0)
     """Profile shift x, module coefficient.
 
     Positive moves the teeth outwards and makes them thicker, which also reduces
-    undercut. The two should add up to 0. One value for all gears, or one for each.
+    undercut. The two should add up to 0. None: the opposite of the other gear's, so
+    (0.3, None) is 0.3 and -0.3. 0 if both are None. One value for all gears, or one for
+    each.
     """
     root_fillet: PerGear[float | None] = PerGear(None)
     """Root fillet radius, module coefficient, or None for a generated root.
@@ -115,6 +117,12 @@ class BevelGearTargets(PairTargets):
 
     def _cone_angles(self) -> np.ndarray:
         return cone_angle_from_teeth(*self.number_of_teeth, self.shaft_angle)
+
+    def _draft(self) -> Self:
+        draft = super()._draft()
+        given = sum(shift for shift in self.profile_shift if shift is not None)
+        draft.profile_shift = filled(self.profile_shift, 0.0 - given)
+        return draft
 
     def _gear_parameters(self, i: int) -> dict[str, Any]:
         cone_angle = float(self._cone_angles()[i])
@@ -232,10 +240,12 @@ class BevelGearPair(GearPair[BevelGearTargets]):
         On the unrolled pitch cone. 0 is a straight line: a straight bevel, or a skew
         bevel with a spiral angle. Spiral bevels normally have it with the sign of the
         spiral angle. Gear 2 has the opposite.
-    profile_shift : float, or one for each gear, default 0.0
+    profile_shift : float or None, or one for each gear, default 0.0
         Profile shift x, module coefficient.
         Positive moves the teeth outwards and makes them thicker, which also reduces
-        undercut. The two should add up to 0. One value for all gears, or one for each.
+        undercut. The two should add up to 0. None: the opposite of the other gear's, so
+        (0.3, None) is 0.3 and -0.3. 0 if both are None. One value for all gears, or one
+        for each.
     root_fillet : float or None, or one for each gear, default None
         Root fillet radius, module coefficient, or None for a generated root.
         None: the root a rack cutter generates, with undercut on small gears. A radius:
@@ -257,6 +267,15 @@ class BevelGearPair(GearPair[BevelGearTargets]):
     @inputs_of(BevelGearTargets)
     def __init__(self, targets: BevelGearTargets):
         super().__init__(targets)
+
+    @property
+    def profile_shift(self) -> tuple[float, float]:
+        """Profile shifts of both gears, module coefficients.
+
+        The ones in `targets`, or what was calculated for None.
+        """
+        mesh = self._mesh
+        return mesh.gear1.nominal.profile_shift, mesh.gear2.nominal.profile_shift
 
     @property
     def cone_angles(self) -> np.ndarray:

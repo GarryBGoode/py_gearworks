@@ -144,8 +144,25 @@ clears the axis thanks to the profile shift (z=2) raise an error.
   the ratio, and no choice of shifts for less undercut or sliding.
 - None-or-value for `thinning`, `profile_shift`, `center_distance` and `backlash` gets hard
   to follow. Consider explicit calculation functions instead.
-- Bevel pairs don't calculate profile shifts: None is not accepted.
 - `PlanetarySet` has no `from_gears`.
+
+## Bevel pairs: profile shifts that don't add up to 0 (discussed 2027-01-01)
+Needs a plan, more information on manufacturing practice, and perhaps experience with users.
+- Now: a positive sum gives a warning, and the teeth are thinned to reach the backlash. That
+  doesn't help the tips: their clearance is dedendum - addendum - (x1 + x2), so with the
+  default heights they run into the roots of the mate above a sum of 0.2. The warning doesn't
+  say so. A negative sum leaves extra backlash, and is an error if `backlash` is smaller.
+- It can be solved like a center distance, with the cone distance as the unknown. The pitch
+  cones are then no longer the cones the gears roll on. Exact for spherical involutes, but
+  octoids get flank errors (calculated per gear: 0.001 modules at 20/40 teeth with
+  x = 0.3 / 0.3, up to 0.013 near the root at 12/12 with 0.5 / 0.5). Or keep the cones and
+  generate with the working pressure angle: exact for octoids too, but it needs a cutter with
+  an unusual angle.
+- Usual practice, as far as known (to be checked): x1 = -x2, a separate thickness balance
+  between the gears, and a larger standard pressure angle if both gears are small.
+- Concern: such solutions may be impossible to manufacture, unconventional for gear
+  designers, or follow conventions but have side effects. Dedicated, well documented design
+  functions may suit them better than None-or-value inputs (see above).
 
 ## max_number_of_planets ignores the tooth positions (found 2026-12-30)
 It assumes exactly even spacing, but planets only fit at multiples of 360 / (z_sun + z_ring)

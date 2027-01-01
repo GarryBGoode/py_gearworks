@@ -441,6 +441,29 @@ def test_bevel_warns_once():
     assert len(record) == 1
 
 
+@pytest.mark.parametrize(
+    "given, expected",
+    [
+        ((0.3, None), (0.3, -0.3)),
+        ((None, 0.3), (-0.3, 0.3)),
+        ((None, None), (0, 0)),
+        (None, (0, 0)),
+    ],
+)
+def test_bevel_complementary_shift(given, expected):
+    """None is the opposite of the other shift, and doesn't change the backlash."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pair = BevelGearPair((17, 31), 2, 8, profile_shift=given, backlash=0.1)
+    assert pair.profile_shift == expected
+    assert tuple(nominal.profile_shift for nominal in nominals(pair)) == expected
+    assert pair.thinning == pytest.approx((0.025, 0.025))
+    # it follows the other one
+    pair.targets.profile_shift = (0.2, None)
+    assert pair.profile_shift == (0.2, -0.2)
+    assert pair.targets.profile_shift == [0.2, None]
+
+
 # --- solids -----------------------------------------------------------------------
 
 
